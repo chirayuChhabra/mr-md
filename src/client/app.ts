@@ -6,6 +6,7 @@ import {
 	bkInitInteractiveFrames,
 	bkWireInteractiveFrames,
 } from "./interactive.js";
+import { reloadLessonDocument } from "./lesson-document.js";
 import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
 import { bkWireQuizzes } from "./quiz.js";
@@ -85,6 +86,21 @@ function initOnPageLoad() {
 	bkWireLastLessonTracking();
 	bkBroadcastTheme();
 }
+
+window.addEventListener("bk-dev-reload", (event) => {
+	const request = (
+		event as CustomEvent<{
+			document: Document;
+			complete: (result: Promise<boolean>) => void;
+		}>
+	).detail;
+	if (
+		!(request?.document instanceof Document) ||
+		typeof request.complete !== "function"
+	)
+		return;
+	request.complete(reloadLessonDocument(request.document));
+});
 
 document.addEventListener("DOMContentLoaded", () => {
 	bkApplyPageSettings();

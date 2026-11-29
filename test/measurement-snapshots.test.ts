@@ -796,6 +796,12 @@ test("rapid concurrent restores sequence atomically and older in-flight restore 
 			telemetry: { pos: 20 },
 			state: { pos: 20 },
 			isExact: true,
+			measurementHistory: {
+				pos: [
+					{ time: 1, x: 1, y: 10 },
+					{ time: 3, x: 3, y: 30 },
+				],
+			},
 		};
 
 		// Rapid concurrent restores: restore A launched, then restore B launched immediately
@@ -851,6 +857,7 @@ test("rapid concurrent restores sequence atomically and older in-flight restore 
 		// Newest model, controls, telemetry state (snapB) WINS!
 		expect(r.time).toBe(2.0);
 		expect(r.values.pos).toBe(20);
+		expect(r.samples.pos).toEqual([{ time: 1, x: 1, y: 10 }]);
 		expect((figure as any).__bkCurrentProps?.pos).toBe(20);
 		const input = figure.querySelector<HTMLInputElement>("[data-bk-prop='pos']")!;
 		expect(input.value).toBe("20");

@@ -14,7 +14,8 @@ test("configuration flows through CLI, navigation, quizzes, phone views, and liv
 	};
 	const configPath = join(directory, "mrmd.config.json");
 	writeFileSync(configPath, JSON.stringify(config));
-	writeFileSync(join(directory, "first.md"), '# First\n\n![Question](./quiz.json)');
+	writeFileSync(join(directory, "first.md"), '# First\n\n![Question](./quiz.json)\n\n![Test lab](./lab.js)');
+	writeFileSync(join(directory, "lab.js"), "bkSetup(() => {});");
 	writeFileSync(join(directory, "second.md"), '# Second\n\nInherited layout, overridden accent.');
 	writeFileSync(join(directory, "quiz.json"), JSON.stringify({ questions: [{ q: "Choose yes", options: ["Yes", "No"], answer: 0, explanation: "Yes is correct." }] }));
 	const child = spawn(process.execPath, [resolve("dist/cli.js"), "dev", directory], {
@@ -61,6 +62,16 @@ test("configuration flows through CLI, navigation, quizzes, phone views, and liv
 		writeFileSync(configPath, JSON.stringify({ ...config, theme: { ...config.theme, accent: "#654321" } }));
 		await reloaded;
 		expect(await page.$eval(".bk-shell", (el) => getComputedStyle(el).getPropertyValue("--accent").trim())).toBe("#654321");
+		await page.locator('button[aria-label="Expand simulation"]').click();
+		await page.waitForSelector(".bk-object--maximized");
+		const historyLength = await page.evaluate(() => history.length);
+		await page.evaluate(() => { document.documentElement.dataset.reloadSentinel = "true"; });
+		writeFileSync(join(directory, "first.md"), '# First revised\n\n![Question](./quiz.json)\n\n![Test lab](./lab.js)');
+		await page.waitForFunction(() => document.querySelector("h1")?.textContent === "First revised");
+		expect(await page.$(".bk-object--maximized, [inert] .bk-main")).toBeNull();
+		expect(await page.$eval("html", (el) => el.dataset.reloadSentinel)).toBe("true");
+		expect(await page.evaluate(() => history.length)).toBe(historyLength);
+		expect(await page.evaluate(() => history.state?.bkLab)).toBeUndefined();
 		await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
 		await page.goto(`${url}/second.html`, { waitUntil: "networkidle0" });
 		expect(await page.$eval(".bk-shell", (el) => getComputedStyle(el).getPropertyValue("--accent").trim())).toBe("#abcdef");

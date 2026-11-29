@@ -360,75 +360,31 @@ export async function runDev(args: string[]) {
 
 					const script = `<script>
 						const ws = new WebSocket(\`ws://\${location.host}/\`);
+							let reloadVersion = 0;
 						ws.onmessage = async (e) => { 
+								const version = ++reloadVersion;
 							if (typeof e.data === "string" && e.data.startsWith("redirect:")) {
 								window.location.href = e.data.slice(9);
 							} else if (e.data === "reload-config") {
                                 location.reload();
                             } else if (e.data === "reload") {
-                                if (document.documentElement.dataset.phoneApp === "true") { location.reload(); return; }
-								try {
-									const res = await fetch(location.href);
-									const text = await res.text();
-									const parser = new DOMParser();
-									const doc = parser.parseFromString(text, "text/html");
-
-									const newMain = doc.querySelector(".bk-main");
-									const newNav = doc.querySelector(".bk-nav");
-									const newHeader = doc.querySelector(".bk-sidebar-header");
-
-									if (newMain && newNav && newHeader) {
-										const mainEl = document.querySelector(".bk-main");
-										const navEl = document.querySelector(".bk-nav");
-										
-										const mainScroll = mainEl ? mainEl.scrollTop : 0;
-										const navScroll = navEl ? navEl.scrollTop : 0;
-										const winScrollY = window.scrollY;
-										const winScrollX = window.scrollX;
-										
-										if (mainEl) mainEl.innerHTML = newMain.innerHTML;
-										if (navEl) navEl.innerHTML = newNav.innerHTML;
-										
-										const headerEl = document.querySelector(".bk-sidebar-header");
-										if (headerEl) headerEl.innerHTML = newHeader.innerHTML;
-										
-										document.title = doc.title;
-
-										if (mainEl) mainEl.scrollTop = mainScroll;
-										if (navEl) navEl.scrollTop = navScroll;
-										window.scrollTo(winScrollX, winScrollY);
-
-										const existingStyles = window.__bkPageStyles || [];
-										const newStyles = Array.from(doc.head.querySelectorAll('link[rel="stylesheet"], style'));
-										window.__bkPageStyles = newStyles;
-										
-										newStyles.forEach(s => {
-											if (s.tagName === 'LINK') {
-												const href = new URL(s.href, location.href);
-												if (href.origin === location.origin) {
-													href.searchParams.set('t', Date.now());
-													s.href = href.toString();
-												}
-											}
-											document.head.appendChild(s);
-										});
-
-										setTimeout(() => {
-											existingStyles.forEach(s => s.remove());
-										}, 50);
-
-										const overlay = document.getElementById("bk-dev-error");
-										if (overlay) overlay.remove();
-
-										window.dispatchEvent(new Event("bk-page-loaded"));
-									} else {
-										location.reload();
-									}
-								} catch (err) {
-									console.error("Live reload failed:", err);
-									location.reload();
-								}
-							} else if (e.data.startsWith("error:")) {
+                                const url = location.href;
+                                try {
+                                    const response = await fetch(url);
+                                    if (!response.ok) throw new Error("Could not fetch the rebuilt lesson");
+                                    const next = new DOMParser().parseFromString(await response.text(), "text/html");
+                                    if (version !== reloadVersion || url !== location.href) return;
+                                    let update;
+                                    window.dispatchEvent(new CustomEvent("bk-dev-reload", {
+                                        detail: { document: next, complete: (result) => { update = result; } },
+                                    }));
+                                    if (!(await update) && version === reloadVersion && url === location.href) location.reload();
+                                } catch (error) {
+                                    if (version !== reloadVersion || url !== location.href) return;
+                                    console.error("Live reload failed:", error);
+                                    location.reload();
+                                }
+                            } else if (e.data.startsWith("error:")) {
 								const msg = e.data.slice(6);
 								console.error("Build Error:", msg);
 								let overlay = document.getElementById("bk-dev-error");

@@ -98,3 +98,115 @@ test('returning to Live restores its playback state from before the first saved-
   timeline.dispose();doc.defaultView!.close();
  }
 });
+
+test("preserves Live once and publishes only committed view changes", async () => {
+	const doc = new JSDOM("<div></div>").window.document;
+	const container = doc.querySelector("div")!;
+	const live = snapshot("fresh-live", 12);
+	let preserveCalls = 0;
+	let fail = false;
+	const restored: string[] = [];
+	const events: Array<{ viewing: boolean; selected: string | undefined }> = [];
+	const timeline = createMeasurementTimeline(container, {
+		schema: {},
+		store: { read: async () => ({ version: 1, moments: [] }), write: async () => {} },
+		getPlaybackState: () => true,
+		onPreserveLive: async () => {
+			preserveCalls++;
+			return live;
+		},
+		onRestoreSnapshot: async (target) => {
+			restored.push(target.id);
+			return !fail;
+		},
+	});
+	try {
+		await timeline.ready;
+		for (const moment of [snapshot("first", 2), snapshot("second", 3)]) {
+			await timeline.record({ title: moment.id, kind: "snapshot", time: moment.time, snapshot: moment });
+		}
+		container.addEventListener("bk:snapshot-view-change", (event) => {
+			events.push({
+				viewing: (event as CustomEvent).detail.viewing,
+				selected: container.querySelector<HTMLElement>("[data-selected]")?.dataset.savedId,
+			});
+		});
+		await timeline.restoreSnapshot(snapshot("first", 2));
+		fail = true;
+		await timeline.restoreSnapshot(snapshot("second", 3));
+		await timeline.returnToPresent();
+		expect(timeline.isAtPast()).toBe(true);
+		fail = false;
+		await timeline.restoreSnapshot(snapshot("second", 3));
+		await timeline.returnToPresent();
+		expect(preserveCalls).toBe(1);
+		expect(restored).toEqual(["first", "second", "fresh-live", "second", "fresh-live"]);
+		expect(events).toEqual([
+			{ viewing: true, selected: "first" },
+			{ viewing: true, selected: "second" },
+			{ viewing: false, selected: undefined },
+		]);
+	} finally {
+		timeline.dispose();
+		doc.defaultView!.close();
+	}
+});
+
+test("failed Live preservation leaves the saved view uncommitted and restores playback intent", async () => {
+	const doc = new JSDOM("<div></div>").window.document;
+	const container = doc.querySelector("div")!;
+	let restored = false;
+	const timeline = createMeasurementTimeline(container, {
+		schema: {},
+		store: { read: async () => ({ version: 1, moments: [] }), write: async () => {} },
+		getPlaybackState: () => true,
+		onPreserveLive: async () => null,
+		onRestoreSnapshot: () => { restored = true; },
+	});
+	try {
+		await timeline.ready;
+		await timeline.record({ title: "Saved", kind: "snapshot", time: 2, snapshot: snapshot("saved", 2) });
+		const playback: boolean[] = [];
+		container.addEventListener("bk:timeline-live", (event) => playback.push((event as CustomEvent).detail.playing));
+		await timeline.restoreSnapshot(snapshot("saved", 2));
+		expect(restored).toBe(false);
+		expect(timeline.isAtPast()).toBe(false);
+		expect(container.querySelector(".bk-saved-live")?.getAttribute("aria-current")).toBe("true");
+		expect(playback).toEqual([true]);
+	} finally {
+		timeline.dispose();
+		doc.defaultView!.close();
+	}
+});
+
+test("reset invalidates an in-flight Live capture without restoring a stale moment", async () => {
+	const doc = new JSDOM("<div></div>").window.document;
+	const phases: boolean[] = [];
+	const live = Promise.withResolvers<ReturnType<typeof snapshot>>();
+	let restoreCalls = 0;
+	const timeline = createMeasurementTimeline(doc.querySelector("div")!, {
+		schema: {},
+		store: { read: async () => ({ version: 1, moments: [] }), write: async () => {} },
+		onPreserveLive: () => live.promise,
+		onRestoreSnapshot: () => { restoreCalls++; },
+		onTransitionPendingChange: (pending) => phases.push(pending),
+	});
+	try {
+		await timeline.ready;
+		const saved = snapshot("saved", 2);
+		await timeline.record({ title: saved.id, kind: "snapshot", time: saved.time, snapshot: saved });
+		const open = timeline.restoreSnapshot(saved);
+		expect(timeline.isTransitioning()).toBe(true);
+		await timeline.restoreSnapshot(saved);
+		timeline.reset();
+		live.resolve(snapshot("live", 12));
+		await open;
+		expect(restoreCalls).toBe(0);
+		expect(phases).toEqual([true, false]);
+		expect(timeline.isAtPast()).toBe(false);
+		expect(timeline.getSavedMoments()).toHaveLength(1);
+	} finally {
+		timeline.dispose();
+		doc.defaultView!.close();
+	}
+});

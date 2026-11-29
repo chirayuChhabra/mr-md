@@ -1,6 +1,7 @@
 import { canvasFramingRuntime } from "./canvas-framing.js";
 import {
-	pausedInteractionRuntime,
+	canvasPlaybackRuntime,
+	frameRedrawRuntime,
 	simulationAuthoringRuntime,
 	workspaceKeyboardBridge,
 } from "./simulation-runtime.js";
@@ -49,7 +50,7 @@ window.__loop = false;
 window.bkSetupCalled = false;
 ${simulationAuthoringRuntime}
 ${snapshotRuntimeCode}
-${pausedInteractionRuntime}
+${frameRedrawRuntime}
 ${workspaceKeyboardBridge}
 window.__bkTheme = { colors: {}, theme: "light", palette: "ink", ui: "standard" };
 window.__bkStepCallbacks = [];
@@ -143,9 +144,7 @@ window.addEventListener("message", function(e) {
     document.documentElement.style.backgroundColor = bg;
     document.body.style.backgroundColor = bg;
     window.dispatchEvent(new CustomEvent("bk:theme-changed", { detail: window.__bkTheme }));
-    if (!window.__loop && typeof window.__renderFrame === "function") {
-      window.__renderFrame();
-    }
+    __bkRedrawPausedFrame();
   } else if (e.data.type === "bk:steps-set-step") {
     if (typeof window.__stopLoop === "function") {
       window.__stopLoop();
@@ -160,9 +159,7 @@ window.addEventListener("message", function(e) {
     window.__bkStepCallbacks.forEach(function(fn) {
       try { fn(window.__currentStepIndex, window.__currentStepData, window.__simProps); } catch(err) { console.error(err); }
     });
-    if (typeof window.__renderFrame === "function") {
-      window.__renderFrame();
-    }
+    __bkRedrawFrame();
   } else if (e.data.type === "bk:steps-reset-step") {
     if (typeof window.__stopLoop === "function") {
       window.__stopLoop();
@@ -176,22 +173,18 @@ window.addEventListener("message", function(e) {
     window.__bkResetCallbacks.forEach(function(fn) {
       try { fn(window.__currentStepIndex, window.__currentStepData); } catch(err) { console.error(err); }
     });
-    if (typeof window.__renderFrame === "function") {
-      window.__renderFrame();
-    }
+    __bkRedrawFrame();
   } else if (e.data.type === "bk:set-props") {
     window.__simProps = { ...window.__simProps, ...e.data.props };
     window.dispatchEvent(new CustomEvent("bk:props", { detail: window.__simProps }));
     if (window.__loop && typeof window.__startLoop === "function") {
       window.__startLoop();
-    } else if (typeof window.__renderFrame === "function") {
-      window.__renderFrame();
+    } else {
+      __bkRedrawFrame();
     }
   } else if (e.data.type === "bk:action") {
     window.dispatchEvent(new CustomEvent("bk:action", { detail: { action: e.data.action } }));
-    if (!window.__loop && typeof window.__renderFrame === "function") {
-      window.__renderFrame();
-    }
+    __bkRedrawPausedFrame();
   } else if (e.data.type === "bk:sim-play-state") {
     if (e.data.playing) {
       if (typeof window.__startLoop === "function") window.__startLoop();
@@ -219,6 +212,7 @@ if (window.parent && window.parent !== window) {
 }
 
 ${canvasFramingRuntime(450)}
+${canvasPlaybackRuntime}
 window.bkOnStep = function(callback) {
   window.__bkStepCallbacks.push(callback);
   if (window.__currentStepData !== null) {
@@ -243,97 +237,20 @@ window.bkSetup = function(requestedW, requestedH, loopFnOrOpts, maybeLoopFn) {
   const options = setup.options;
   if (typeof loopFn !== "function") return;
 
-  let loopId = null;
-  let cachedFit = window.bkFitCanvas(canvas, requestedW || 800, requestedH || 450, options);
+  const fitCanvas = () => window.bkFitCanvas(canvas, requestedW, requestedH, options);
 
   function renderFrame() {
-    if (window.innerWidth >= 32 && window.innerHeight >= 32) {
-      cachedFit = window.bkFitCanvas(canvas, requestedW || 800, requestedH || 450, options);
-      ctx.save();
-      if (cachedFit.framing !== "contain") {
-        ctx.scale(cachedFit.scale, cachedFit.scale);
-
-        const bg = window.bkColor("bg");
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, cachedFit.windowWidth, cachedFit.windowHeight);
-
-        ctx.save();
-        ctx.translate(cachedFit.offsetX, cachedFit.offsetY);
-        ctx.scale(cachedFit.fitScale, cachedFit.fitScale);
-
-        const frameInfo = {
-          width: cachedFit.width,
-          height: cachedFit.height,
-          scale: cachedFit.fitScale,
-          offsetX: cachedFit.offsetX,
-          offsetY: cachedFit.offsetY,
-          viewportWidth: cachedFit.viewportWidth,
-          viewportHeight: cachedFit.viewportHeight,
-          originX: cachedFit.originX,
-          originY: cachedFit.originY,
-          windowWidth: cachedFit.windowWidth,
-          windowHeight: cachedFit.windowHeight,
-          framing: cachedFit.framing
-        };
-
-        loopFn(ctx, cachedFit.width, cachedFit.height, frameInfo);
-        ctx.restore();
-      } else {
-        ctx.scale(cachedFit.scale, cachedFit.scale);
-        loopFn(ctx, cachedFit.width, cachedFit.height);
-      }
-      ctx.restore();
-    }
-  }
-  window.__renderFrame = renderFrame;
-
-  function loop() {
-    renderFrame();
-    if (window.__loop) {
-      loopId = requestAnimationFrame(loop);
-    } else {
-      loopId = null;
-    }
+    if (__bkCanDrawCanvas()) __bkDrawCanvasFrame(ctx, fitCanvas(), loopFn);
   }
 
-  window.__startLoop = function() {
-    window.__loop = true;
-    if (!loopId) {
-      loop();
-    }
-  };
+  fitCanvas();
+  __bkInstallCanvasPlayback(renderFrame, fitCanvas, true);
 
-  window.__stopLoop = function() {
-    window.__loop = false;
-    if (loopId) {
-      cancelAnimationFrame(loopId);
-      loopId = null;
-    }
-  };
-
-  function initDraw() {
-    if (window.innerWidth >= 32 && window.innerHeight >= 32) {
-      cachedFit = window.bkFitCanvas(canvas, requestedW || 800, requestedH || 450, options);
-      loop();
-    } else {
-      requestAnimationFrame(initDraw);
-    }
-  }
-  initDraw();
-
-  function handleResize() {
-    cachedFit = window.bkFitCanvas(canvas, requestedW || 800, requestedH || 450, options);
-    if (!window.__loop) {
-      renderFrame();
-    }
-  }
-
-  window.addEventListener("resize", handleResize);
-  window.addEventListener("bk:theme-changed", () => {
-    if (!window.__loop) {
-      renderFrame();
-    }
+  window.addEventListener("resize", function() {
+    fitCanvas();
+    __bkRedrawPausedFrame(renderFrame);
   });
+  window.addEventListener("bk:theme-changed", () => __bkRedrawPausedFrame(renderFrame));
 };
 
 window.bkCompleteStep = function(stepIndexOrMsg, feedbackMsg) {

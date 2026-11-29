@@ -101,5 +101,17 @@ test('workspace preserves shell, source scroll, sidebar geometry and route clean
  await page.evaluate(()=>{(window as any).enterWorld(document.querySelector('#world'));(window as any).exitWorld();const a=document.querySelector<HTMLAnchorElement>('.bk-nav a')!;a.href='/third';a.click()});
  await page.waitForFunction(()=>location.pathname==='/third');
  expect(await page.$eval('body',el=>el.classList.contains('bk-world-immersive'))).toBe(false);
+
+ await page.evaluate(() => {
+  const link = document.querySelector<HTMLAnchorElement>('.bk-nav a')!;
+  link.href = '/other';
+  (window as any).expand('sim');
+  (window as any).collapse();
+  link.click();
+ });
+ await page.waitForFunction(() => location.pathname === '/other');
+ await page.goBack();
+ await page.waitForFunction(() => location.pathname === '/third');
+ expect(await page.$('.bk-object--maximized')).toBeNull();
  } finally {await browser.close();server.stop(true)}
 },30000);

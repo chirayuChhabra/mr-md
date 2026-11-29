@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Restore saved simulation state, controls, and measurement history together. Returning to Live restores its previous playback state, and a failed capture leaves the Live run available.
+- Keep browser Back and close actions in sync for expanded labs and worlds, including labs on pages with Blog Kit replacement engines.
+- Reinitialize Blog Kit replacement controls after Markdown edits in `mr-md dev`. In-place lesson reloads now close expanded workspaces before replacing the lesson.
+- Keep a single animation loop for block and guided-step simulations when playback starts before the canvas becomes visible.
+- Make browser Back dismiss Search, Contents, and Appearance on phones. Forward reopens the overlay on the correct lesson.
+
+### Changed
+- Batch telemetry readout lookups and reuse number formatters to reduce work during simulation playback.
+- Cache authored phone search passages and their normalized text. Search still reads edited code from open lessons.
+
 ## [4.0.0-alpha.3] - 2026-11-26
 
 ### Added

@@ -71,11 +71,73 @@ test("same-lesson search selection does not trap course Back in a duplicate less
 		await enterLesson(page, "coding");
 		await search(page, "lightest option");
 		await page.waitForSelector('.bk-phone-search-dialog a');
-		await page.locator('.bk-phone-search-dialog a').click();
-		await page.waitForFunction(() => !!location.hash && !document.querySelector<HTMLDialogElement>('.bk-phone-search-dialog')?.open);
+		await page.keyboard.press("Enter");
+		await page.waitForFunction(() =>
+			location.hash && document.activeElement?.id === decodeURIComponent(location.hash.slice(1)) &&
+			!document.querySelector<HTMLDialogElement>('.bk-phone-search-dialog')?.open
+		);
 		await page.locator('button[aria-label="Back to course"]').click();
 		await page.waitForFunction(() => location.pathname.endsWith('/index.html'));
 		expect(await page.$('.bk-phone-catalogue')).not.toBeNull();
+	} finally { await page.close(); }
+});
+
+for (const overlay of ["contents", "appearance", "search"] as const) {
+	test(`phone Back and Forward restore ${overlay} on its lesson`, async () => {
+		const page = await phone();
+		const trigger = `#bk-phone-${overlay}`;
+		const visible = overlay === "search"
+			? ".bk-phone-search-dialog[open]"
+			: `.bk-shell[data-mobile-open="true"][data-phone-panel="${overlay}"]`;
+		const focused = overlay === "search" ? "#bk-phone-search-input" : "#bk-drawer-close";
+		try {
+			await open(page, "index");
+			await enterLesson(page, "coding");
+			const scroll = await page.$eval(".bk-main", el => {
+				el.scrollTop = 120;
+				return el.scrollTop;
+			});
+			await page.$eval(trigger, el => (el as HTMLElement).focus({ preventScroll: true }));
+			await page.locator(trigger).click();
+			await page.waitForSelector(visible);
+			await page.goBack();
+			await page.waitForSelector(visible, { hidden: true });
+			expect(await page.$eval(trigger, el => el === document.activeElement)).toBe(true);
+			expect(await page.$eval(".bk-main", el => el.scrollTop)).toBe(scroll);
+			await page.goForward();
+			await page.waitForSelector(visible);
+			await Promise.all([
+				page.evaluate(() => new Promise<void>(resolve => {
+					window.addEventListener("popstate", () => resolve(), { once: true });
+				})),
+				overlay === "appearance"
+					? page.locator('button[aria-label="Close appearance"]').click()
+					: page.keyboard.press("Escape"),
+			]);
+			await page.waitForSelector(visible, { hidden: true });
+			await page.waitForFunction(selector => document.querySelector(selector) === document.activeElement, {}, trigger);
+			await page.goBack();
+			await page.waitForSelector(".bk-phone-catalogue");
+			await page.evaluate(() => history.go(2));
+			await page.waitForSelector(visible);
+			expect(await page.$(".bk-phone-catalogue")).toBeNull();
+			expect(await page.$eval(focused, el => el === document.activeElement)).toBe(true);
+		} finally { await page.close(); }
+	});
+}
+
+test("selecting a phone Contents link closes the drawer before focusing its heading", async () => {
+	const page = await phone();
+	try {
+		await open(page, "index");
+		await enterLesson(page, "coding");
+		await page.locator("#bk-phone-contents").click();
+		await page.locator(".bk-nav a").click();
+		await page.waitForFunction(() =>
+			location.hash && document.activeElement?.id === decodeURIComponent(location.hash.slice(1))
+		);
+		await page.goBack();
+		await page.waitForSelector(".bk-phone-catalogue");
 	} finally { await page.close(); }
 });
 
@@ -87,6 +149,27 @@ test("course search opens the matching passage while lesson search stays scoped"
 		await page.waitForSelector('.bk-phone-search-dialog a');
 		const destinations = await page.$$eval('.bk-phone-search-dialog a', links => links.map(link => (link as HTMLAnchorElement).href));
 		expect(destinations.every(href => href.includes('/agent-skills.html#'))).toBe(true);
+		await page.goBack();
+		await page.waitForSelector('.bk-phone-search-dialog[open]', { hidden: true });
+		await page.evaluate(() => {
+			const parse = DOMParser.prototype.parseFromString;
+			let count = 0;
+			DOMParser.prototype.parseFromString = function (...args) {
+				count++;
+				return parse.apply(this, args);
+			};
+			document.addEventListener('search-parses', event => {
+				(event as CustomEvent<{ count: number }>).detail.count = count;
+			});
+		});
+		await search(page, "MR_MD_SKILL_REF");
+		await page.waitForSelector('.bk-phone-search-dialog a');
+		expect(await page.evaluate(() => {
+			const detail = { count: -1 };
+			document.dispatchEvent(new CustomEvent('search-parses', { detail }));
+			return detail.count;
+		})).toBe(0);
+		expect(await page.$$eval('.bk-phone-search-dialog a', links => links.map(link => (link as HTMLAnchorElement).href))).toEqual(destinations);
 		await page.locator('.bk-phone-search-dialog a').click();
 		await page.waitForFunction(() => location.pathname.endsWith('/agent-skills.html') && !!location.hash);
 		expect(await page.evaluate(() => document.activeElement?.id === decodeURIComponent(location.hash.slice(1)))).toBe(true);

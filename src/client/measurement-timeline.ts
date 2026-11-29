@@ -57,13 +57,20 @@ export interface CreateMeasurementTimelineOptions {
 	getVisibleKeys?: () => string[];
 	onSelect?: (key: string) => void;
 	onCompareBranch?: (branchId: string) => void;
+	onPreserveLive?: () => Promise<SimulationSnapshot | null>;
 	onRestoreSnapshot?: (
 		snapshot: SimulationSnapshot,
-		entry?: MeasurementTimelineEntry,
-	) => Promise<boolean> | boolean | void;
+	) => Promise<boolean> | boolean | undefined;
+	onTransitionPendingChange?: (pending: boolean) => void;
 	canRestoreSnapshot?: () => boolean;
 	getPlaybackState?: () => boolean;
 }
+
+type PreservedLive = { snapshot: SimulationSnapshot; playing: boolean };
+
+type SavedView =
+	| { kind: "live" }
+	| { kind: "saved"; moment: SavedMoment; live: PreservedLive };
 
 export function createMeasurementTimeline(
 	container: HTMLElement,
@@ -80,16 +87,12 @@ export function createMeasurementTimeline(
 		);
 	let moments: SavedMoment[] = [];
 	let persistedMoments: SavedMoment[] = [];
-	let workspace: SimulationSnapshot | undefined;
-	let selected: SavedMoment | null = null;
+	let view: SavedView = { kind: "live" };
 	let initial: SavedMoment | null = null;
-	let normalState: SimulationSnapshot | undefined;
-	let normalPlaying = false;
-	let preview = false;
-	let busy = false;
+	let pendingTransition: symbol | null = null;
+	let savingName = false;
 	let disposed = false;
 	let loadFailed = false;
-	let restoreRequest = 0;
 	let queue: Promise<void> = Promise.resolve();
 	let persistSequence = 0;
 	let collapseAll = false;
@@ -119,12 +122,16 @@ export function createMeasurementTimeline(
 	toolbar.className = "bk-saved-toolbar";
 	container.replaceChildren(status, toolbar, detail, list, storageLabel);
 	const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-	const emit = (viewing: boolean, time?: number) => {
+	const publishView = (time?: number) => {
+		const viewing = view.kind === "saved";
 		const EventCtor = win?.CustomEvent || CustomEvent;
 		container.dispatchEvent(
 			new EventCtor("bk:snapshot-view-change", {
 				bubbles: true,
-				detail: { viewing, time },
+				detail: {
+					viewing,
+					time: view.kind === "saved" ? view.moment.snapshot.time : time,
+				},
 			}),
 		);
 	};
@@ -222,7 +229,7 @@ export function createMeasurementTimeline(
 		el.type = "button";
 		el.className = `bk-saved-button${primary ? " bk-saved-button--primary" : ""}`;
 		el.textContent = text;
-		el.disabled = busy;
+		el.disabled = pendingTransition !== null || savingName;
 		el.addEventListener("click", action);
 		return el;
 	};
@@ -242,47 +249,70 @@ export function createMeasurementTimeline(
 		el.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[label]}</svg>`;
 		return el;
 	};
-	const restore = async (snapshot: SimulationSnapshot): Promise<boolean> => {
-		if (
-			!options.onRestoreSnapshot ||
-			options.canRestoreSnapshot?.() === false ||
-			!snapshot.isExact
-		) {
-			feedback("This simulation cannot restore this saved moment.");
-			return false;
-		}
-		try {
-			return (await options.onRestoreSnapshot(clone(snapshot))) !== false;
-		} catch {
-			feedback(
-				"Could not open this moment. Your current experiment is preserved.",
-			);
-			return false;
-		}
+	const beginTransition = () => {
+		const request = Symbol();
+		pendingTransition = request;
+		options.onTransitionPendingChange?.(true);
+		render();
+		return request;
+	};
+	const clearTransition = () => {
+		if (pendingTransition === null) return;
+		pendingTransition = null;
+		options.onTransitionPendingChange?.(false);
+	};
+	const finishTransition = () => {
+		clearTransition();
+		render();
+	};
+	const commitView = (next: SavedView, time?: number) => {
+		view = next;
+		finishTransition();
+		publishView(time);
+	};
+	const setLivePoint = (snapshot: SimulationSnapshot, playing: boolean) => {
+		branch.presentPoint = {
+			time: snapshot.time,
+			values: snapshot.telemetry,
+			playing,
+			snapshot,
+		};
 	};
 	const open = async (moment: SavedMoment) => {
-		if (busy) return;
-		await ready;
-		const request = ++restoreRequest;
-		busy = true;
-		render();
-		const fromNormal = !normalState;
-		const wasPlaying =
-			options.getPlaybackState?.() ?? branch.presentPoint?.playing ?? false;
-		const restored = await restore(moment.snapshot);
-		if (restored && fromNormal && workspace?.isExact) {
-			normalState = clone(workspace);
-			normalPlaying = wasPlaying;
+		if (disposed || savingName || pendingTransition !== null) return;
+		const restore = options.onRestoreSnapshot;
+		if (
+			!restore ||
+			options.canRestoreSnapshot?.() === false ||
+			!moment.snapshot.isExact
+		) {
+			feedback("This simulation cannot restore this saved moment.");
+			return;
 		}
-		if (disposed || request !== restoreRequest) return;
-		if (restored) {
-			selected = moment;
+		const request = beginTransition();
+		const from = view;
+		const playing =
+			options.getPlaybackState?.() ?? branch.presentPoint?.playing ?? false;
+		let live = from.kind === "saved" ? from.live : undefined;
+		let restored = false;
+		try {
+			if (!live) {
+				const snapshot = options.onPreserveLive
+					? await options.onPreserveLive()
+					: branch.presentPoint?.snapshot;
+				if (snapshot?.isExact) live = { snapshot: clone(snapshot), playing };
+			}
+			if (request !== pendingTransition) return;
+			if (live) restored = (await restore(clone(moment.snapshot))) !== false;
+		} catch {}
+		if (request !== pendingTransition) return;
+		if (restored && live) {
+			setLivePoint(live.snapshot, live.playing);
 			autoExpanded =
 				collapsed.has(moment.id) || (collapseAll && !expanded.has(moment.id))
 					? moment.id
 					: null;
-			preview = true;
-			emit(true, moment.snapshot.time);
+			commitView({ kind: "saved", moment, live });
 			if (
 				storageLabel.textContent === "States saved on this device" &&
 				(!moment.snapshot.measurementHistory ||
@@ -292,57 +322,55 @@ export function createMeasurementTimeline(
 			) {
 				feedback("This saved state has no recorded graph history.");
 			}
-		} else
-			feedback(
-				"Could not open this moment. Your current experiment is preserved.",
-			);
-		busy = false;
-		render();
+			return;
+		}
+		finishTransition();
+		if (from.kind === "live") restorePlayback(playing);
+		feedback(
+			"Could not open this moment. Your current experiment is preserved.",
+		);
 	};
 	const returnToPresent = async () => {
-		if (busy || !normalState) return;
-		const request = ++restoreRequest;
-		const current = clone(normalState);
-		busy = true;
-		render();
-		const restored = await restore(current);
-		if (disposed || request !== restoreRequest) return;
+		if (
+			disposed ||
+			savingName ||
+			pendingTransition !== null ||
+			view.kind !== "saved"
+		)
+			return;
+		const restore = options.onRestoreSnapshot;
+		if (!restore || options.canRestoreSnapshot?.() === false) {
+			feedback("This simulation cannot restore the Live experiment.");
+			return;
+		}
+		const request = beginTransition();
+		const { live } = view;
+		let restored = false;
+		try {
+			restored = (await restore(clone(live.snapshot))) !== false;
+		} catch {}
+		if (request !== pendingTransition) return;
 		if (restored) {
-			preview = false;
-			selected = null;
 			autoExpanded = null;
-			normalState = undefined;
-			workspace = current;
-			emit(false, current.time);
-			branch.presentPoint = {
-				time: current.time,
-				values: current.telemetry,
-				playing: normalPlaying,
-				snapshot: current,
-			};
-			restorePlayback(normalPlaying);
-			normalPlaying = false;
+			setLivePoint(live.snapshot, live.playing);
+			commitView({ kind: "live" }, live.snapshot.time);
+			restorePlayback(live.playing);
 		} else {
-			emit(true, selected?.snapshot.time);
+			finishTransition();
 			feedback("Could not return yet. Your experiment is still preserved.");
 		}
-		busy = false;
-		render();
 	};
 	const continueFromSnapshot = () => {
-		if (busy || !preview || !selected) return null;
-		workspace = clone(selected.snapshot);
-		selected = null;
-		normalState = undefined;
-		normalPlaying = false;
+		if (disposed || pendingTransition !== null || view.kind !== "saved")
+			return null;
+		const snapshot = clone(view.moment.snapshot);
+		setLivePoint(snapshot, false);
 		autoExpanded = null;
-		preview = false;
-		emit(false, workspace.time);
+		commitView({ kind: "live" }, snapshot.time);
 		const EventCtor = win?.CustomEvent || CustomEvent;
 		container.dispatchEvent(
 			new EventCtor("bk:state-resumed", { bubbles: true }),
 		);
-		render();
 		return "main";
 	};
 	const render = () => {
@@ -376,11 +404,11 @@ export function createMeasurementTimeline(
 		toolbar.append(heading, toggleAll);
 		detail.hidden = false;
 		const live = button("Live", () => {
-			if (normalState) void returnToPresent();
+			void returnToPresent();
 		});
 		live.className = "bk-saved-live";
 		live.setAttribute("aria-label", "Return to live experiment");
-		if (!normalState) live.setAttribute("aria-current", "true");
+		if (view.kind === "live") live.setAttribute("aria-current", "true");
 		detail.replaceChildren(live);
 		if (!moments.length && !initial) {
 			const empty = doc.createElement("p");
@@ -392,7 +420,8 @@ export function createMeasurementTimeline(
 			const card = doc.createElement("article");
 			card.className = "bk-saved-card";
 			card.dataset.savedId = moment.id;
-			if (selected?.id === moment.id && preview) card.dataset.selected = "true";
+			const selected = view.kind === "saved" && view.moment.id === moment.id;
+			if (selected) card.dataset.selected = "true";
 			const isCollapsed =
 				autoExpanded !== moment.id &&
 				(collapsed.has(moment.id) || (collapseAll && !expanded.has(moment.id)));
@@ -400,8 +429,7 @@ export function createMeasurementTimeline(
 			const opener = button(moment.name, () => void open(moment));
 			opener.className = "bk-saved-open";
 			opener.setAttribute("aria-label", `Load ${moment.name}`);
-			if (selected?.id === moment.id && preview)
-				opener.setAttribute("aria-current", "true");
+			if (selected) opener.setAttribute("aria-current", "true");
 			const name = doc.createElement("span");
 			name.textContent = moment.name;
 			opener.replaceChildren(name);
@@ -437,17 +465,22 @@ export function createMeasurementTimeline(
 						});
 						form.addEventListener("submit", async (event) => {
 							event.preventDefault();
-							if (!input.value.trim() || busy) return;
+							if (
+								!input.value.trim() ||
+								savingName ||
+								pendingTransition !== null
+							)
+								return;
 							moment.name = input.value.trim();
 							moment.snapshot.label = moment.name;
-							busy = true;
+							savingName = true;
 							submit.disabled = true;
 							try {
 								await persist();
 							} catch {
 								// persist reports storage failures without discarding the edit.
 							} finally {
-								busy = false;
+								savingName = false;
 								render();
 							}
 						});
@@ -577,10 +610,13 @@ export function createMeasurementTimeline(
 			playing: boolean,
 			snapshot?: SimulationSnapshot,
 		) {
-			if (preview) return;
-			branch.presentPoint = { time, values, playing, snapshot };
-			if (!snapshot?.isExact) return;
-			workspace = clone(snapshot);
+			if (pendingTransition !== null || view.kind === "saved") return;
+			branch.presentPoint = {
+				time,
+				values,
+				playing,
+				snapshot: snapshot && clone(snapshot),
+			};
 		},
 		async record(entry: MeasurementTimelineEntry) {
 			if (entry.kind !== "snapshot" || !entry.snapshot?.isExact) return;
@@ -643,28 +679,26 @@ export function createMeasurementTimeline(
 		},
 
 		isAtPast() {
-			return preview;
+			return view.kind === "saved";
+		},
+		isTransitioning() {
+			return pendingTransition !== null;
 		},
 		showFeedback: feedback,
 		getSavedMoments() {
 			return clone(moments);
 		},
 		reset() {
-			restoreRequest++;
-			busy = false;
-			preview = false;
-			selected = null;
-			workspace = undefined;
-			normalState = undefined;
-			normalPlaying = false;
+			autoExpanded = null;
 			initial = null;
-			emit(false);
-			render();
+			delete branch.startPoint;
+			delete branch.presentPoint;
+			commitView({ kind: "live" });
 		},
 		dispose() {
 			disposed = true;
 			clearTimeout(feedbackTimer);
-			restoreRequest++;
+			clearTransition();
 			win?.removeEventListener("pagehide", onPageHide);
 			container.replaceChildren();
 		},

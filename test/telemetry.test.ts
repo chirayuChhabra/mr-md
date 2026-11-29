@@ -460,6 +460,7 @@ slug: telemetry-test
 
 			try {
 				(globalThis as any).window = {
+					addEventListener: () => {},
 					scrollY: 250,
 					scrollTo: (opts: any) => {
 						scrolledTo = opts;
@@ -769,7 +770,7 @@ slug: telemetry-test
 			const origDoc = (globalThis as any).document;
 			const origWin = (globalThis as any).window;
 			try {
-				(globalThis as any).window = { scrollY: 0, scrollTo: () => {} };
+				(globalThis as any).window = { addEventListener: () => {}, scrollY: 0, scrollTo: () => {} };
 				(globalThis as any).document = {
 					body: { style: { overflow: "" }, classList: { add: () => {}, remove: () => {} } },
 					documentElement: { scrollTop: 0 },

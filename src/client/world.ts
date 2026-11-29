@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { CLOSE_ICON } from "../simulation-toolbar.js";
 import { bkIsPhone } from "./device.js";
+import { lessonHistory } from "./lesson-history.js";
 
 let activeWorldFigure = null;
 const registeredPortals = new Map();
@@ -1413,20 +1414,21 @@ bkRegisterWorldTransition("pixel", pixelGatewayTransition);
 // CORE RUNTIME: TOPBAR INTEGRATION, ENTER, EXIT, AND INTERACTION CONTROLLER
 // ============================================================================
 
-let worldHistoryPushed = false;
 let sourceScroll = null;
 let worldExitGeneration = 0;
 
-function pushWorldHistoryState() {
-	if (worldHistoryPushed) return;
-	worldHistoryPushed = true;
-	try {
-		window.history.pushState({ bkWorld: true }, "", window.location.href);
-	} catch (_) {}
+function openWorldHistoryEntry() {
+	lessonHistory().openTransient({
+		kind: "world",
+		close: (reason) =>
+			bkExitWorld(undefined, {
+				fromPopstate: true,
+				immediate: reason === "navigation",
+			}),
+	});
 }
 
 function attachTopbarWorldControls(figure) {
-	pushWorldHistoryState();
 	const breadcrumbs = document.querySelector(".bk-topbar-breadcrumbs");
 	if (breadcrumbs && !breadcrumbs.querySelector(".bk-world-crumb-item")) {
 		const label =
@@ -1503,6 +1505,7 @@ function captureWorldSource() {
 
 export function bkEnterWorld(figure) {
 	if (!figure || bkIsPhone()) return;
+	openWorldHistoryEntry();
 	captureWorldSource();
 	activeWorldFigure = figure;
 	figure.classList.add("bk-world--active");
@@ -1564,39 +1567,8 @@ export function bkExitWorld(figure, options = {}) {
 		return;
 	const exitGeneration = ++worldExitGeneration;
 
-	if (!options?.fromPopstate && worldHistoryPushed) {
-		worldHistoryPushed = false;
-		if (typeof window !== "undefined" && window) {
-			window.__bk_suppress_router_popstate = true;
-			setTimeout(() => {
-				if (typeof window !== "undefined" && window) {
-					window.__bk_suppress_router_popstate = false;
-				}
-			}, 300);
-			// A cached route must not push its entry before this traversal finishes.
-			let resolveHistory: () => void;
-			const pendingHistory = new Promise<void>((resolve) => {
-				resolveHistory = resolve;
-			});
-			window.__bk_pending_world_popstate = pendingHistory;
-			const completeHistory = () => {
-				window.removeEventListener("popstate", completeHistory);
-				clearTimeout(historyTimeout);
-				if (window.__bk_pending_world_popstate === pendingHistory)
-					window.__bk_pending_world_popstate = undefined;
-				resolveHistory();
-			};
-			const historyTimeout = setTimeout(completeHistory, 300);
-			window.addEventListener("popstate", completeHistory, { once: true });
-			try {
-				window.history.back();
-			} catch (_) {
-				completeHistory();
-			}
-		}
-	} else {
-		worldHistoryPushed = false;
-	}
+	if (options.fromPopstate) lessonHistory().forgetTransient("world");
+	else lessonHistory().dismissTransient("world");
 
 	if (document.fullscreenElement) {
 		try {
@@ -1984,6 +1956,7 @@ function setupWorldPortal(figure) {
 				flightCanvas &&
 				this.transition.traverse
 			) {
+				openWorldHistoryEntry();
 				fullscreen.setAttribute("aria-hidden", "false");
 				fullscreen.classList.add("bk-world--active", "bk-world--flying");
 				figure.classList.add("bk-world--active");
@@ -2069,16 +2042,6 @@ function setupWorldPortal(figure) {
  * Initialize World Portals & Intersection Observer
  */
 export function bkInitWorldPortals() {
-	if (window.history?.state?.bkWorld) {
-		try {
-			window.history.replaceState(
-				{ ...window.history.state, bkWorld: false },
-				"",
-				window.location.href,
-			);
-		} catch (_) {}
-	}
-
 	if (!worldObserver) {
 		worldObserver = new IntersectionObserver(
 			(entries) => {
@@ -2268,20 +2231,6 @@ export function bkWireWorldPortals() {
 			const iframe = fullscreen?.querySelector("iframe");
 			if (!iframe?.contentWindow || e.source !== iframe.contentWindow) return;
 			bkExitWorld();
-		}
-	});
-
-	// Popstate listener: Browser Back button or swipe gesture exits active world view
-	window.addEventListener("popstate", () => {
-		const activeFs = document.querySelector(
-			".bk-world-fullscreen.bk-world--active, .bk-world-fullscreen.bk-world--flying",
-		);
-		if (
-			document.body.classList.contains("bk-world-immersive") ||
-			activeFs ||
-			activeWorldFigure
-		) {
-			bkExitWorld(activeWorldFigure, { fromPopstate: true });
 		}
 	});
 

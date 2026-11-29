@@ -4,6 +4,7 @@ import {
 	readPhoneAppData,
 } from "../phone-app-data.js";
 import { bkIsPhone } from "./device.js";
+import { bkWireSidebarToggle, type PhoneDrawerPanel } from "./ui.js";
 
 interface SearchPassage {
 	key: string;
@@ -11,9 +12,43 @@ interface SearchPassage {
 	title: string;
 	section: string;
 	text: string;
+	searchText: string;
+	searchSection: string;
+	searchBody: string;
 }
 
 type NavigationMode = "push" | "replace" | "pop";
+type PhoneOverlay = PhoneDrawerPanel | "search";
+
+type OverlayAction =
+	| { type: "open"; overlay: PhoneOverlay }
+	| { type: "dismiss" };
+
+type RouteAction =
+	| { type: "navigate"; url: URL; mode: Exclude<NavigationMode, "pop"> }
+	| { type: "section"; url: URL }
+	| { type: "course" };
+
+interface PhoneHistoryEntry {
+	index: number;
+	overlay: PhoneOverlay | null;
+}
+
+function readPhoneEntry(state: unknown): PhoneHistoryEntry {
+	const entry = (state as { bkPhone?: Partial<PhoneHistoryEntry> } | null)
+		?.bkPhone;
+	const { index, overlay } = entry ?? {};
+	return {
+		index:
+			typeof index === "number" && Number.isSafeInteger(index) && index >= 0
+				? index
+				: 0,
+		overlay:
+			overlay === "contents" || overlay === "appearance" || overlay === "search"
+				? overlay
+				: null,
+	};
+}
 
 interface Screen {
 	element: HTMLElement;
@@ -40,12 +75,25 @@ export function bkInitPhoneApp(): boolean {
 	const base = new URL("../", sourceUrl);
 	const screens = new Map<string, Screen>();
 	let data: PhoneAppData | undefined;
-	let current =
-		decodeURIComponent(location.pathname.slice(base.pathname.length)) ||
-		"index.html";
-	let historyIndex = 0;
+	let routeUrl = new URL(location.href);
+	let current = routeKey(routeUrl) ?? "index.html";
+	let entry = readPhoneEntry(history.state);
+	let visibleOverlay: PhoneOverlay | null = null;
 	let requestId = 0;
-	let pendingNavigation: { url: URL; mode: NavigationMode } | undefined;
+	let pendingDismissal: { index: number; action?: RouteAction } | undefined;
+
+	function routeKey(url: URL) {
+		if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname))
+			return;
+		try {
+			return (
+				decodeURIComponent(url.pathname.slice(base.pathname.length)) ||
+				"index.html"
+			);
+		} catch {
+			return;
+		}
+	}
 	let transition: Animation | undefined;
 	const reducedMotion = () =>
 		matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -63,11 +111,10 @@ export function bkInitPhoneApp(): boolean {
 			const top = main.scrollTop;
 			if (
 				top < 80 ||
-				shell.hasAttribute("data-mobile-open") ||
+				visibleOverlay ||
 				document.activeElement?.closest(".cm-editor, textarea, input") ||
 				(document.activeElement?.matches(":focus-visible") &&
-					document.activeElement.closest(".bk-phone-appbar")) ||
-				document.querySelector(".bk-phone-search-dialog[open]")
+					document.activeElement.closest(".bk-phone-appbar"))
 			) {
 				revealToolbar();
 				return;
@@ -146,7 +193,7 @@ export function bkInitPhoneApp(): boolean {
 	}
 	updateContents();
 	document.documentElement.dataset.phoneApp = "true";
-	history.replaceState({ ...history.state, bkPhoneIndex: 0 }, "");
+	history.replaceState({ ...history.state, bkPhone: entry }, "");
 	history.scrollRestoration = "manual";
 
 	const initial = document.createElement("section");
@@ -234,38 +281,42 @@ export function bkInitPhoneApp(): boolean {
 		return loading;
 	}
 	function show(url: URL, mode: NavigationMode) {
-		let key =
-			decodeURIComponent(url.pathname.slice(base.pathname.length)) ||
-			"index.html";
-		if (!data || !Object.hasOwn(data.routes, key)) return;
+		const key = routeKey(url);
+		if (!key || !data || !Object.hasOwn(data.routes, key)) return false;
 		const route = data.routes[key];
-		if (!route) return;
-		if (route.isChapter) key = data.home;
+		const screenKey = route.isChapter ? data.home : key;
+		const previousHash = routeUrl.hash;
+		routeUrl = url;
+		if (mode === "pop" && screenKey === current) {
+			if (url.hash !== previousHash) showSection(url, false);
+			setBusy(false);
+			return true;
+		}
 		const old = screens.get(current);
-		if (!old) return;
+		if (!old) return false;
 		old.scroll = main.scrollTop;
-		let screen = screens.get(key);
+		let screen = screens.get(screenKey);
 		if (!screen) {
 			const element = document.createElement("section");
 			element.className = "bk-phone-screen";
 			element.innerHTML = route.main;
 			preparePassages(element);
 			screen = { element, scroll: 0 };
-			screens.set(key, screen);
+			screens.set(screenKey, screen);
 		}
 		transition?.cancel();
-		current = key;
+		current = screenKey;
 		main.replaceChildren(screen.element);
 		updateContents();
-		shell.removeAttribute("data-mobile-open");
-		if (mode !== "pop") {
-			const overlay =
-				history.state?.bkPhoneSheet || history.state?.bkPhoneSearch;
-			if (mode === "push" && !overlay) historyIndex++;
-			const state = { bkPhoneIndex: historyIndex };
-			if (mode === "replace" || overlay) history.replaceState(state, "", url);
-			else history.pushState(state, "", url);
-		}
+		if (mode !== "pop")
+			writeEntry(
+				mode,
+				{
+					index: entry.index + (mode === "push" ? 1 : 0),
+					overlay: null,
+				},
+				url,
+			);
 		updateChrome(route);
 		window.dispatchEvent(new Event("bk-page-loaded"));
 		main.scrollTop = screen.scroll;
@@ -293,24 +344,36 @@ export function bkInitPhoneApp(): boolean {
 		revealToolbar();
 		setBusy(false);
 		document.querySelector(".bk-phone-route-error")?.remove();
+		return true;
 	}
-	function navigate(url: URL, mode: NavigationMode) {
-		// Dismiss the search history entry before changing the underlying route.
-		if (mode !== "pop" && history.state?.bkPhoneSearch) {
-			pendingNavigation = { url, mode };
-			history.back();
-			return;
-		}
+
+	function writeEntry(
+		mode: "push" | "replace",
+		next: PhoneHistoryEntry,
+		url?: URL,
+	) {
+		const state = { ...history.state, bkPhone: next };
+		if (mode === "push") history.pushState(state, "", url);
+		else history.replaceState(state, "", url);
+		entry = next;
+	}
+
+	function navigate(
+		url: URL,
+		mode: NavigationMode,
+		overlay: PhoneOverlay | null = null,
+	) {
 		const id = ++requestId;
+		const showRoute = () => {
+			if (id === requestId && show(url, mode)) renderOverlay(overlay);
+		};
 		if (data) {
-			show(url, mode);
+			showRoute();
 			return;
 		}
 		setBusy(true);
 		void load()
-			.then(() => {
-				if (id === requestId) show(url, mode);
-			})
+			.then(showRoute)
 			.catch(() => {
 				if (id === requestId) {
 					setBusy(false);
@@ -318,6 +381,85 @@ export function bkInitPhoneApp(): boolean {
 				}
 			});
 	}
+
+	function showSection(url: URL, smooth = true) {
+		if (url.hash && url.hash !== "#top") jumpToHash(url.hash, smooth);
+		else
+			main.scrollTo({
+				top: 0,
+				behavior: smooth && !reducedMotion() ? "smooth" : "instant",
+			});
+	}
+
+	function performRouteAction(action: RouteAction) {
+		switch (action.type) {
+			case "section":
+				if (action.url.hash && action.url.hash !== "#top") {
+					writeEntry("replace", entry, action.url);
+					routeUrl = action.url;
+				}
+				showSection(action.url);
+				break;
+			case "navigate":
+				navigate(action.url, action.mode);
+				break;
+			case "course":
+				if (!data) return;
+				if (entry.index > 0) history.go(-entry.index);
+				else navigate(new URL(data.home, base), "replace");
+				break;
+		}
+	}
+
+	function dismissOverlay(action?: RouteAction) {
+		if (pendingDismissal || !entry.overlay) return;
+		pendingDismissal = { index: entry.index, action };
+		renderOverlay(null, !action);
+		history.back();
+	}
+
+	function dispatchOverlay(action: OverlayAction) {
+		if (action.type === "dismiss") {
+			dismissOverlay();
+			return;
+		}
+		if (pendingDismissal || entry.overlay === action.overlay) return;
+		writeEntry(entry.overlay ? "replace" : "push", {
+			...entry,
+			overlay: action.overlay,
+		});
+		renderOverlay(action.overlay);
+	}
+
+	function dispatchRoute(action: RouteAction) {
+		if (pendingDismissal) return;
+		if (entry.overlay) dismissOverlay(action);
+		else performRouteAction(action);
+	}
+
+	function followLink(url: URL): boolean {
+		const key = routeKey(url);
+		if (
+			!key ||
+			(data
+				? !Object.hasOwn(data.routes, key)
+				: !url.pathname.endsWith(".html"))
+		)
+			return false;
+		const fromLesson = data && !data.routes[current]?.isChapter;
+		const toLesson = data && !data.routes[key]?.isChapter;
+		if (key === current) dispatchRoute({ type: "section", url });
+		else if (data?.routes[key]?.isChapter && fromLesson)
+			dispatchRoute({ type: "course" });
+		else
+			dispatchRoute({
+				type: "navigate",
+				url,
+				mode: fromLesson && toLesson ? "replace" : "push",
+			});
+		return true;
+	}
+
 	document.addEventListener("click", (event) => {
 		if (
 			event.defaultPrevented ||
@@ -337,39 +479,7 @@ export function bkInitPhoneApp(): boolean {
 		const url = rawHref.startsWith("#")
 			? new URL(rawHref, location.href)
 			: new URL(link.href);
-		if (
-			url.origin !== location.origin ||
-			!url.pathname.startsWith(base.pathname)
-		)
-			return;
-		const key =
-			decodeURIComponent(url.pathname.slice(base.pathname.length)) ||
-			"index.html";
-		if (data && !Object.hasOwn(data.routes, key)) return;
-		if (!data && !url.pathname.endsWith(".html")) return;
-		event.preventDefault();
-		if (history.state?.bkPhoneSearch) {
-			navigate(url, data?.routes[current]?.isChapter ? "push" : "replace");
-			return;
-		}
-		if (key === current) {
-			if (url.hash && url.hash !== "#top") {
-				// Section jumps replace the URL without adding a lesson-history entry.
-				const routeState = { ...history.state };
-				delete routeState.bkPhoneSearch;
-				history.replaceState(routeState, "", url);
-				jumpToHash(url.hash, true);
-			} else
-				main.scrollTo({
-					top: 0,
-					behavior: reducedMotion() ? "instant" : "smooth",
-				});
-			return;
-		}
-		const fromLesson = data && !data.routes[current]?.isChapter;
-		const toLesson = data && !data.routes[key]?.isChapter;
-		if (data?.routes[key]?.isChapter && fromLesson) returnToCourse();
-		else navigate(url, fromLesson && toLesson ? "replace" : "push");
+		if (followLink(url)) event.preventDefault();
 	});
 	const arrow = (left = false) =>
 		`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${left ? "M19 12H5m6-6-6 6 6 6" : "M5 12h14m-6-6 6 6-6 6"}"/></svg>`;
@@ -462,7 +572,7 @@ export function bkInitPhoneApp(): boolean {
 		"touchstart",
 		(event) => {
 			if (
-				shell.getAttribute("data-mobile-open") !== "true" ||
+				(visibleOverlay !== "contents" && visibleOverlay !== "appearance") ||
 				event.touches.length !== 1 ||
 				(event.target as Element).closest("input,select,textarea")
 			)
@@ -508,65 +618,27 @@ export function bkInitPhoneApp(): boolean {
 		() => {
 			const dismiss = sheetX >= 72 || sheetY >= 72;
 			resetSheet();
-			if (dismiss) document.getElementById("bk-drawer-close")?.click();
+			if (dismiss) dispatchOverlay({ type: "dismiss" });
 		},
 		{ passive: true },
 	);
 	sheet.addEventListener("touchcancel", resetSheet, { passive: true });
-	new MutationObserver(() => {
-		const open = shell.getAttribute("data-mobile-open") === "true";
-		if (open && !history.state?.bkPhoneSheet) {
-			history.pushState(
-				{
-					...history.state,
-					bkPhoneSheet: shell.dataset.phonePanel || "contents",
-				},
-				"",
-			);
-		} else if (!open && history.state?.bkPhoneSheet) history.back();
-	}).observe(shell, {
-		attributes: true,
-		attributeFilter: ["data-mobile-open"],
-	});
 	window.addEventListener("popstate", (event) => {
-		historyIndex = event.state?.bkPhoneIndex ?? 0;
-		if (pendingNavigation) {
-			const pending = pendingNavigation;
-			pendingNavigation = undefined;
-			navigate(pending.url, pending.mode);
+		entry = readPhoneEntry(event.state);
+		const url = new URL(location.href);
+		const pending = pendingDismissal;
+		pendingDismissal = undefined;
+		if (pending?.action && pending.index === entry.index && !entry.overlay) {
+			performRouteAction(pending.action);
 			return;
 		}
-		if (searchDialog.open && !event.state?.bkPhoneSearch) searchDialog.close();
-		if (event.state?.bkPhoneSearch) {
-			if (!searchDialog.open) openSearch(false);
-			return;
-		}
-		if (event.state?.bkPhoneSheet) {
-			if (shell.getAttribute("data-mobile-open") !== "true")
-				document
-					.getElementById(
-						event.state.bkPhoneSheet === "appearance"
-							? "bk-phone-appearance"
-							: "bk-phone-contents",
-					)
-					?.click();
-			return;
-		}
-		if (shell.getAttribute("data-mobile-open") === "true")
-			document.getElementById("bk-drawer-close")?.click();
-		const key =
-			decodeURIComponent(location.pathname.slice(base.pathname.length)) ||
-			"index.html";
-		if (key !== current) navigate(new URL(location.href), "pop");
+		const staysOnRoute = url.href === routeUrl.href;
+		renderOverlay(null, staysOnRoute && !entry.overlay);
+		navigate(url, "pop", entry.overlay);
 	});
-	function returnToCourse() {
-		if (!data) return;
-		if (historyIndex > 0) history.go(-historyIndex);
-		else navigate(new URL(data.home, base), "replace");
-	}
-	document
-		.getElementById("bk-phone-back")
-		?.addEventListener("click", returnToCourse);
+	document.getElementById("bk-phone-back")?.addEventListener("click", () => {
+		dispatchRoute({ type: "course" });
+	});
 
 	const searchDialog = document.createElement("dialog");
 	searchDialog.className = "bk-phone-search-dialog";
@@ -577,13 +649,60 @@ export function bkInitPhoneApp(): boolean {
 	const searchResults = requiredElement(searchDialog, "ul");
 	const searchStatus = requiredElement(searchDialog, "[role=status]");
 	let searchIndex: SearchPassage[] = [];
+	const authoredPassages = new Map<string, SearchPassage[]>();
+
+	function readSearchPassages(
+		key: string,
+		route: PhoneRouteData,
+	): SearchPassage[] {
+		const screen = screens.get(key);
+		const cached = authoredPassages.get(key);
+		if (!screen && cached) return cached;
+
+		const root =
+			screen?.element ??
+			new DOMParser().parseFromString(route.main, "text/html");
+		const matches: SearchPassage[] = [];
+		let section = route.title;
+		for (const el of preparePassages(root)) {
+			if (/^H[1-4]$/.test(el.tagName))
+				section = el.textContent?.trim() || section;
+			const text = (
+				el.querySelector<HTMLTextAreaElement>(".bk-runner-editor")?.value ??
+				el.textContent ??
+				""
+			)
+				.replace(/\s+/g, " ")
+				.trim();
+			if (!text) continue;
+			matches.push({
+				key,
+				id: el.id,
+				title: route.title,
+				section,
+				text,
+				searchText: `${section} ${text}`.toLocaleLowerCase(),
+				searchSection: section.toLocaleLowerCase(),
+				searchBody: text.toLocaleLowerCase(),
+			});
+		}
+		// Mounted lessons can contain user-edited code.
+		if (screen) authoredPassages.delete(key);
+		else authoredPassages.set(key, matches);
+		return matches;
+	}
+
 	let searchRequest = 0;
 	const clearSearch = requiredElement<HTMLButtonElement>(
 		searchDialog,
 		".bk-phone-search-clear",
 	);
-	function appendExcerpt(target: HTMLElement, value: string, words: string[]) {
-		const lower = value.toLocaleLowerCase();
+	function appendExcerpt(
+		target: HTMLElement,
+		passage: SearchPassage,
+		words: string[],
+	) {
+		const { text: value, searchBody: lower } = passage;
 		const positions = words
 			.map((word) => lower.indexOf(word))
 			.filter((at) => at >= 0);
@@ -591,12 +710,13 @@ export function bkInitPhoneApp(): boolean {
 			? Math.max(0, Math.min(...positions) - 36)
 			: 0;
 		const text = value.slice(from, from + 150);
+		const excerpt = text.toLocaleLowerCase();
 		if (from) target.append("…");
 		let cursor = 0;
 		while (cursor < text.length) {
 			const hits = words
 				.map((word) => ({
-					at: text.toLocaleLowerCase().indexOf(word, cursor),
+					at: excerpt.indexOf(word, cursor),
 					length: word.length,
 				}))
 				.filter((hit) => hit.at >= cursor)
@@ -627,16 +747,14 @@ export function bkInitPhoneApp(): boolean {
 		}
 		const matches = searchIndex
 			.map((item) => {
-				const text = `${item.section} ${item.text}`.toLocaleLowerCase();
-				if (!words.every((word) => text.includes(word)))
+				if (!words.every((word) => item.searchText.includes(word)))
 					return { item, score: -1 };
-				const section = item.section.toLocaleLowerCase();
 				return {
 					item,
 					score:
-						Number(text.includes(query)) * 4 +
-						Number(section.includes(query)) * 8 +
-						Number(item.text.toLocaleLowerCase().startsWith(query)) * 2,
+						Number(item.searchText.includes(query)) * 4 +
+						Number(item.searchSection.includes(query)) * 8 +
+						Number(item.searchBody.startsWith(query)) * 2,
 				};
 			})
 			.filter((match) => match.score >= 0)
@@ -665,14 +783,13 @@ export function bkInitPhoneApp(): boolean {
 				const title = document.createElement("strong");
 				title.textContent = item.section || item.title;
 				const excerpt = document.createElement("span");
-				appendExcerpt(excerpt, item.text, words);
+				appendExcerpt(excerpt, item, words);
 				copy.append(title, excerpt);
 				const icon = document.createElement("span");
 				icon.className = "bk-phone-search-result-arrow";
 				icon.setAttribute("aria-hidden", "true");
 				icon.innerHTML = arrow();
 				link.append(copy, icon);
-				link.addEventListener("click", () => searchDialog.close());
 				row.append(link);
 				searchResults.append(row);
 			}
@@ -694,7 +811,7 @@ export function bkInitPhoneApp(): boolean {
 		}
 		if (event.key === "Enter" && first && !event.isComposing) {
 			event.preventDefault();
-			first.click();
+			followLink(new URL(first.href));
 		}
 	});
 	searchResults.addEventListener("keydown", (event) => {
@@ -717,7 +834,7 @@ export function bkInitPhoneApp(): boolean {
 	searchInput.addEventListener("input", filterLessons);
 	searchDialog
 		.querySelector(".bk-phone-search-close")
-		?.addEventListener("click", () => searchDialog.close());
+		?.addEventListener("click", () => dispatchOverlay({ type: "dismiss" }));
 	searchDialog.addEventListener("click", (event) => {
 		const bounds = searchDialog.getBoundingClientRect();
 		if (
@@ -727,16 +844,11 @@ export function bkInitPhoneApp(): boolean {
 				event.clientY < bounds.top ||
 				event.clientY > bounds.bottom)
 		)
-			searchDialog.close();
+			dispatchOverlay({ type: "dismiss" });
 	});
-	searchDialog.addEventListener("close", () => {
-		searchRequest++;
-		if (history.state?.bkPhoneSearch && !pendingNavigation) history.back();
-		revealToolbar();
-		if (!main.contains(document.activeElement))
-			document
-				.getElementById("bk-phone-search")
-				?.focus({ preventScroll: true });
+	searchDialog.addEventListener("cancel", (event) => {
+		event.preventDefault();
+		dispatchOverlay({ type: "dismiss" });
 	});
 	let searchTop = 80;
 	const fitSearch = () => {
@@ -757,11 +869,7 @@ export function bkInitPhoneApp(): boolean {
 	};
 	window.visualViewport?.addEventListener("resize", fitSearch);
 	window.visualViewport?.addEventListener("scroll", fitSearch);
-	function openSearch(pushHistory = true) {
-		if (searchDialog.open) return;
-		if (pushHistory)
-			history.pushState({ ...history.state, bkPhoneSearch: true }, "");
-		revealToolbar();
+	function openSearch() {
 		const inCourse = shell.hasAttribute("data-is-chapter");
 		const label = inCourse ? "Search course" : "Search this lesson";
 		searchInput.placeholder = inCourse
@@ -799,45 +907,53 @@ export function bkInitPhoneApp(): boolean {
 							([, route]) => !route.isChapter,
 						)
 					: [[current, activeRoute] as const];
-				searchIndex = routes.flatMap(([key, route]) => {
-					const root =
-						screens.get(key)?.element ??
-						new DOMParser().parseFromString(route.main, "text/html");
-					let section = route.title;
-					return preparePassages(root)
-						.map((el) => {
-							if (/^H[1-4]$/.test(el.tagName))
-								section = el.textContent?.trim() || section;
-							return {
-								key,
-								id: el.id,
-								title: route.title,
-								section,
-								text: (
-									el.querySelector<HTMLTextAreaElement>(".bk-runner-editor")
-										?.value ??
-									el.textContent ??
-									""
-								)
-									.replace(/\s+/g, " ")
-									.trim(),
-							};
-						})
-						.filter((item) => item.text);
-				});
+				searchIndex = routes.flatMap(([key, route]) =>
+					readSearchPassages(key, route),
+				);
 				filterLessons();
 			})
 			.catch(() => {
+				if (request !== searchRequest || !searchDialog.open) return;
 				searchStatus.textContent =
 					"Could not load search. Close and try again.";
 			});
 	}
+	const renderDrawer = bkWireSidebarToggle((action) => {
+		if (action.type === "dismiss" || entry.overlay === action.panel)
+			dispatchOverlay({ type: "dismiss" });
+		else dispatchOverlay({ type: "open", overlay: action.panel });
+	});
+
+	function renderOverlay(overlay: PhoneOverlay | null, restoreFocus = true) {
+		const previous = visibleOverlay;
+		if (previous === overlay) return;
+		visibleOverlay = overlay;
+		revealToolbar();
+		if (previous === "search") {
+			searchRequest++;
+			searchDialog.close();
+			if (!overlay && restoreFocus)
+				document
+					.getElementById("bk-phone-search")
+					?.focus({ preventScroll: true });
+		} else if (previous) {
+			resetSheet();
+			renderDrawer(null, !overlay && restoreFocus);
+		}
+		if (overlay === "search") openSearch();
+		else if (overlay) renderDrawer(overlay);
+	}
+
 	document
 		.getElementById("bk-phone-search")
-		?.addEventListener("click", () => openSearch());
+		?.addEventListener("click", () =>
+			dispatchOverlay({ type: "open", overlay: "search" }),
+		);
+	renderOverlay(entry.overlay);
 	void load()
 		.then(() => {
-			if (location.hash && location.hash !== "#top") jumpToHash(location.hash);
+			if (location.hash && location.hash !== "#top" && !visibleOverlay)
+				jumpToHash(location.hash);
 		})
 		.catch(showError);
 	return true;

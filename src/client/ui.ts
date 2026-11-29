@@ -22,7 +22,23 @@ export function bkWireMaximizeControls() {
 	bkWireWorkspace();
 }
 
-export function bkWireSidebarToggle() {
+export type PhoneDrawerPanel = "contents" | "appearance";
+
+type PhoneDrawerAction =
+	| { type: "toggle"; panel: PhoneDrawerPanel }
+	| { type: "dismiss" };
+
+type RenderDrawer = (
+	panel: PhoneDrawerPanel | null,
+	restoreFocus?: boolean,
+) => void;
+let wiredDrawer: RenderDrawer | undefined;
+
+export function bkWireSidebarToggle(
+	onPhoneDrawerAction?: (action: PhoneDrawerAction) => void,
+): RenderDrawer {
+	// The phone router installs its drawer actions before the shared app wires the sidebar.
+	if (wiredDrawer) return wiredDrawer;
 	bkSyncDeviceAttributes();
 	bkWatchDevice();
 
@@ -33,7 +49,7 @@ export function bkWireSidebarToggle() {
 		);
 	}
 
-	let phoneReturn = "#bk-phone-contents";
+	let phonePanel: PhoneDrawerPanel = "contents";
 	function syncPhoneNavigation() {
 		const course = document.querySelector<HTMLAnchorElement>(".bk-phone-home");
 		const parent = document.querySelector<HTMLAnchorElement>(
@@ -72,13 +88,13 @@ export function bkWireSidebarToggle() {
 			.querySelector("#bk-phone-contents")
 			?.setAttribute(
 				"aria-expanded",
-				String(isOpen && phoneReturn === "#bk-phone-contents"),
+				String(isOpen && phonePanel === "contents"),
 			);
 		document
 			.querySelector("#bk-phone-appearance")
 			?.setAttribute(
 				"aria-expanded",
-				String(isOpen && phoneReturn === "#bk-phone-appearance"),
+				String(isOpen && phonePanel === "appearance"),
 			);
 		const main = document.querySelector<HTMLElement>(".bk-main");
 		if (main) {
@@ -122,37 +138,71 @@ export function bkWireSidebarToggle() {
 		);
 	}
 
-	function toggleSidebar() {
+	function focusTrigger() {
+		document
+			.querySelector<HTMLElement>(
+				bkIsPhone() ? `#bk-phone-${phonePanel}` : "#bk-topbar-sidebar-toggle",
+			)
+			?.focus({ preventScroll: true });
+	}
+
+	const renderDrawer: RenderDrawer = (panel, restoreFocus = true) => {
+		const currentShell = document.querySelector(".bk-shell");
+		if (!currentShell) return;
+
+		if (panel) {
+			phonePanel = panel;
+			currentShell.setAttribute("data-phone-panel", panel);
+			const label = panel === "appearance" ? "Appearance" : "Contents";
+			const title = document.querySelector(".bk-drawer-header strong");
+			if (title) title.textContent = label;
+			document
+				.querySelector("#bk-drawer-close")
+				?.setAttribute("aria-label", `Close ${panel}`);
+			const themePanel = document.querySelector<HTMLElement>("#bk-theme-panel");
+			if (themePanel && bkIsPhone()) themePanel.hidden = panel !== "appearance";
+			currentShell.setAttribute("data-mobile-open", "true");
+			updateToggleState(true);
+			focusableItems()[0]?.focus();
+			return;
+		}
+		currentShell.removeAttribute("data-mobile-open");
+		updateToggleState(false);
+		if (restoreFocus) focusTrigger();
+	};
+
+	function dismissDrawer() {
+		if (onPhoneDrawerAction) onPhoneDrawerAction({ type: "dismiss" });
+		else renderDrawer(null);
+	}
+
+	function toggleSidebar(panel: PhoneDrawerPanel = phonePanel) {
+		if (onPhoneDrawerAction) {
+			onPhoneDrawerAction({ type: "toggle", panel });
+			return;
+		}
 		const currentShell = document.querySelector(".bk-shell");
 		if (!currentShell) return;
 
 		if (isDrawerViewport()) {
-			const isOpen = currentShell.getAttribute("data-mobile-open") === "true";
-			if (isOpen) {
-				currentShell.removeAttribute("data-mobile-open");
-				updateToggleState(false);
-				document
-					.querySelector<HTMLElement>(
-						bkIsPhone() ? phoneReturn : "#bk-topbar-sidebar-toggle",
-					)
-					?.focus();
-			} else {
-				currentShell.setAttribute("data-mobile-open", "true");
-				updateToggleState(true);
-				focusableItems()[0]?.focus();
-			}
-		} else {
-			const isCollapsed =
-				currentShell.getAttribute("data-collapsed") === "true";
-			if (isCollapsed) {
-				currentShell.removeAttribute("data-collapsed");
-				localStorage.setItem("bk-sidebar-collapsed", "false");
-			} else {
-				currentShell.setAttribute("data-collapsed", "true");
-				localStorage.setItem("bk-sidebar-collapsed", "true");
-			}
-			updateToggleState(!isCollapsed);
+			if (
+				panel === "contents" &&
+				currentShell.hasAttribute("data-mobile-open")
+			) {
+				dismissDrawer();
+			} else renderDrawer(panel);
+			return;
 		}
+
+		const isCollapsed = currentShell.getAttribute("data-collapsed") === "true";
+		if (isCollapsed) {
+			currentShell.removeAttribute("data-collapsed");
+			localStorage.setItem("bk-sidebar-collapsed", "false");
+		} else {
+			currentShell.setAttribute("data-collapsed", "true");
+			localStorage.setItem("bk-sidebar-collapsed", "true");
+		}
+		updateToggleState(!isCollapsed);
 	}
 
 	document.addEventListener("click", (e) => {
@@ -163,26 +213,9 @@ export function bkWireSidebarToggle() {
 			target.closest("#bk-topbar-sidebar-toggle") ||
 			target.closest("#bk-phone-contents")
 		) {
-			phoneReturn = "#bk-phone-contents";
-			currentShell?.setAttribute("data-phone-panel", "contents");
-			const title = document.querySelector(".bk-drawer-header strong");
-			if (title) title.textContent = "Contents";
-			document
-				.querySelector("#bk-drawer-close")
-				?.setAttribute("aria-label", "Close contents");
-			toggleSidebar();
+			toggleSidebar("contents");
 		} else if (target.closest("#bk-phone-appearance")) {
-			phoneReturn = "#bk-phone-appearance";
-			currentShell?.setAttribute("data-phone-panel", "appearance");
-			const title = document.querySelector(".bk-drawer-header strong");
-			if (title) title.textContent = "Appearance";
-			document
-				.querySelector("#bk-drawer-close")
-				?.setAttribute("aria-label", "Close appearance");
-			const panel = document.querySelector<HTMLElement>("#bk-theme-panel");
-			if (panel) panel.hidden = false;
-			if (currentShell?.getAttribute("data-mobile-open") !== "true")
-				toggleSidebar();
+			toggleSidebar("appearance");
 		} else if (target.closest("#bk-sidebar-collapse")) {
 			currentShell?.setAttribute("data-collapsed", "true");
 			localStorage.setItem("bk-sidebar-collapsed", "true");
@@ -195,26 +228,14 @@ export function bkWireSidebarToggle() {
 			target.closest("#bk-backdrop") ||
 			target.closest("#bk-drawer-close")
 		) {
-			currentShell?.removeAttribute("data-mobile-open");
-			updateToggleState(false);
-			document
-				.querySelector<HTMLElement>(
-					bkIsPhone() ? phoneReturn : "#bk-topbar-sidebar-toggle",
-				)
-				?.focus();
-		} else if (target.closest(".bk-nav a") || target.closest(".bk-nav-item")) {
-			if (
-				isDrawerViewport() &&
-				currentShell?.getAttribute("data-mobile-open") === "true"
-			) {
-				currentShell.removeAttribute("data-mobile-open");
-				updateToggleState(false);
-				document
-					.querySelector<HTMLElement>(
-						bkIsPhone() ? phoneReturn : "#bk-topbar-sidebar-toggle",
-					)
-					?.focus();
-			}
+			dismissDrawer();
+		} else if (
+			!onPhoneDrawerAction &&
+			target.closest(".bk-nav a, .bk-nav-item") &&
+			isDrawerViewport() &&
+			currentShell?.hasAttribute("data-mobile-open")
+		) {
+			dismissDrawer();
 		}
 	});
 
@@ -237,17 +258,12 @@ export function bkWireSidebarToggle() {
 			}
 		}
 
-		if (e.key === "Escape") {
-			const currentShell = document.querySelector(".bk-shell");
-			if (currentShell?.getAttribute("data-mobile-open") === "true") {
-				currentShell.removeAttribute("data-mobile-open");
-				updateToggleState(false);
-				const toggleBtn = document.querySelector<HTMLElement>(
-					bkIsPhone() ? phoneReturn : "#bk-topbar-sidebar-toggle",
-				);
-				toggleBtn?.focus();
-				return;
-			}
+		if (
+			e.key === "Escape" &&
+			document.querySelector(".bk-shell")?.hasAttribute("data-mobile-open")
+		) {
+			dismissDrawer();
+			return;
 		}
 
 		const activeEl = document.activeElement;
@@ -262,19 +278,16 @@ export function bkWireSidebarToggle() {
 
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
 			e.preventDefault();
-			toggleSidebar();
+			if (document.querySelector(".bk-shell")?.hasAttribute("data-mobile-open"))
+				dismissDrawer();
+			else toggleSidebar();
 		}
 	});
 
 	window.addEventListener("resize", () => {
 		const currentShell = document.querySelector(".bk-shell");
 		if (!isDrawerViewport() && currentShell?.hasAttribute("data-mobile-open")) {
-			currentShell.removeAttribute("data-mobile-open");
-			document
-				.querySelector<HTMLElement>(
-					bkIsPhone() ? phoneReturn : "#bk-topbar-sidebar-toggle",
-				)
-				?.focus();
+			dismissDrawer();
 		}
 		updateToggleState(
 			currentShell?.getAttribute("data-mobile-open") === "true",
@@ -291,9 +304,10 @@ export function bkWireSidebarToggle() {
 		) {
 			currentShell?.setAttribute("data-collapsed", "true");
 		}
-		currentShell?.removeAttribute("data-mobile-open");
-		updateToggleState(false);
+		if (!onPhoneDrawerAction) renderDrawer(null, false);
 	});
+	wiredDrawer = renderDrawer;
+	return wiredDrawer;
 }
 
 export function bkInitCodeCopy() {

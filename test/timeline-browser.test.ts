@@ -53,10 +53,45 @@ const sim=window.defineSimulation({});let time=0;window.bkRegisterSnapshot({capt
   const saved=await page.evaluate(()=>(window as any).__measurementRuntime.timeline.getSavedMoments()[0]);
   expect(saved.snapshot.measurementHistory.time.length).toBeGreaterThan(3);
   expect(saved.snapshot.measurementHistory.time.at(-1)).toMatchObject({time:saved.snapshot.time,y:saved.snapshot.telemetry.time});
+  await page.$eval('input[data-bk-prop="speed"]', (element) => {
+   const input = element as HTMLInputElement;
+   input.value = "2";
+   input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await frame!.waitForFunction(() => (window as any).__simProps.speed === 2);
   await frame!.waitForFunction(t=>(window as any).__bkSnapshotHandlers.capture().time>t+0.4,{},saved.snapshot.time);
+  await page.evaluate(() => {
+   const views: Array<{ viewing: boolean; selected: string | undefined }> = [];
+   (window as any).__savedViews = views;
+   document.addEventListener("bk:snapshot-view-change", (event) => {
+    views.push({
+     viewing: (event as CustomEvent).detail.viewing,
+     selected: document.querySelector<HTMLElement>(".bk-saved-card[data-selected]")?.dataset.savedId,
+    });
+   });
+  });
+  await frame!.evaluate(() => {
+   const handlers = (window as any).__bkSnapshotHandlers;
+   const capture = handlers.capture;
+   handlers.capture = () => {
+    handlers.capture = capture;
+    throw new Error("Live capture failed");
+   };
+  });
+  await page.locator('.bk-saved-card:first-child .bk-saved-open').click();
+  await page.waitForFunction(() => document.querySelector(".bk-saved-status")?.textContent?.includes("Could not open this moment"));
+  expect(await page.evaluate(() => (window as any).__savedViews)).toEqual([]);
+  expect(await page.$eval('.bk-saved-live', e => e.getAttribute('aria-current'))).toBe('true');
+  expect(await page.$eval('.bk-object', e => (e as HTMLElement).dataset.bkPlaybackState)).toBe('playing');
+  await frame!.waitForFunction(() => (window as any).__loop === true);
+
   await page.locator('.bk-saved-card:first-child .bk-saved-open').click();
   await page.waitForFunction(()=>document.querySelector('.bk-object')?.hasAttribute('data-snapshot-viewing'));
+  expect(await page.evaluate(() => (window as any).__savedViews)).toEqual([
+   { viewing: true, selected: saved.id },
+  ]);
   expect(await frame!.evaluate(()=>(window as any).__bkSnapshotHandlers.capture().time)).toBeCloseTo(saved.snapshot.time,5);
+  expect(await page.$eval('input[data-bk-prop="speed"]', (element) => (element as HTMLInputElement).value)).toBe("1");
   const restoredHistory=await page.evaluate(()=>({samples:(window as any).__measurementRuntime.samples.time,graph:(window as any).__graphData.time}));
   expect(restoredHistory.samples).toEqual(saved.snapshot.measurementHistory.time.filter((p:any)=>p.time<=saved.snapshot.time));
   expect(restoredHistory.graph.length).toBeGreaterThan(3);
@@ -74,7 +109,12 @@ const sim=window.defineSimulation({});let time=0;window.bkRegisterSnapshot({capt
   expect(await page.$('[data-bk-back-live]')).toBeNull();
   await page.locator('.bk-saved-live').click();
   await page.waitForFunction(()=>!document.querySelector('.bk-object')?.hasAttribute('data-snapshot-viewing'));
+  expect(await page.evaluate(() => (window as any).__savedViews)).toEqual([
+   { viewing: true, selected: saved.id },
+   { viewing: false },
+  ]);
   expect(await frame!.evaluate(()=>(window as any).__bkSnapshotHandlers.capture().time)).toBeGreaterThan(saved.snapshot.time+0.2);
+  expect(await page.$eval('input[data-bk-prop="speed"]', (element) => (element as HTMLInputElement).value)).toBe("2");
   const returnedTime=await frame!.evaluate(()=>(window as any).__bkSnapshotHandlers.capture().time);
   await frame!.waitForFunction(t=>(window as any).__bkSnapshotHandlers.capture().time>t+0.2,{},returnedTime);
   await page.waitForFunction(t=>(window as any).__graphData.time.at(-1).time>t,{},returnedTime);

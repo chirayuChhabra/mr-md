@@ -85,6 +85,26 @@ test("measurement views persist while trial data, semantic events, badges and no
   control.value='1';control.dispatchEvent(new window.Event('input',{bubbles:true}));publish(38,712);
   expect(runtime.samples.height.at(-1)?.interaction?.label).toBe('Damping changed');
 
+  const detached = doc.createElement('div');
+  detached.dataset.simId = 'trial';
+  detached.innerHTML = renderSimulationTelemetry('trial', schema);
+  doc.body.append(detached);
+  const selectAll = doc.querySelectorAll.bind(doc);
+  const lookups: string[] = [];
+  doc.querySelectorAll = ((selector: string) => {
+   if (selector.includes('data-telemetry-key')) lookups.push(selector);
+   return selectAll(selector);
+  }) as typeof doc.querySelectorAll;
+  try {
+   publish(1234.56789, 713);
+   await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+   expect(lookups).toHaveLength(1);
+   const readout = '[data-telemetry-key="height"] .bk-telemetry-num';
+   expect(doc.getElementById('trial')?.querySelector(readout)?.textContent).toBe('1,234.5679');
+   expect(detached.querySelector(readout)?.textContent).toBe('1,234.5679');
+  } finally {
+   doc.querySelectorAll = selectAll;
+  }
 
  } finally {
   window.document.body.replaceChildren();api.bkInitTelemetry();
