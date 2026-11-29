@@ -39,11 +39,11 @@ test("saved-state validation retains provenance and accepts older histories", ()
 test("authored graphs recover earlier saved histories from the underlying measurements", () => {
  const {graphData}=require('../src/client/telemetry.js');
  const history=[{time:0,x:0,y:0.75},{time:1,x:1,y:0.4},{time:2,x:2,y:0.2}];
- const values=graphData({specs:[{key:'displacement',xAxis:{key:'time'}}],historySpecs:[],samples:{'history:displacement':history},latest:{displacement:{time:2,x:2,y:0.2}},graphSnapshotTime:2});
+ const values=graphData({specs:[{key:'displacement',xAxis:{key:'time'}}],historySpecs:[],samples:{'history:displacement':history},latest:{displacement:{time:2,x:2,y:0.2}}});
  expect(values.displacement).toEqual(history);
- const phase=graphData({specs:[{key:'velocity',xAxis:{key:'displacement'}}],historySpecs:[],samples:{'history:displacement':history,'history:velocity':history.map(p=>({...p,y:-p.y}))},latest:{},graphSnapshotTime:2});
+ const phase=graphData({specs:[{key:'velocity',xAxis:{key:'displacement'}}],historySpecs:[],samples:{'history:displacement':history,'history:velocity':history.map(p=>({...p,y:-p.y}))},latest:{}});
  expect(phase.velocity.map((p:any)=>[p.x,p.y])).toEqual([[0.75,-0.75],[0.4,-0.4],[0.2,-0.2]]);
- const custom=graphData({specs:[{key:'custom:time:displacement',yKey:'displacement',xAxis:{key:'time'}}],historySpecs:[],samples:{'custom:time:displacement':history},latest:{},graphSnapshotTime:2});
+ const custom=graphData({specs:[{key:'custom:time:displacement',yKey:'displacement',xAxis:{key:'time'}}],historySpecs:[],samples:{'custom:time:displacement':history},latest:{}});
  expect(custom['custom:time:displacement']).toEqual(history);
 
 });

@@ -29,8 +29,9 @@ test("configured testing engines keep behavior across desktop and mobile navigat
 	writeFileSync(configPath, JSON.stringify(config));
 	writeFileSync(modulePath, testingModule());
 	for (const title of ["First", "Second"]) {
-		writeFileSync(join(directory, `${title.toLowerCase()}.md`), `# ${title}\n\n![Question](./quiz.json)`);
+		writeFileSync(join(directory, `${title.toLowerCase()}.md`), `# ${title}\n\n![Question](./quiz.json)\n\n![Test lab](./lab.js)`);
 	}
+	writeFileSync(join(directory, "lab.js"), "bkSetup(() => {});");
 	writeFileSync(join(directory, "quiz.json"), JSON.stringify({ questions: [{ q: "Choose yes", options: ["Yes", "No"], answer: 0 }] }));
 	const child = spawn(process.execPath, [resolve("dist/cli.js"), "dev", directory], {
 		env: { ...process.env, PORT: "0", INIT_CWD: "", npm_config_local_prefix: "" },
@@ -92,6 +93,16 @@ test("configured testing engines keep behavior across desktop and mobile navigat
 		const moduleReload = page.waitForNavigation({ waitUntil: "networkidle0" });
 		writeFileSync(modulePath, testingModule(true));
 		await moduleReload;
+		await checkButton("Submit response", "Updated engine result");
+		await page.setViewport({ width: 1440, height: 1000, isMobile: false, hasTouch: false });
+		await page.goto(`${url}/first.html`, { waitUntil: "networkidle0" });
+		await page.locator('button[aria-label="Expand simulation"]').click();
+		await page.waitForSelector(".bk-object--maximized");
+		await page.goBack();
+		await page.waitForSelector(".bk-object--maximized", { hidden: true });
+		expect(new URL(page.url()).pathname).toBe("/first.html");
+		writeFileSync(join(directory, "first.md"), "# First revised\n\n![Question](./quiz.json)");
+		await page.waitForFunction(() => document.querySelector("h1")?.textContent?.includes("First revised"));
 		await checkButton("Submit response", "Updated engine result");
 		expect(errors).toEqual([]);
 	} finally {

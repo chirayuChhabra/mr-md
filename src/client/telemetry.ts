@@ -153,10 +153,6 @@ interface MeasurementRuntime {
 	supportsExactSnapshot?: boolean | null;
 	pendingSnapshotRequests: Map<string, PendingSnapshotRequestEntry>;
 	pendingRestoreRequests: Map<string, PendingRestoreRequestEntry>;
-	isRestoringSnapshot?: boolean;
-	inFlightPresentSnapshot?: boolean;
-	lastPresentCapture?: number;
-	latestPresentSnapshot?: SimulationSnapshot;
 	branchListener?: (event: Event) => void;
 	snapshotViewListener?: (event: Event) => void;
 	inFlightManualCapture?: boolean;
@@ -322,7 +318,10 @@ function markUnread(
 			?.getAttribute("aria-selected") === "true"
 	)
 		return;
-	if (kind === "telemetry" && key) r.unreadValues.add(key);
+	if (kind === "telemetry" && key) {
+		if (r.unreadValues.has(key)) return;
+		r.unreadValues.add(key);
+	}
 	if (kind === "timeline") r.unreadEvents += 1;
 	syncBadge(r, kind);
 }
@@ -385,7 +384,7 @@ function cancelAllPendingRequests(
 		});
 	}
 	r.inFlightManualCapture = false;
-	r.isRestoringSnapshot = false;
+	delete r.activeRestoreSeq;
 	syncCaptureButtonState(r);
 }
 
@@ -457,14 +456,16 @@ function addPendingSnapshotRequest(
 	r.pendingSnapshotRequests.set(id, entry);
 }
 
+function isSnapshotTransitioning(r: MeasurementRuntime): boolean {
+	return (
+		r.activeRestoreSeq !== undefined || Boolean(r.timeline?.isTransitioning?.())
+	);
+}
+
 function syncCaptureButtonState(r: MeasurementRuntime): void {
-	const isInspecting =
-		r.figure.dataset.bkSnapshotViewing === "true" ||
-		r.figure.getAttribute("data-snapshot-viewing") === "true" ||
-		Boolean(r.timeline?.isAtPast?.());
 	const isUnsupported = r.supportsExactSnapshot !== true;
 	const isPending = Boolean(r.inFlightManualCapture);
-	const disabled = isUnsupported || isPending || r.isRestoringSnapshot;
+	const disabled = isUnsupported || isPending || isSnapshotTransitioning(r);
 
 	const buttons = r.figure.querySelectorAll<HTMLButtonElement>(
 		"[data-bk-capture-snapshot]",
@@ -626,7 +627,7 @@ function captureManualSnapshot(
 		r.supportsExactSnapshot !== true
 	)
 		return false;
-	if (r.inFlightManualCapture || r.isRestoringSnapshot) return false;
+	if (r.inFlightManualCapture || isSnapshotTransitioning(r)) return false;
 
 	r.inFlightManualCapture = true;
 	syncCaptureButtonState(r);
@@ -769,7 +770,7 @@ function captureManualSnapshot(
 function rememberBranchSamples(r: MeasurementRuntime) {
 	r.branchSamples ??= new Map();
 	r.sampleBranchId ??= r.timeline?.getActiveBranchId() || "main";
-	if (r.graphSnapshotTime === undefined) {
+	if (!r.timeline?.isAtPast()) {
 		r.branchSamples.set(r.sampleBranchId, graphData(r));
 	}
 }
@@ -791,48 +792,16 @@ function handleBranchingInteraction(
 	reason?: string,
 	resumePlayback = true,
 ) {
-	if (!r.isRestoringSnapshot && r.timeline?.isAtPast()) {
-		if (resumePlayback) bkSetLabPlayback(r.figure, true);
-		else
-			r.figure.dispatchEvent(
-				new CustomEvent("bk:snapshot-continue", { bubbles: true }),
-			);
-		return;
-	}
-	if (r.isRestoringSnapshot || !r.timeline?.canBranch()) return;
-	const forkTime = r.time;
-	rememberBranchSamples(r);
-	const newBranchId = r.timeline.branchOnContinuation(reason);
-	if (newBranchId) {
-		r.sampleBranchId = newBranchId;
-		r.latestPresentSnapshot = undefined;
-		r.lastPresentCapture = 0;
-		for (const key of Object.keys(r.samples || {})) {
-			r.samples[key] = r.samples[key].filter((point) => point.time <= forkTime);
-		}
-		for (const key of Object.keys(r.latest || {})) {
-			if (r.latest[key].time > forkTime) delete r.latest[key];
-		}
-		delete r.graphSnapshotTime;
-		r.graphs?.reset();
-		const doc =
-			r.figure?.ownerDocument ||
-			(typeof document !== "undefined" ? document : null);
-		const win =
-			doc?.defaultView || (typeof window !== "undefined" ? window : null);
-		const CustomEventCtor =
-			win?.CustomEvent ||
-			(typeof CustomEvent !== "undefined" ? CustomEvent : null);
-		if (CustomEventCtor) {
-			r.figure.dispatchEvent(
-				new CustomEventCtor("bk:snapshot-view-change", {
-					bubbles: true,
-					detail: { viewing: false },
-				}),
-			);
-		}
-		syncCaptureButtonState(r);
+	if (isSnapshotTransitioning(r) || !r.timeline?.isAtPast()) return;
+	if (resumePlayback) {
 		bkSetLabPlayback(r.figure, true);
+	} else {
+		r.figure.dispatchEvent(
+			new CustomEvent("bk:snapshot-continue", {
+				bubbles: true,
+				detail: { reason },
+			}),
+		);
 	}
 }
 
@@ -888,10 +857,73 @@ function recordEvent(r: MeasurementRuntime, entry: MeasurementTimelineEntry) {
 	markUnread(r, "timeline");
 }
 
+function preserveLiveSnapshot(
+	r: MeasurementRuntime,
+): Promise<SimulationSnapshot | null> {
+	const target = r.iframe?.contentWindow;
+	if (!target) return Promise.resolve(null);
+
+	bkSetLabPlayback(r.figure, false);
+	return new Promise<SimulationSnapshot | null>((resolve) => {
+		const id = `preserve-${snapshotRequestId()}`;
+		const timer = setTimeout(() => {
+			settleSnapshotRequest(r, id, {
+				success: false,
+				isExact: false,
+				cancelled: true,
+				error: "Preserve timeout",
+			});
+		}, 3000);
+		r.timers.add(timer);
+
+		addPendingSnapshotRequest(
+			r,
+			id,
+			(response) => {
+				if (response.cancelled || !response.success || !response.isExact) {
+					resolve(null);
+					return;
+				}
+				const time =
+					typeof response.time === "number" && Number.isFinite(response.time)
+						? response.time
+						: r.time;
+				const telemetry = response.telemetry ?? { ...r.values };
+				resolve({
+					id,
+					simId: r.figure.id,
+					label: "Present",
+					measurementHistory: captureMeasurementHistory(r, time, telemetry),
+					timestamp: Date.now(),
+					time,
+					props: response.props ?? Object.fromEntries(r.controlValues),
+					telemetry,
+					state: response.state,
+					isExact: true,
+				});
+			},
+			{ kind: "preserve", timer },
+		);
+
+		try {
+			target.postMessage(
+				{ type: "bk:snapshot-capture", id, time: r.time, label: "Present" },
+				"*",
+			);
+		} catch {
+			settleSnapshotRequest(r, id, {
+				success: false,
+				isExact: false,
+				cancelled: true,
+				error: "PostMessage failed",
+			});
+		}
+	});
+}
+
 async function restoreSimulationSnapshot(
 	r: MeasurementRuntime,
 	snapshot: SimulationSnapshot,
-	entry?: MeasurementTimelineEntry,
 ): Promise<boolean> {
 	if (!snapshot) return false;
 
@@ -912,7 +944,7 @@ async function restoreSimulationSnapshot(
 	r.activeRestoreSeq = restoreSeq;
 	const restoreGen = r.generation || 0;
 
-	// Supersede earlier restore and preserve requests immediately
+	// Replies from earlier restores can arrive after the new request.
 	for (const [id, req] of Array.from(r.pendingRestoreRequests.entries())) {
 		if (req.restoreSeq < restoreSeq) {
 			settleRestoreRequest(r, id, {
@@ -923,104 +955,7 @@ async function restoreSimulationSnapshot(
 			});
 		}
 	}
-	for (const [id, req] of Array.from(r.pendingSnapshotRequests.entries())) {
-		if (req.kind === "preserve") {
-			settleSnapshotRequest(r, id, {
-				success: false,
-				isExact: false,
-				cancelled: true,
-				error: "Superseded by newer restore",
-			});
-		}
-	}
-
-	const wasPlaying = r.figure.dataset.bkPlaybackState !== "paused";
-	// Mark paused by snapshot restore policy
-	r.figure.dataset.bkPausedSnapshot = "true";
 	bkSetLabPlayback(r.figure, false);
-	r.isRestoringSnapshot = true;
-	r.userInteractions?.clear();
-	delete r.pendingInteraction;
-
-	// Preserve the exact future before the first rewind, including a paused frame.
-	const isAlreadyInspecting =
-		Boolean(r.timeline?.isAtPast?.()) ||
-		r.figure.dataset.bkSnapshotViewing === "true" ||
-		r.figure.getAttribute("data-snapshot-viewing") === "true";
-	if (!isAlreadyInspecting) {
-		const present = await new Promise<SimulationSnapshot | null>((resolve) => {
-			const id = `preserve-${snapshotRequestId()}`;
-			const timer = setTimeout(() => {
-				settleSnapshotRequest(r, id, {
-					success: false,
-					isExact: false,
-					cancelled: true,
-					error: "Preserve timeout",
-				});
-			}, 3000);
-			r.timers.add(timer);
-
-			addPendingSnapshotRequest(
-				r,
-				id,
-				(response) => {
-					if (response.cancelled || !response.success || !response.isExact) {
-						resolve(null);
-						return;
-					}
-					resolve({
-						id,
-						simId: r.figure.id,
-						label: "Present",
-						measurementHistory: captureMeasurementHistory(
-							r,
-							response.time ?? r.time,
-							response.telemetry || r.values,
-						),
-						timestamp: Date.now(),
-						time: Number.isFinite(response.time) ? response.time! : r.time,
-						props: response.props
-							? JSON.parse(JSON.stringify(response.props))
-							: Object.fromEntries(r.controlValues),
-						telemetry: response.telemetry
-							? JSON.parse(JSON.stringify(response.telemetry))
-							: { ...r.values },
-						state: response.state
-							? JSON.parse(JSON.stringify(response.state))
-							: undefined,
-						isExact: true,
-					});
-				},
-				{ kind: "preserve", timer },
-			);
-
-			try {
-				target.postMessage(
-					{ type: "bk:snapshot-capture", id, time: r.time, label: "Present" },
-					"*",
-				);
-			} catch {
-				settleSnapshotRequest(r, id, {
-					success: false,
-					isExact: false,
-					cancelled: true,
-					error: "PostMessage failed",
-				});
-			}
-		});
-		if (
-			(r.generation || 0) !== restoreGen ||
-			r.activeRestoreSeq !== restoreSeq
-		) {
-			return false;
-		}
-		if (!present) {
-			if (r.activeRestoreSeq === restoreSeq) r.isRestoringSnapshot = false;
-			return false;
-		}
-		r.latestPresentSnapshot = present;
-		r.timeline?.update(present.time, present.telemetry, wasPlaying, present);
-	}
 
 	const restored = await new Promise<boolean>((resolve) => {
 		const restoreId = `restore-${snapshotRequestId()}`;
@@ -1072,13 +1007,12 @@ async function restoreSimulationSnapshot(
 	if ((r.generation || 0) !== restoreGen || r.activeRestoreSeq !== restoreSeq) {
 		return false;
 	}
-	if (!restored) {
-		if (r.activeRestoreSeq === restoreSeq) r.isRestoringSnapshot = false;
-		return false;
-	}
+	delete r.activeRestoreSeq;
+	if (!restored) return false;
 
 	r.figure.dataset.bkPausedSnapshot = "true";
-	bkSetLabPlayback(r.figure, false);
+	r.userInteractions?.clear();
+	delete r.pendingInteraction;
 
 	const state = simRegistry.get(r.figure.id || "");
 	if (state) {
@@ -1118,7 +1052,6 @@ async function restoreSimulationSnapshot(
 	r.sampleBranchId = "main";
 
 	// Update host state to match restored snapshot
-	r.graphSnapshotTime = snapshot.time;
 	r.time = snapshot.time;
 	r.values = snapshot.telemetry
 		? JSON.parse(JSON.stringify(snapshot.telemetry))
@@ -1209,12 +1142,12 @@ async function restoreSimulationSnapshot(
 	}
 
 	// Update displayed telemetry values
-	for (const [key, val] of Object.entries(snapshot.telemetry || {})) {
+	for (const key of Object.keys(r.schema)) {
 		const safeKey = getSafeCssSelectorKey(key);
 		const rows = r.figure.querySelectorAll(
 			`.bk-telemetry-row[data-telemetry-key="${safeKey}"]`,
 		);
-		const formatted = formatTelemetryValue(val, r.schema?.[key]);
+		const formatted = formatTelemetryValue(r.values[key], r.schema[key]);
 		rows.forEach((row) => {
 			const numEl = row.querySelector(".bk-telemetry-num");
 			if (numEl && numEl.textContent !== formatted) {
@@ -1223,29 +1156,6 @@ async function restoreSimulationSnapshot(
 		});
 	}
 
-	r.graphs?.reset();
-	flushViews(r);
-
-	const doc =
-		r.figure?.ownerDocument ||
-		(typeof document !== "undefined" ? document : null);
-	const win =
-		doc?.defaultView || (typeof window !== "undefined" ? window : null);
-	const CustomEventCtor =
-		win?.CustomEvent ||
-		(typeof CustomEvent !== "undefined" ? CustomEvent : null);
-	if (CustomEventCtor) {
-		r.figure.dispatchEvent(
-			new CustomEventCtor("bk:snapshot-view-change", {
-				bubbles: true,
-				detail: { viewing: true, time: snapshot.time },
-			}),
-		);
-	}
-
-	if (r.activeRestoreSeq === restoreSeq) {
-		r.isRestoringSnapshot = false;
-	}
 	return true;
 }
 function positionNotifications(r: MeasurementRuntime) {
@@ -1354,27 +1264,16 @@ function graphData(r: MeasurementRuntime) {
 			)
 				source = derived;
 		}
-		const points = source.filter(
-				(point) =>
-					typeof r.graphSnapshotTime !== "number" ||
-					point.time <= r.graphSnapshotTime,
-			),
-			latest = r.latest[spec.key],
-			last = points.at(-1);
-		if (
+		const latest = r.latest[spec.key];
+		const last = source.at(-1);
+		data[spec.key] =
 			latest &&
-			(typeof r.graphSnapshotTime !== "number" ||
-				latest.time <= r.graphSnapshotTime) &&
 			(!last ||
 				latest.time !== last.time ||
 				latest.x !== last.x ||
 				latest.y !== last.y)
-		)
-			points.push(latest);
-		data[spec.key] =
-			typeof r.graphSnapshotTime === "number"
-				? points.filter((point) => point.time <= r.graphSnapshotTime)
-				: points;
+				? [...source, latest]
+				: [...source];
 	}
 	return data;
 }
@@ -1386,110 +1285,12 @@ function flushViews(r: MeasurementRuntime) {
 	}
 	r.lastFlush = Date.now();
 	r.graphs?.update(graphData(r));
-	if (
-		r.isRestoringSnapshot ||
-		r.timeline?.isAtPast() ||
-		r.figure.dataset.bkSnapshotViewing === "true"
-	)
-		return;
-
-	const now = Date.now();
-	const isPaused = r.figure.getAttribute("data-bk-playback-state") === "paused";
-	const shouldCapturePresent =
-		r.supportsExactSnapshot &&
-		!r.isRestoringSnapshot &&
-		!r.timeline?.isAtPast?.() &&
-		!r.inFlightPresentSnapshot &&
-		(isPaused || now - (r.lastPresentCapture || 0) >= 1000);
-
-	let presentSnapshot: SimulationSnapshot | undefined = r.latestPresentSnapshot;
-	if (shouldCapturePresent && r.iframe?.contentWindow) {
-		const reqId = `present-${snapshotRequestId()}`;
-		r.inFlightPresentSnapshot = true;
-		r.lastPresentCapture = now;
-		const freshSnapshot: SimulationSnapshot = {
-			id: reqId,
-			simId: r.figure.id,
-			time: r.time,
-			timestamp: now,
-			label: "Present",
-			props: r.controlValues ? Object.fromEntries(r.controlValues) : {},
-			telemetry: { ...r.values },
-			measurementHistory: captureMeasurementHistory(r),
-			isExact: false,
-		};
-		const captureBranchId = r.timeline?.getActiveBranchId();
-		addPendingSnapshotRequest(r, reqId, (response) => {
-			r.inFlightPresentSnapshot = false;
-			if (response.success === true && response.isExact === true) {
-				freshSnapshot.state = response.state;
-				if (response.telemetry && typeof response.telemetry === "object")
-					freshSnapshot.telemetry = { ...response.telemetry };
-				freshSnapshot.isExact = true;
-				if (
-					typeof response.time === "number" &&
-					Number.isFinite(response.time)
-				) {
-					freshSnapshot.time = response.time;
-				}
-				freshSnapshot.measurementHistory = captureMeasurementHistory(
-					r,
-					freshSnapshot.time,
-					freshSnapshot.telemetry,
-				);
-				if (
-					captureBranchId === r.timeline?.getActiveBranchId() &&
-					!r.isRestoringSnapshot &&
-					!r.timeline?.isAtPast() &&
-					r.figure.dataset.bkSnapshotViewing !== "true"
-				) {
-					r.latestPresentSnapshot = freshSnapshot;
-					r.timeline?.update(
-						freshSnapshot.time,
-						freshSnapshot.telemetry,
-						!isPaused,
-						freshSnapshot,
-					);
-				}
-			}
-		});
-		try {
-			r.iframe.contentWindow.postMessage(
-				{
-					type: "bk:snapshot-capture",
-					id: reqId,
-					time: r.time,
-					label: "Present",
-				},
-				"*",
-			);
-		} catch (_) {
-			r.inFlightPresentSnapshot = false;
-		}
-		presentSnapshot = freshSnapshot;
-	} else if (!r.timeline?.isAtPast?.()) {
-		if (!presentSnapshot) {
-			presentSnapshot = {
-				id: "present-fallback",
-				simId: r.figure.id,
-				time: r.time,
-				timestamp: now,
-				label: "Present",
-				props: r.controlValues ? Object.fromEntries(r.controlValues) : {},
-				telemetry: { ...r.values },
-				measurementHistory: captureMeasurementHistory(r),
-				isExact: false,
-			};
-		}
-	}
-
-	if (r.isRestoringSnapshot) return;
+	if (isSnapshotTransitioning(r) || r.timeline?.isAtPast()) return;
 	r.timeline?.update(
 		r.time,
 		r.values,
 		r.figure.classList.contains("bk-object--maximized") &&
 			r.figure.getAttribute("data-bk-playback-state") !== "paused",
-		presentSnapshot,
 	);
 }
 
@@ -1591,15 +1392,7 @@ function resetRuntime(id: string) {
 	const r = runtime.get(id);
 	if (!r) return;
 	r.generation = (r.generation || 0) + 1;
-	r.restoreSequence = (r.restoreSequence || 0) + 1;
-	r.activeRestoreSeq = 0;
-	r.isRestoringSnapshot = false;
-	r.inFlightPresentSnapshot = false;
-	r.inFlightManualCapture = false;
 	r.figure.querySelector(".bk-capture-name")?.remove();
-	r.lastPresentCapture = 0;
-	r.latestPresentSnapshot = undefined;
-	delete r.graphSnapshotTime;
 	for (const timer of r.timers) clearTimeout(timer);
 	r.timers.clear();
 	if (r.viewRafId !== null) {
@@ -1638,24 +1431,8 @@ function resetRuntime(id: string) {
 		}
 	}
 	r.figure.querySelector(".bk-measurement-notifications")?.replaceChildren();
-	const doc =
-		r.figure?.ownerDocument ||
-		(typeof document !== "undefined" ? document : null);
-	const win =
-		doc?.defaultView || (typeof window !== "undefined" ? window : null);
-	const CustomEventCtor =
-		win?.CustomEvent ||
-		(typeof CustomEvent !== "undefined" ? CustomEvent : null);
-	if (CustomEventCtor) {
-		r.figure.dispatchEvent(
-			new CustomEventCtor("bk:snapshot-view-change", {
-				bubbles: true,
-				detail: { viewing: false },
-			}),
-		);
-	}
-	r.timeline?.reset();
-	r.graphs?.reset();
+	if (r.timeline) r.timeline.reset();
+	else r.graphs?.reset();
 	try {
 		r.iframe?.contentWindow?.postMessage({ type: "bk:telemetry-reset" }, "*");
 	} catch (_) {}
@@ -1784,18 +1561,23 @@ function processMeasurements(
 				? Math.abs(value - previous) > (item.changeThreshold ?? 0)
 				: value !== previous);
 		if (!had || changed) r.previous[key] = value;
-		const active = item.states?.find((entry) =>
-			matchesMeasurementCondition(value, entry.when),
-		);
-		for (const row of Array.from(
-			r.figure.querySelectorAll<HTMLElement>("[data-telemetry-key]"),
-		).filter((row) => row.dataset.telemetryKey === key)) {
-			if (active) row.dataset.measurementTone = active.tone;
-			else row.removeAttribute("data-measurement-tone");
-			const label = row.querySelector<HTMLElement>(".bk-telemetry-state");
-			if (label) {
-				label.textContent = active?.label || "";
-				label.hidden = !active?.label;
+		if (item.states?.length) {
+			const active = item.states.find((entry) =>
+				matchesMeasurementCondition(value, entry.when),
+			);
+			const safeKey = getSafeCssSelectorKey(key);
+			for (const row of r.figure.querySelectorAll<HTMLElement>(
+				`[data-telemetry-key="${safeKey}"]`,
+			)) {
+				if (active && row.dataset.measurementTone !== active.tone) {
+					row.dataset.measurementTone = active.tone;
+				} else if (!active && row.hasAttribute("data-measurement-tone")) {
+					row.removeAttribute("data-measurement-tone");
+				}
+				const label = row.querySelector<HTMLElement>(".bk-telemetry-state");
+				const text = active?.label || "";
+				if (label && label.textContent !== text) label.textContent = text;
+				if (label && label.hidden !== !text) label.hidden = !text;
 			}
 		}
 		if (changed) markUnread(r, "telemetry", key);
@@ -1897,6 +1679,10 @@ function processMeasurements(
 	scheduleViewUpdate(r);
 }
 
+const telemetryNumber = new Intl.NumberFormat("en-US", {
+	maximumFractionDigits: 4,
+});
+
 export function formatTelemetryValue(
 	val: unknown,
 	schema?: SimulationTelemetryItem,
@@ -1917,11 +1703,11 @@ export function formatTelemetryValue(
 			try {
 				return val.toFixed(clamped);
 			} catch (_) {
-				return val.toLocaleString("en-US", { maximumFractionDigits: 4 });
+				return telemetryNumber.format(val);
 			}
 		}
 		// Format cleanly without excessive trailing decimals
-		return val.toLocaleString("en-US", { maximumFractionDigits: 4 });
+		return telemetryNumber.format(val);
 	}
 
 	if (typeof val === "boolean") {
@@ -1994,36 +1780,33 @@ function applyTelemetryUpdate(simId: string): void {
 	const state = simRegistry.get(simId);
 	if (!state) return;
 
-	for (const [key, rawValue] of Object.entries(state.pending)) {
-		const safeKey = getSafeCssSelectorKey(key);
-		const rows = state.figure.querySelectorAll(
-			`.bk-telemetry-row[data-telemetry-key="${safeKey}"]`,
-		);
-
-		const itemSchema = state.schema?.[key];
-		const formatted = formatTelemetryValue(rawValue, itemSchema);
-
-		rows.forEach((row) => {
-			row.setAttribute(
-				"data-value-type",
-				typeof rawValue === "number" ? "number" : "status",
-			);
-			const numEl = row.querySelector(".bk-telemetry-num");
-			if (numEl && numEl.textContent !== formatted) {
-				numEl.textContent = formatted;
-			}
-		});
-
-		// Also update any detached/test containers with matching data-sim-id
-		document
-			.querySelectorAll(
-				`[data-sim-id="${getSafeCssSelectorKey(simId)}"] .bk-telemetry-row[data-telemetry-key="${safeKey}"] .bk-telemetry-num`,
-			)
-			.forEach((numEl) => {
-				if (numEl.textContent !== formatted) {
-					numEl.textContent = formatted;
-				}
-			});
+	const rowSelector = ".bk-telemetry-row[data-telemetry-key]";
+	const formatted = new Map<string, string>();
+	function updateRow(row: HTMLElement, setType: boolean) {
+		const key = row.dataset.telemetryKey;
+		if (key === undefined || !Object.hasOwn(state.pending, key)) return;
+		const rawValue = state.pending[key];
+		if (setType) {
+			const type = typeof rawValue === "number" ? "number" : "status";
+			if (row.dataset.valueType !== type) row.dataset.valueType = type;
+		}
+		const numEl = row.querySelector(".bk-telemetry-num");
+		if (!numEl) return;
+		let value = formatted.get(key);
+		if (value === undefined) {
+			value = formatTelemetryValue(rawValue, state.schema?.[key]);
+			formatted.set(key, value);
+		}
+		if (numEl.textContent !== value) numEl.textContent = value;
+	}
+	for (const row of state.figure.querySelectorAll<HTMLElement>(rowSelector)) {
+		updateRow(row, true);
+	}
+	const safeId = getSafeCssSelectorKey(simId);
+	for (const row of document.querySelectorAll<HTMLElement>(
+		`[data-sim-id="${safeId}"] ${rowSelector}`,
+	)) {
+		if (!state.figure.contains(row)) updateRow(row, false);
 	}
 }
 
@@ -2103,7 +1886,7 @@ export function bkWireTelemetry(): void {
 		const r = runtime.get(simId);
 
 		if (event.data.type === "bk:scene-interaction") {
-			if (!r || r.isRestoringSnapshot) return;
+			if (!r || isSnapshotTransitioning(r)) return;
 			if (event.data.phase === "end") {
 				const prior = r.userInteractions?.get(event.data.id);
 				r.userInteractions?.delete(event.data.id);
@@ -2211,15 +1994,7 @@ export function bkWireTelemetry(): void {
 			return;
 		}
 		if (!event.data.data || typeof event.data.data !== "object") return;
-		if (
-			r &&
-			(r.isRestoringSnapshot ||
-				r.figure.dataset.bkSnapshotViewing === "true" ||
-				r.figure.getAttribute("data-snapshot-viewing") === "true" ||
-				r.timeline?.isAtPast())
-		) {
-			return;
-		}
+		if (r && (isSnapshotTransitioning(r) || r.timeline?.isAtPast())) return;
 		queueTelemetryUpdate(simId, event.data.data);
 	});
 
@@ -2410,8 +2185,13 @@ export function bkInitTelemetry(): void {
 					if (!r.graphs.getWindows().length && r.specs[0])
 						r.graphs.open(r.specs[0].key);
 				},
-				onRestoreSnapshot: (snapshot, entry) =>
-					restoreSimulationSnapshot(r, snapshot, entry),
+				onPreserveLive: () => preserveLiveSnapshot(r),
+				onRestoreSnapshot: (snapshot) => restoreSimulationSnapshot(r, snapshot),
+				onTransitionPendingChange: (pending) => {
+					if (pending) figure.dataset.bkSnapshotTransition = "true";
+					else delete figure.dataset.bkSnapshotTransition;
+					syncCaptureButtonState(r);
+				},
 				canRestoreSnapshot: () => r.supportsExactSnapshot === true,
 				getPlaybackState: () => r.figure.dataset.bkPlaybackState !== "paused",
 			});
@@ -2589,40 +2369,24 @@ export function bkInitTelemetry(): void {
 		figure.addEventListener("click", r.click);
 		figure.addEventListener("input", r.input);
 		figure.addEventListener("change", r.input);
-		r.snapshotViewListener = (e: Event) => {
-			const customEvent = e as CustomEvent<{
-				viewing?: boolean;
-				time?: number;
-			}>;
-			if (
-				customEvent.detail &&
-				typeof customEvent.detail.viewing === "boolean"
-			) {
-				if (customEvent.detail.viewing) {
-					r.figure.querySelector<HTMLFormElement>(".bk-capture-name")?.remove();
-					r.figure.dataset.bkSnapshotViewing = "true";
-					r.figure.setAttribute("data-snapshot-viewing", "true");
-				} else {
-					delete r.figure.dataset.bkSnapshotViewing;
-					r.figure.removeAttribute("data-snapshot-viewing");
-					delete r.graphSnapshotTime;
-					// Legacy simulations without telemetry time continue from the restored clock.
-					r.started = Date.now() - r.time * 1000;
-					r.graphs?.update(graphData(r));
-				}
+		r.snapshotViewListener = (event: Event) => {
+			const detail = (event as CustomEvent<{ viewing: boolean; time?: number }>)
+				.detail;
+			if (typeof detail?.viewing !== "boolean") return;
+			const { viewing, time } = detail;
+			if (viewing) {
+				r.figure.querySelector<HTMLFormElement>(".bk-capture-name")?.remove();
+			} else {
+				// Legacy simulations without telemetry time continue from the restored clock.
+				r.started = Date.now() - r.time * 1000;
 			}
-			r.graphs?.setCursor(
-				customEvent.detail?.viewing ? (customEvent.detail.time ?? null) : null,
-			);
-			syncCaptureButtonState(r);
+			r.graphs.reset();
+			r.graphs.update(graphData(r));
+			r.graphs.setCursor(viewing ? (time ?? null) : null);
 		};
 		figure.addEventListener("bk:snapshot-view-change", r.snapshotViewListener);
 		r.continueListener = () => {
-			if (!r.timeline?.continueFromSnapshot()) return;
-			r.latestPresentSnapshot = undefined;
-			r.lastPresentCapture = 0;
-			delete r.graphSnapshotTime;
-			r.graphs?.update(graphData(r));
+			r.timeline?.continueFromSnapshot();
 		};
 		figure.addEventListener("bk:snapshot-continue", r.continueListener);
 		r.captureRequestListener = () => {

@@ -5,6 +5,7 @@ import {
 	RESET_ICON,
 } from "../simulation-toolbar.js";
 import { bkIsPhone } from "./device.js";
+import { lessonHistory } from "./lesson-history.js";
 import { bkApplyPropsToControls } from "./simulation.js";
 
 interface CanvasSizeMessage {
@@ -27,7 +28,6 @@ export interface LabExpansionOptions {
 const EXPAND_ICON =
 	'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
 
-let labHistoryPushed = false;
 let savedMainScroll: number | null = null;
 let savedScrollY: number | null = null;
 let savedFocusEl: HTMLElement | null = null;
@@ -461,6 +461,7 @@ function updatePlaybackButton(figure: HTMLElement): void {
 
 export function bkSetLabPlayback(figure: HTMLElement, playing: boolean): void {
 	if (!figure.querySelector(".bk-sim-preview")) return;
+	if (playing && figure.dataset.bkSnapshotTransition === "true") return;
 
 	if (
 		playing &&
@@ -714,13 +715,17 @@ export function bkExpandLab(
 		restoreWorkspaceSidebar();
 		restoreBackground();
 		modalAttributes.clear();
-		labHistoryPushed = false;
 		savedMainScroll = null;
 		savedOverflow = null;
 		savedScrollY = null;
 		savedFocusEl = null;
 		stateDocument = document;
 	}
+
+	lessonHistory().openTransient({
+		kind: "lab",
+		close: () => bkCollapseLab(true),
+	});
 
 	// Save scroll position before the first expansion
 	if (savedScrollY === null) {
@@ -745,10 +750,6 @@ export function bkExpandLab(
 		}
 	}
 
-	if (!labHistoryPushed && window.history?.pushState) {
-		window.history.pushState({ ...window.history.state, bkLab: true }, "");
-		labHistoryPushed = true;
-	}
 	if (savedMainScroll === null)
 		savedMainScroll = document.querySelector?.(".bk-main")?.scrollTop ?? 0;
 	restoreHeader();
@@ -895,11 +896,8 @@ export function bkCollapseLab(fromNavigation = false): void {
 		}
 	});
 
-	if (labHistoryPushed && !fromNavigation) {
-		(window as any).__bk_suppress_router_popstate = true;
-		window.history.back();
-	}
-	labHistoryPushed = false;
+	if (fromNavigation) lessonHistory().forgetTransient("lab");
+	else lessonHistory().dismissTransient("lab");
 	for (const figure of modalAttributes.keys()) restoreModal(figure);
 	restoreHeader();
 	restoreBackground();

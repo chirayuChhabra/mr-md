@@ -101,7 +101,7 @@ describe("immersive world navigation and history integration", () => {
 	});
 
 	test("entering world pushes history state and exiting via back pops cleanly", async () => {
-		const { bkEnterWorld, bkExitWorld } = await import("../src/client/world.js");
+		const { bkEnterWorld } = await import("../src/client/world.js");
 
 		const mockFigure: any = {
 			classList: {
@@ -129,11 +129,11 @@ describe("immersive world navigation and history integration", () => {
 		expect(globalThis.document.body.classList.contains("bk-world-immersive")).toBe(true);
 
 		// 2. User presses browser back button (simulating popstate)
-		bkExitWorld(mockFigure, { fromPopstate: true });
+		globalThis.window.history.back();
 		expect(globalThis.document.body.classList.contains("bk-world-immersive")).toBe(false);
 	});
 
-	test("exiting world via cross button calls history.back() and suppresses router popstate", async () => {
+	test("exiting world via the close button returns to the same route", async () => {
 		const { bkEnterWorld, bkExitWorld } = await import("../src/client/world.js");
 
 		const mockFigure: any = {
@@ -159,10 +159,12 @@ describe("immersive world navigation and history integration", () => {
 		bkEnterWorld(mockFigure);
 		expect(globalThis.window.history.stack.length).toBe(2);
 
-		// Exit via button (not popstate)
+		const { lessonHistory } = await import("../src/client/lesson-history.js");
+		let routed = 0;
+		lessonHistory().onRoutePop(() => routed++);
+
 		bkExitWorld(mockFigure);
-		expect((globalThis.window as any).__bk_suppress_router_popstate).toBe(true);
 		expect(globalThis.window.history.currentIndex).toBe(0);
-  expect((globalThis.window as any).__bk_pending_world_popstate).toBeUndefined();
+		expect(routed).toBe(0);
 	});
 });

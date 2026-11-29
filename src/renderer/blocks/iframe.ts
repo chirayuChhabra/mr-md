@@ -1,6 +1,7 @@
 import { canvasFramingRuntime } from "./canvas-framing.js";
 import {
-	pausedInteractionRuntime,
+	canvasPlaybackRuntime,
+	frameRedrawRuntime,
 	simulationAuthoringRuntime,
 	workspaceKeyboardBridge,
 } from "./simulation-runtime.js";
@@ -35,7 +36,7 @@ window.__isWorld=${isWorld ? "true" : "false"};
 window.bkSetupCalled = false;
 ${simulationAuthoringRuntime}
 ${snapshotRuntimeCode}
-${pausedInteractionRuntime}
+${frameRedrawRuntime}
 ${isWorld ? "" : workspaceKeyboardBridge}
 window.__bkTheme = { colors: {}, theme: "light", palette: "ink", ui: "standard" };
 window.bkThemeMode = function() {
@@ -286,6 +287,7 @@ window.bkSetupWorld = function(loopFn) {
 `
 		: `
 ${canvasFramingRuntime()}
+${canvasPlaybackRuntime}
 window.bkSetup = function(requestedW, requestedH, loopFnOrOpts, maybeLoopFn) {
   window.bkSetupCalled = true;
   const canvas = document.getElementById("c");
@@ -299,85 +301,18 @@ window.bkSetup = function(requestedW, requestedH, loopFnOrOpts, maybeLoopFn) {
   const options = setup.options;
   if (typeof loopFn !== "function") return;
 
-  let loopId = null;
-  let cachedFit = window.bkFitCanvas(canvas, requestedW, requestedH, options);
+  const fitCanvas = () => window.bkFitCanvas(canvas, requestedW, requestedH, options);
+  let cachedFit = fitCanvas();
 
   function drawFrame() {
-    if (window.innerWidth < 32 || window.innerHeight < 32) return;
-
-    ctx.save();
-    if (cachedFit.framing !== "contain") {
-      ctx.scale(cachedFit.scale, cachedFit.scale);
-
-      const bg = window.bkColor("bg");
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, cachedFit.windowWidth, cachedFit.windowHeight);
-
-      ctx.save();
-      ctx.translate(cachedFit.offsetX, cachedFit.offsetY);
-      ctx.scale(cachedFit.fitScale, cachedFit.fitScale);
-
-      const frameInfo = {
-        width: cachedFit.width,
-        height: cachedFit.height,
-        scale: cachedFit.fitScale,
-        offsetX: cachedFit.offsetX,
-        offsetY: cachedFit.offsetY,
-        viewportWidth: cachedFit.viewportWidth,
-        viewportHeight: cachedFit.viewportHeight,
-        originX: cachedFit.originX,
-        originY: cachedFit.originY,
-        windowWidth: cachedFit.windowWidth,
-        windowHeight: cachedFit.windowHeight,
-        framing: cachedFit.framing
-      };
-
-      loopFn(ctx, cachedFit.width, cachedFit.height, frameInfo);
-      ctx.restore();
-    } else {
-      ctx.scale(cachedFit.scale, cachedFit.scale);
-      loopFn(ctx, cachedFit.width, cachedFit.height);
-    }
-    ctx.restore();
+    if (__bkCanDrawCanvas()) __bkDrawCanvasFrame(ctx, cachedFit, loopFn);
   }
 
-  window.__renderFrame = drawFrame;
-  window.__startLoop = function() {
-    window.__loop = true;
-    if (!loopId) loopId = requestAnimationFrame(loop);
-  };
-  window.__stopLoop = function() {
-    window.__loop = false;
-    if (loopId) cancelAnimationFrame(loopId);
-    loopId = null;
-  };
-
-  function loop() {
-    drawFrame();
-    if (window.__loop) {
-      loopId = requestAnimationFrame(loop);
-    } else {
-      loopId = null;
-    }
-  }
-
-  function initDraw() {
-    if (window.innerWidth >= 32 && window.innerHeight >= 32) {
-      cachedFit = window.bkFitCanvas(canvas, requestedW, requestedH, options);
-      loop();
-    } else {
-      requestAnimationFrame(initDraw);
-    }
-  }
-  initDraw();
+  const playback = __bkInstallCanvasPlayback(drawFrame, () => { cachedFit = fitCanvas(); }, false);
 
   function onResizeOrTheme() {
-    cachedFit = window.bkFitCanvas(canvas, requestedW, requestedH, options);
-    if (!window.__loop && window.innerWidth >= 32 && window.innerHeight >= 32) {
-      if (!loopId) {
-        drawFrame();
-      }
-    }
+    cachedFit = fitCanvas();
+    playback.redrawWhenIdle();
   }
 
   window.addEventListener("resize", onResizeOrTheme);
@@ -386,9 +321,9 @@ window.bkSetup = function(requestedW, requestedH, loopFnOrOpts, maybeLoopFn) {
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent || !event.data) return;
     if (event.data.type === "bk:play") {
-      window.__loop = true;
-      if (!loopId) loopId = requestAnimationFrame(loop);
+      playback.start();
     } else if (event.data.type === "bk:pause") {
+      // A block pause lets the queued draw finish with playback disabled.
       window.__loop = false;
     }
   });
@@ -423,10 +358,10 @@ window.addEventListener("message", (event) => {
   if (event.data.type === "bk:set-props") {
     window.__simProps = { ...window.__simProps, ...event.data.props };
     window.dispatchEvent(new CustomEvent("bk:props", { detail: window.__simProps }));
-    if (!window.__loop) window.__renderFrame?.();
+    __bkRedrawPausedFrame();
   } else if (event.data.type === "bk:action") {
     window.dispatchEvent(new CustomEvent("bk:action", { detail: { action: event.data.action } }));
-    if (!window.__loop) window.__renderFrame?.();
+    __bkRedrawPausedFrame();
   } else if (event.data.type === "bk:world-enter") {
     if (window.bkWorld) {
       window.bkWorld.active = true;
