@@ -1414,11 +1414,72 @@ hr.bk-divider,
 }
 
 .bk-code-label {
-	text-align: center;
+	font-family: var(--font-sans);
+	font-size: 13px;
+	font-weight: 600;
 	color: var(--ink);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.bk-code-variant-picker {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	margin: 0;
+}
+.bk-code-variant-picker::after {
+	content: "";
+	position: absolute;
+	right: 9px;
+	top: 50%;
+	width: 5px;
+	height: 5px;
+	border-right: 1.5px solid currentColor;
+	border-bottom: 1.5px solid currentColor;
+	color: var(--muted);
+	transform: translateY(-65%) rotate(45deg);
+	pointer-events: none;
+	transition: color 0.15s ease;
+}
+.bk-code-variant-picker:hover::after {
+	color: var(--ink);
+}
+.bk-code-variant-picker:focus-within::after {
+	color: var(--accent);
+}
+.bk-code-variant-select {
+	appearance: none;
+	-webkit-appearance: none;
+	height: 28px;
+	max-width: 180px;
+	padding: 0 24px 0 10px;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	border-radius: 6px;
+	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	background: transparent;
+	color: var(--ink);
+	cursor: pointer;
+	outline: none;
+	transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.bk-code-variant-select:hover {
+	background: color-mix(in srgb, var(--ink) 8%, transparent);
+	border-color: var(--line-strong);
+}
+.bk-code-variant-select:focus-visible {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.bk-code-variant-select option {
+	background: var(--paper);
+	color: var(--ink);
+}
+.bk-code-panel[hidden] {
+	display: none;
 }
 .bk-code-scroll {
 	padding: 0;
@@ -4498,9 +4559,11 @@ html[data-ui="neo"] .bk-object--maximized .bk-sim-inspector {
 	background: var(--paper);
 }
 html[data-ui="neo"] .bk-expanded-sim-select,
-html[data-ui="neo"] .bk-expanded-back {
+html[data-ui="neo"] .bk-expanded-back,
+html[data-ui="neo"] .bk-code-variant-select {
 	border-radius: 0;
 	border-width: 1.5px;
+	border-color: var(--line-strong, var(--line));
 }
 html[data-ui="neo"] .bk-sim-tablist {
 	border-bottom: 1.5px solid var(--line-strong, var(--line));
@@ -4762,6 +4825,10 @@ html[data-ui="playful"] .bk-object--maximized .bk-sim-inspector {
 html[data-ui="playful"] .bk-expanded-sim-select,
 html[data-ui="playful"] .bk-expanded-back {
 	border-radius: 8px;
+}
+html[data-ui="playful"] .bk-code-variant-select {
+	border-radius: 10px;
+	border-width: 1.5px;
 }
 html[data-ui="playful"] .bk-sim-tablist {
 	border-bottom: 2px solid var(--line);
@@ -8067,6 +8134,7 @@ html:root .bk-object.bk-object--maximized {
  html[data-phone-app] pre code span { white-space: inherit; }
  html[data-phone-app] .bk-code-block { border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: none; background: color-mix(in srgb,var(--accent) 2%,var(--code-bg)); }
  html[data-phone-app] .bk-code-header .bk-copy-btn { min-width: 44px; min-height: 44px; }
+ html[data-phone-app] .bk-code-variant-select { min-height: 36px; height: 36px; max-width: 148px; padding: 0 26px 0 10px; font-size: 13px; }
  html[data-phone-app] .bk-phone-contents-empty { padding: 16px 8px; color: var(--muted); font-size: 14px; }
  html[data-phone-app] .bk-code-header { min-height: 44px; padding: 4px 12px; background: color-mix(in srgb,var(--bg) 60%,transparent); border-bottom: 1px solid var(--line-strong); }
  html[data-phone-app] .bk-code-block pre { margin: 0; padding: 12px; background: transparent; font-size: 13px; line-height: 1.6; }

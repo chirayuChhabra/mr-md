@@ -50,3 +50,15 @@ test("custom code HTML uses the existing sanitization boundary", () => {
 	expect(html).not.toContain("onclick");
 	expect(html).not.toContain("<script>");
 });
+
+test("code replacement receives raw single-fence variant block intact", () => {
+	const calls: { code: string; language: string }[] = [];
+	const body = "--- npm\nnpm i mr-md\n--- bun\nbun add mr-md";
+	mdToHtml(`\`\`\`bash\n${body}\n\`\`\``, {
+		codeRenderer: ({ code, language }) => {
+			calls.push({ code, language });
+			return `<pre>${code}</pre>`;
+		},
+	});
+	expect(calls).toEqual([{ code: body, language: "bash" }]);
+});
