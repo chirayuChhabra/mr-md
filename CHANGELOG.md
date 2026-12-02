@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Variant dropdowns for copyable code blocks: separate options inside a single fenced block with `--- <option>` (such as `--- npm` and `--- bun`, plus optional `default` or language names like `--- javascript`) to switch displayed code, update the language badge, copy the active snippet, and sync matching selections across pages.
+
 ### Fixed
 - Restore saved simulation state, controls, and measurement history together. Returning to Live restores its previous playback state, and a failed capture leaves the Live run available.
 - Keep browser Back and close actions in sync for expanded labs and worlds, including labs on pages with Blog Kit replacement engines.
