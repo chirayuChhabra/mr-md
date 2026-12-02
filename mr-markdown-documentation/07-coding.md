@@ -20,6 +20,51 @@ speed = distance / time
 ```
 ````
 
+### Switch between variants
+
+Start each variant inside a display code block with `--- <option>` to add a header dropdown. Add `default` after the option name to pick the starting option.
+
+````markdown
+```bash title="Install Mr. Markdown"
+--- npm
+npm install mr-md
+--- bun
+bun add mr-md
+--- pnpm
+pnpm add mr-md
+--- yarn
+yarn add mr-md
+```
+````
+
+```bash title="Install Mr. Markdown"
+--- npm
+npm install mr-md
+--- bun
+bun add mr-md
+--- pnpm
+pnpm add mr-md
+--- yarn
+yarn add mr-md
+```
+
+To switch languages inside one block, put the language name on the `---` line:
+
+```typescript title="Define props"
+--- TypeScript
+interface Props {
+  gravity: number;
+  damping?: number;
+}
+--- javascript
+const defaultProps = {
+  gravity: 9.81,
+  damping: 0.02,
+};
+```
+
+Add `nosync` (or `sync="false"`) on the opening fence to disable syncing matching options across a page.
+
 ## Let learners run code
 
 Add `run` (or `runnable`) after the language. The code is editable and the output appears below the editor.

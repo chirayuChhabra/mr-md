@@ -124,6 +124,79 @@ describe("Renderer", () => {
 			expect(html).toContain('34');
 		});
 
+		test("Renders single-fence --- option blocks with a header dropdown and language switching", async () => {
+			const { initHighlighter } = await import("../src/renderer/markdown/index.js");
+			await initHighlighter();
+
+			const mdContent = [
+				'```bash title="Install Express"',
+				"--- npm",
+				"npm install express",
+				"--- bun default",
+				"bun add express",
+				"--- pnpm",
+				"pnpm add express",
+				"```",
+				"",
+				'```typescript sync="lang"',
+				"--- TypeScript",
+				"const x: number = 1;",
+				"--- javascript",
+				"const x = 1;",
+				"```",
+			].join("\n");
+
+			const l = parseLesson(mdContent, { contentBase: testDir });
+			const html = render(l, { strict: true });
+
+			expect(html.match(/class="bk-code-block bk-code-block--variants"/g)?.length).toBe(2);
+			expect(html).toContain('class="bk-code-label">Install Express</span>');
+			expect(html).toContain('<option value="0" data-variant-label="npm">npm</option>');
+			expect(html).toContain('<option value="1" data-variant-label="bun" selected="">bun</option>');
+			expect(html).toContain('<option value="2" data-variant-label="pnpm">pnpm</option>');
+			expect(html).toContain('data-variant-sync="auto"');
+			expect(html).toContain('data-variant-sync="group:lang"');
+			expect(html).toContain('data-variant-lang-display="TypeScript"');
+			expect(html).toContain('data-variant-lang-display="JavaScript"');
+		});
+
+		test("Does not split normal scripts, diff/yaml blocks, standalone labeled blocks, or runnable blocks", () => {
+			const mdContent = [
+				'```json label="Input"',
+				'{"a": 1}',
+				"```",
+				"",
+				'```json label="Output"',
+				'{"a": 2}',
+				"```",
+				"",
+				"```bash",
+				"echo start",
+				"--- step 1",
+				"--- step 2",
+				"```",
+				"",
+				"```diff",
+				"--- a/file.ts",
+				"+++ b/file.ts",
+				"--- a/other.ts",
+				"```",
+				"",
+				'```js run title="One"',
+				"console.log(1);",
+				"```",
+			].join("\n");
+
+			const l = parseLesson(mdContent, { contentBase: testDir });
+			const html = render(l, { strict: true });
+
+			expect(html).not.toContain('class="bk-code-block bk-code-block--variants"');
+			expect(html).not.toContain('class="bk-code-variant-select"');
+			expect(html).toContain('class="bk-code-label">Input</span>');
+			expect(html).toContain('class="bk-code-label">Output</span>');
+			expect(html.match(/bk-code-runner/g)?.length).toBeGreaterThanOrEqual(1);
+		});
+
 		test("Renders YouTube Videos", () => {
 			const mdContent = "![](https://www.youtube.com/watch?v=dQw4w9WgXcQ)";
 			const l = parseLesson(mdContent, { contentBase: testDir });

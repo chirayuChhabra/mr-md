@@ -18,7 +18,9 @@ import { bkInitTelemetry, bkWireTelemetry } from "./telemetry.js";
 import { bkBroadcastTheme, bkWireThemeControls } from "./theme.js";
 import {
 	bkInitCodeCopy,
+	bkInitCodeVariants,
 	bkWireCodeCopy,
+	bkWireCodeVariants,
 	bkWireLastLessonTracking,
 	bkWireMaximizeControls,
 	bkWireScrollProgress,
@@ -45,6 +47,7 @@ function wireOnce() {
 	bkWireTelemetry();
 	bkWireInteractiveFrames();
 	bkWireCodeCopy();
+	bkWireCodeVariants();
 	bkWireCodeRunners();
 	bkWireQuizzes();
 	bkWireWorldPortals();
@@ -74,6 +77,7 @@ function initOnPageLoad() {
 	bkApplyPageSettings();
 	bkInitMedia();
 	bkInitCodeCopy();
+	bkInitCodeVariants();
 	bkInitCodeRunners();
 	bkInitSimControls();
 	bkInitTelemetry();

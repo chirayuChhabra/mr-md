@@ -24,7 +24,12 @@ echo "# Hello World" > lesson.md
 Then, start the development server:
 
 ```bash
+--- bun default
 bunx mr-md dev lesson.md
+--- npm
+npx mr-md dev lesson.md
+--- pnpm
+pnpm dlx mr-md dev lesson.md
 ```
 
 Open the URL printed by the server. Edits trigger a rebuild and browser reload; pass `--open` to open the page automatically.
@@ -42,7 +47,12 @@ mkdir my-chapter && cd my-chapter
 Next, use the `generate` command to scaffold a new lesson. 
 
 ```bash
+--- bun default
 bunx mr-md generate intro
+--- npm
+npx mr-md generate intro
+--- pnpm
+pnpm dlx mr-md generate intro
 ```
 
 > [!tip]
@@ -53,7 +63,12 @@ This generates a file such as `01-intro.md` and appends it to the `lessons` list
 Finally, start the development server for the entire folder:
 
 ```bash
+--- bun default
 bunx mr-md dev .
+--- npm
+npx mr-md dev .
+--- pnpm
+pnpm dlx mr-md dev .
 ```
 
 Set the lesson order in `mrmd.config.json`:
@@ -75,7 +90,12 @@ Omitting the list enables discovery of top-level `.md` files in filename order. 
 `mr-md` ships with a built-in agent skill that lets AI coding assistants generate interactive simulations for your lessons. To install the skill globally:
 
 ```bash
+--- bun default
 bunx mr-md skill install
+--- npm
+npx mr-md skill install
+--- pnpm
+pnpm dlx mr-md skill install
 ```
 
 Once installed, your AI coding agent can create context-aware simulations that integrate with the `mr-md` theme system, canvas API, and host-controlled UI — out of the box.
@@ -89,7 +109,12 @@ See the [Agent Skills](./agent-skills.html) guide for details.
 When the content is ready to be published, you can compile the Markdown files into a static HTML bundle.
 
 ```bash
+--- bun default
 bunx mr-md build .
+--- npm
+npx mr-md build .
+--- pnpm
+pnpm dlx mr-md build .
 ```
 
 The generated site is written to `out/` inside the target directory (or next to a single input file). Deploy the contents of `out/` to a static host. Some interactive features need a network connection; see [Modules and Features](./modules.html).

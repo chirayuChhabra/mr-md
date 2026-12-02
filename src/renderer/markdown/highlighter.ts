@@ -5,7 +5,7 @@ import {
 	createHighlighter,
 	type Highlighter,
 } from "shiki";
-import { mrMdShikiTheme } from "./syntax-theme.js";
+import { LANG_DISPLAY, mrMdShikiTheme } from "./syntax-theme.js";
 
 export let shiki: Highlighter | undefined;
 
@@ -195,8 +195,20 @@ export async function preloadLanguagesFromMarkdown(
 	const langsToLoad = new Set<string>();
 
 	marked.walkTokens(tokens, (token) => {
-		if (token.type === "code" && token.lang) {
-			langsToLoad.add(token.lang);
+		if (token.type === "code") {
+			if (token.lang) langsToLoad.add(token.lang);
+			for (const line of token.text.split(/\r?\n/)) {
+				const match = /^---[ \t]+([^\s]+)/.exec(line);
+				if (!match) continue;
+				const candidate = match[1].toLowerCase();
+				if (
+					candidate in LANG_DISPLAY ||
+					candidate === "jsx" ||
+					candidate === "tsx"
+				) {
+					langsToLoad.add(candidate);
+				}
+			}
 		}
 	});
 
