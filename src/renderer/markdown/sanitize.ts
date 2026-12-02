@@ -203,11 +203,25 @@ const NON_AUTO_VARIANT_LANGS = new Set([
 	"yaml",
 ]);
 
+function stripQuotes(s: string): string {
+	if (
+		s.length >= 2 &&
+		((s[0] === '"' && s[s.length - 1] === '"') ||
+			(s[0] === "'" && s[s.length - 1] === "'"))
+	) {
+		return s.slice(1, -1);
+	}
+	return s;
+}
+
 function isVariantSectionHeader(line: string): string | undefined {
-	const match = /^---[ \t]+([^\r\n]+?)[ \t]*$/.exec(line);
-	if (!match) return undefined;
-	const header = match[1].trim();
-	if (!header || header.startsWith("-") || /--[ \t]*$/.test(header)) {
+	if (!line.startsWith("---")) return undefined;
+	const after = line.slice(3);
+	if (after.length === 0 || (after[0] !== " " && after[0] !== "\t")) {
+		return undefined;
+	}
+	const header = after.trim();
+	if (!header || header.startsWith("-") || header.endsWith("--")) {
 		return undefined;
 	}
 	return header;
@@ -219,26 +233,32 @@ function parseVariantSectionHeader(
 ): { lang: string; label: string; isDefault: boolean } {
 	let headerText = header.trim();
 	let isDefault = false;
-	const defaultMatch = headerText.match(
-		/^(.*?)(?:\s+\(default\)|\s+default)$/i,
-	);
-	if (defaultMatch?.[1].trim()) {
-		isDefault = true;
-		headerText = defaultMatch[1].trim();
+	const lower = headerText.toLowerCase();
+	for (const keyword of ["(default)", "default"]) {
+		if (lower.endsWith(keyword)) {
+			const prefix = headerText.slice(0, -keyword.length);
+			if (
+				prefix.length > 0 &&
+				(prefix.endsWith(" ") || prefix.endsWith("\t"))
+			) {
+				const candidate = prefix.trim();
+				if (candidate) {
+					isDefault = true;
+					headerText = candidate;
+				}
+			}
+			break;
+		}
 	}
 
-	const firstWordMatch = headerText.match(/^([^\s]+)/);
-	const firstWord = firstWordMatch ? firstWordMatch[1] : "";
+	const firstWord = headerText.split(/\s+/, 1)[0] ?? "";
 	const firstLower = firstWord.toLowerCase();
 
 	if (
 		firstWord &&
 		(firstLower in LANG_DISPLAY || firstLower === "jsx" || firstLower === "tsx")
 	) {
-		const restLabel = headerText
-			.slice(firstWord.length)
-			.trim()
-			.replace(/^["'](.*)["']$/, "$1");
+		const restLabel = stripQuotes(headerText.slice(firstWord.length).trim());
 		const normalized = normalizeLanguage(firstWord);
 		return {
 			lang: firstWord,
@@ -249,7 +269,7 @@ function parseVariantSectionHeader(
 
 	return {
 		lang: fallbackLang || "text",
-		label: headerText.replace(/^["'](.*)["']$/, "$1"),
+		label: stripQuotes(headerText),
 		isDefault,
 	};
 }
