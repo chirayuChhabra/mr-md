@@ -13,14 +13,10 @@ export function bkInitRouter() {
 	const lessonEntries = lessonHistory();
 	let currentPathname = window.location.pathname;
 	let navigationId = 0;
-	const pages = new Map<string, Promise<Document>>();
+	const pages = new Map<string, Promise<string>>();
 	const scrollPositions = new Map<string, number>();
 	const initialUrl = new URL(location.href);
 	initialUrl.hash = "";
-	pages.set(
-		initialUrl.href,
-		Promise.resolve(document.cloneNode(true) as Document),
-	);
 	let pressed: HTMLElement | null = null;
 	function clearPress() {
 		pressed?.classList.remove("bk-touch-pressed");
@@ -44,10 +40,7 @@ export function bkInitRouter() {
 			capture: true,
 		});
 	}
-	function loadPage(href: string): Promise<Document> {
-		const url = new URL(href);
-		url.hash = "";
-		const key = url.href;
+	function fetchPageHtml(key: string): Promise<string> {
 		const cached = pages.get(key);
 		if (cached) return cached;
 		const request = fetch(key)
@@ -55,16 +48,21 @@ export function bkInitRouter() {
 				if (!res.ok) throw new Error(`Navigation failed: ${res.status}`);
 				return res.text();
 			})
-			.then((html) => {
-				return new DOMParser().parseFromString(html, "text/html");
-			})
 			.catch((error) => {
 				pages.delete(key);
 				throw error;
 			});
 		pages.set(key, request);
-		if (pages.size > 8) pages.delete(pages.keys().next().value);
+		if (pages.size > 4) pages.delete(pages.keys().next().value);
 		return request;
+	}
+
+	function loadPage(href: string): Promise<Document> {
+		const url = new URL(href);
+		url.hash = "";
+		return fetchPageHtml(url.href).then((html) =>
+			new DOMParser().parseFromString(html, "text/html"),
+		);
 	}
 
 	function handleNavigation(url, addToHistory = true) {
@@ -215,7 +213,7 @@ export function bkInitRouter() {
 		)
 			return;
 		// The page cache deduplicates in-flight requests and permits retry after eviction.
-		loadPage(url.href).catch(() => {});
+		fetchPageHtml(url.href).catch(() => {});
 	};
 	let nearbyLinks: IntersectionObserver | undefined;
 	let prefetchGeneration = 0;
@@ -223,7 +221,6 @@ export function bkInitRouter() {
 		nearbyLinks?.disconnect();
 		const generation = ++prefetchGeneration;
 		if (
-			!bkIsPhone() ||
 			navigator.connection?.saveData ||
 			/(^|-)2g$/.test(navigator.connection?.effectiveType || "")
 		)
@@ -233,13 +230,16 @@ export function bkInitRouter() {
 		schedule(() => {
 			if (generation !== prefetchGeneration) return;
 			const queue: string[] = [];
+			const queued = new Set<string>();
+			const maxPrefetch = bkIsPhone() ? 16 : 5;
 			let running = false;
 			async function drain() {
 				if (running) return;
 				running = true;
 				while (queue.length && generation === prefetchGeneration) {
 					if (document.body.classList.contains("bk-is-navigating")) break;
-					await loadPage(queue.shift()!).catch(() => {});
+					const nextUrl = queue.shift();
+					if (nextUrl) await fetchPageHtml(nextUrl).catch(() => {});
 				}
 				running = false;
 			}
@@ -248,15 +248,30 @@ export function bkInitRouter() {
 					for (const entry of entries) {
 						if (!entry.isIntersecting) continue;
 						nearbyLinks?.unobserve(entry.target);
+						if (queued.size >= maxPrefetch) continue;
+						const raw = (entry.target as HTMLAnchorElement).getAttribute(
+							"href",
+						);
+						if (!raw || raw.startsWith("#")) continue;
 						const url = new URL((entry.target as HTMLAnchorElement).href);
-						if (url.origin === location.origin) queue.push(url.href);
+						if (
+							url.origin === location.origin &&
+							(url.pathname !== location.pathname ||
+								url.search !== location.search)
+						) {
+							url.hash = "";
+							if (!queued.has(url.href) && !pages.has(url.href)) {
+								queued.add(url.href);
+								queue.push(url.href);
+							}
+						}
 					}
 					void drain();
 				},
 				{ root: document.querySelector(".bk-main") },
 			);
 			for (const link of document.querySelectorAll(
-				".bk-phone-catalogue li a, .bk-end-link[href]",
+				".bk-hero-start-btn[href], .bk-timeline-card[href], .bk-phone-catalogue li a[href], .bk-end-link[href]",
 			))
 				nearbyLinks.observe(link);
 		});
