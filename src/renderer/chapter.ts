@@ -105,12 +105,25 @@ export function renderChapter(
 ): string {
 	const { navHtml, contentHtml, breadcrumbsHtml } =
 		renderChapterContent(chapter);
+	const hasMarimo = (chapter.lessons || []).some((lesson) =>
+		lesson.blocks.some(
+			(b) =>
+				b.type === "marimo" ||
+				(b.type === "markdown" && /(?:```|\b)marimo\b/.test(b.src)),
+		),
+	);
+	const chapterOpts: BuildOptions = hasMarimo
+		? {
+				...opts,
+				head: `${opts.head ?? ""}\n<meta name="bk-marimo-prewarm" content="true">`,
+			}
+		: opts;
 	return renderLayout(
 		chapter.meta.title,
 		chapter.meta.description,
 		navHtml,
 		contentHtml,
-		opts,
+		chapterOpts,
 		"",
 		"",
 		breadcrumbsHtml,

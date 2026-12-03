@@ -236,6 +236,56 @@ export function parseLesson(
 					continue;
 				}
 
+				// Marimo Python script or notebook
+				if (ext === ".py") {
+					let marimoConfig: Record<string, unknown> = {};
+					try {
+						const resolved = path.resolve(
+							options.contentBase || callerDir,
+							src,
+						);
+						const configPath = `${resolved.slice(0, -ext.length)}.config.json`;
+						if (fs.existsSync(configPath)) {
+							marimoConfig = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+						}
+					} catch (e: unknown) {
+						logger.warn(
+							`Failed to load config for ${src}: ${e instanceof Error ? e.message : String(e)}`,
+						);
+					}
+					blocks.push({
+						type: "marimo",
+						src,
+						label:
+							typeof marimoConfig.label === "string"
+								? marimoConfig.label
+								: undefined,
+						caption:
+							typeof marimoConfig.caption === "string"
+								? marimoConfig.caption
+								: caption,
+						height:
+							typeof marimoConfig.height === "number" &&
+							Number.isFinite(marimoConfig.height) &&
+							marimoConfig.height > 0
+								? marimoConfig.height
+								: undefined,
+						code:
+							typeof marimoConfig.code === "boolean"
+								? marimoConfig.code
+								: undefined,
+						open:
+							typeof marimoConfig.open === "boolean"
+								? marimoConfig.open
+								: undefined,
+						isolated:
+							typeof marimoConfig.isolated === "boolean"
+								? marimoConfig.isolated
+								: undefined,
+					});
+					continue;
+				}
+
 				// Media (Video, Audio)
 				if (
 					[".mp4", ".webm", ".mov", ".mp3", ".wav", ".ogg", ".m4a"].includes(

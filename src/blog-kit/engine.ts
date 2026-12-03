@@ -64,6 +64,7 @@ export const defaultBlogKitEngines: Readonly<BlogKitEngines> = {
 		"simulation",
 		"world",
 		"animation",
+		"marimo",
 	]),
 	learning: blockEngine("blog-kit/learning", ["quiz", "steps"]),
 	media: blockEngine("blog-kit/media", ["image", "media", "youtube"]),

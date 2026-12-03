@@ -15,14 +15,13 @@ export function validateLesson(
 	if (!blocks.length) errors.push("Lesson needs at least one block.");
 
 	blocks.forEach((block, index) => {
-		if (
-			"height" in block &&
-			typeof block.height === "number" &&
-			block.height < 240
-		) {
-			errors.push(
-				`${block.type} block ${index + 1} should be at least 240px tall.`,
-			);
+		if ("height" in block && typeof block.height === "number") {
+			const minHeight = block.type === "marimo" ? 60 : 240;
+			if (block.height < minHeight) {
+				errors.push(
+					`${block.type} block ${index + 1} should be at least ${minHeight}px tall.`,
+				);
+			}
 		}
 
 		if (

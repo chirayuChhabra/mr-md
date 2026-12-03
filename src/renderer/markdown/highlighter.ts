@@ -83,6 +83,7 @@ export const LANGUAGE_ALIASES: Record<string, string> = {
 	python: "python",
 	py3: "python",
 	python3: "python",
+	marimo: "python",
 	js: "javascript",
 	javascript: "javascript",
 	node: "javascript",

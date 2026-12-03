@@ -3,9 +3,15 @@ import type { DefaultTreeAdapterMap } from "parse5";
 import type { PhoneRouteData } from "../phone-app-data.js";
 
 // Use the same synchronous loader as jsdom for the shared parse5 dependency.
-const { parse, serialize } = createRequire(import.meta.url)(
+const { parse, parseFragment, serialize } = createRequire(import.meta.url)(
 	"parse5",
 ) as typeof import("parse5");
+
+const MARIMO_PHONE_NOTICE_HTML = `<div class="bk-phone-sim-notice">
+  <svg class="bk-phone-device" aria-hidden="true" width="32" height="24" viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="25" height="18" rx="2"/><path d="M8 23h12m-6-4v4"/><rect x="23" y="9" width="8" height="14" rx="1.5"/></svg>
+  <div class="bk-phone-sim-notice-title">Open on desktop</div>
+  <div class="bk-phone-sim-notice-body">This interactive notebook needs a larger screen. You can keep reading here.</div>
+</div>`;
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
@@ -33,7 +39,10 @@ function prune(node: Node) {
 		if (
 			child.tagName === "iframe" &&
 			(hasClass(node, "bk-embed-interactive") ||
-				child.attrs.some((attr) => attr.name === "srcdoc"))
+				child.attrs.some(
+					(attr) =>
+						attr.name === "srcdoc" || attr.name === "data-bk-marimo-srcdoc",
+				))
 		)
 			return false;
 		if (
@@ -56,6 +65,22 @@ function prune(node: Node) {
 			if (notice) {
 				const header = find(child, (el) => hasClass(el, "bk-object-header"));
 				child.childNodes = header ? [header, notice] : [notice];
+			}
+		}
+		if (hasClass(child, "bk-marimo-stage")) {
+			const hasIsolatedFrame = find(
+				child,
+				(el) =>
+					"tagName" in el &&
+					el.tagName === "iframe" &&
+					el.attrs.some(
+						(attr) =>
+							attr.name === "srcdoc" || attr.name === "data-bk-marimo-srcdoc",
+					),
+			);
+			if (hasIsolatedFrame) {
+				child.childNodes = parseFragment(MARIMO_PHONE_NOTICE_HTML).childNodes;
+				return true;
 			}
 		}
 		prune(child);

@@ -6,6 +6,7 @@ import { renderCallout } from "./callout.js";
 import { renderColumns } from "./columns.js";
 import { renderHeading } from "./heading.js";
 import { renderImage } from "./image.js";
+import { renderMarimo } from "./marimo.js";
 import { renderMarkdown } from "./markdown.js";
 import { renderMedia } from "./media.js";
 import { renderQuiz } from "./quiz.js";
@@ -61,6 +62,8 @@ export function renderBlockInner(
 			);
 		case "quiz":
 			return renderQuiz(block, idx, options);
+		case "marimo":
+			return renderMarimo(block, idx, options);
 		case "steps":
 			return renderSteps(
 				block as Extract<Block, { type: "steps" }>,

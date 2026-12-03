@@ -20,6 +20,7 @@ export type BlockType =
 	| "columns"
 	| "quiz"
 	| "steps"
+	| "marimo"
 	| "caution";
 
 export interface BaseBlock {
@@ -156,6 +157,15 @@ export interface QuizBlock extends BaseBlock, CaptionedBlock {
 	src: string; // path to .json file or inline json
 }
 
+export interface MarimoBlock extends BaseBlock, CaptionedBlock {
+	type: "marimo";
+	src: string; // path to .py file
+	height?: number;
+	code?: boolean;
+	open?: boolean;
+	isolated?: boolean;
+}
+
 export interface SimulationStep {
 	id?: string;
 	title?: string;
@@ -203,6 +213,7 @@ export type Block =
 	| ImageBlock
 	| ColumnsBlock
 	| QuizBlock
+	| MarimoBlock
 	| StepsBlock;
 
 // ─── Lesson Schema ────────────────────────────────────────────────────────────

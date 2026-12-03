@@ -1,9 +1,14 @@
+import { randomUUID } from "node:crypto";
 import matter from "@11ty/gray-matter";
 import DOMPurify from "isomorphic-dompurify";
 import { logger } from "../../cli/logger.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { resolveAssetSrc } from "../utils.js";
 import { normalizeLanguage, shiki } from "./highlighter.js";
+import {
+	coordinateInlineMarimoCells,
+	renderMarimoCellsHtml,
+} from "./marimo.js";
 import { marked } from "./math.js";
 import { highlightCode } from "./runner-highlighter.js";
 import { getLanguageDisplay } from "./syntax-theme.js";
@@ -28,6 +33,12 @@ const COMPILED_LANGUAGES = new Set([
 
 const domPurifyConfig = {
 	USE_PROFILES: { html: true, mathMl: true, svg: true },
+	CUSTOM_ELEMENT_HANDLING: {
+		tagNameCheck: /^marimo-(?:island|cell-output|cell-code)$/,
+		attributeNameCheck:
+			/^(?:data-app-id|data-reactive|data-cell-id|data-cell-idx|hidden)$/,
+		allowCustomizedBuiltInElements: false,
+	},
 	ADD_TAGS: [
 		"semantics",
 		"annotation",
@@ -39,6 +50,11 @@ const domPurifyConfig = {
 		"line",
 		"circle",
 		"textarea",
+		"details",
+		"summary",
+		"marimo-island",
+		"marimo-cell-output",
+		"marimo-cell-code",
 	],
 	ADD_ATTR: [
 		"encoding",
@@ -57,6 +73,18 @@ const domPurifyConfig = {
 		"data-match",
 		"data-hint",
 		"data-mode",
+		"data-app-id",
+		"data-reactive",
+		"data-cell-id",
+		"data-cell-idx",
+		"data-marimo-view",
+		"data-marimo-view-target",
+		"data-marimo-panel",
+		"data-marimo-expanded",
+		"data-marimo-cell-index",
+		"data-marimo-cell-lines",
+		"hidden",
+		"open",
 		"points",
 		"stroke",
 		"stroke-width",
@@ -68,6 +96,11 @@ const domPurifyConfig = {
 		"autocapitalize",
 		"readonly",
 		"aria-hidden",
+		"aria-expanded",
+		"aria-controls",
+		"aria-pressed",
+		"aria-label",
+		"role",
 	],
 };
 
@@ -77,11 +110,79 @@ export function sanitizeHtml(htmlRaw: string): string {
 
 import type { BuildOptions } from "../../types.js";
 
-export function renderCodeBlock(text: string, lang?: string): string {
+function renderMarimoIslandBlock(
+	code: string,
+	rawInfo: string,
+	flags: string[],
+	options?: BuildOptions,
+	collectTrustedFrame?: (html: string) => string,
+): string {
+	const titleMatch = rawInfo.match(/\btitle=(["'])(.*?)\1/);
+	const heightMatch = rawInfo.match(/\bheight=["']?(\d+)["']?\b/);
+	const parsedHeight = heightMatch ? Number.parseInt(heightMatch[1], 10) : NaN;
+	const height =
+		Number.isFinite(parsedHeight) && parsedHeight > 0
+			? parsedHeight
+			: undefined;
+	const forceIsolated = flags.some(
+		(f) => f === "isolated" || f === "isolated=true",
+	);
+	const coordinated = coordinateInlineMarimoCells(
+		[code],
+		options,
+		forceIsolated,
+	);
+	const html = renderMarimoCellsHtml(coordinated.cells, {
+		title: titleMatch ? titleMatch[2] : undefined,
+		isolated: coordinated.isolated,
+		lazy: coordinated.lazy,
+		height,
+		frameId: `marimo-inline-${coordinated.inlineIndex}`,
+		showCode: flags.some(
+			(f) =>
+				f === "code" ||
+				f === "echo" ||
+				f === "source" ||
+				f === "code=true" ||
+				f === "echo=true",
+		),
+		openCode: flags.some((f) => f === "open" || f === "open=true"),
+		sourceCodeForDisplay: code,
+	});
+	if (coordinated.isolated && collectTrustedFrame) {
+		return collectTrustedFrame(html);
+	}
+	return html;
+}
+
+export function renderCodeBlock(
+	text: string,
+	lang?: string,
+	options?: BuildOptions,
+	collectTrustedFrame?: (html: string) => string,
+): string {
 	const raw = (lang || "").trim();
 	const tokens = raw.split(/\s+/);
 	const rawLang = tokens[0] || "";
 	const flags = tokens.slice(1);
+	const lowerLang = rawLang.toLowerCase();
+
+	const isMarimo =
+		lowerLang === "marimo" ||
+		((lowerLang === "python" ||
+			lowerLang === "py" ||
+			lowerLang === "python3") &&
+			flags.some((f) => f === "marimo"));
+
+	if (isMarimo) {
+		return renderMarimoIslandBlock(
+			text,
+			raw,
+			flags,
+			options,
+			collectTrustedFrame,
+		);
+	}
 
 	let studentCode = text;
 	let frontmatterData: Record<string, unknown> = {};
@@ -354,10 +455,19 @@ export function mdToHtml(
 		return '<hr class="bk-divider">';
 	};
 
+	const trustedSlots = new Map<string, string>();
+	const slotNonce = randomUUID().replace(/-/g, "");
+	let slotCounter = 0;
+	const collectTrustedFrame = (frameHtml: string): string => {
+		const slotId = `${slotNonce}-${slotCounter++}`;
+		trustedSlots.set(slotId, frameHtml);
+		return `<div data-bk-marimo-slot="${slotId}"></div>`;
+	};
+
 	renderer.code = ({ text, lang }) =>
 		options?.codeRenderer
 			? options.codeRenderer({ code: text, language: lang ?? "", options })
-			: renderCodeBlock(text, lang);
+			: renderCodeBlock(text, lang, options, collectTrustedFrame);
 
 	renderer.image = ({ href, title, text }) => {
 		let resolvedHref = href;
@@ -385,7 +495,17 @@ export function mdToHtml(
 	);
 
 	const htmlRaw = marked.parse(processedMd, { renderer }) as string;
-	const html = sanitizeHtml(htmlRaw);
+	let html = sanitizeHtml(htmlRaw);
+	if (trustedSlots.size > 0) {
+		const slotPattern = new RegExp(
+			`<div data-bk-marimo-slot="(${slotNonce}-\\d+)"><\\/div>`,
+			"g",
+		);
+		html = html.replace(
+			slotPattern,
+			(full, id: string) => trustedSlots.get(id) ?? full,
+		);
+	}
 
 	return { html, title, headings };
 }
