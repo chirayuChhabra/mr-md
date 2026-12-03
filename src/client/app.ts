@@ -7,6 +7,7 @@ import {
 	bkWireInteractiveFrames,
 } from "./interactive.js";
 import { reloadLessonDocument } from "./lesson-document.js";
+import { bkInitMarimoIslands, bkWireMarimoIslands } from "./marimo.js";
 import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
 import { bkWireQuizzes } from "./quiz.js";
@@ -46,6 +47,7 @@ function wireOnce() {
 	bkWireInteractiveFrames();
 	bkWireCodeCopy();
 	bkWireCodeRunners();
+	bkWireMarimoIslands();
 	bkWireQuizzes();
 	bkWireWorldPortals();
 	bkWireSteps();
@@ -75,6 +77,7 @@ function initOnPageLoad() {
 	bkInitMedia();
 	bkInitCodeCopy();
 	bkInitCodeRunners();
+	bkInitMarimoIslands();
 	bkInitSimControls();
 	bkInitTelemetry();
 	bkInitInspectors();

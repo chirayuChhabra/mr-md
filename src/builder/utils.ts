@@ -1,6 +1,10 @@
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
+import {
+	MARIMO_SERVICE_WORKER_JS,
+	MARIMO_SW_FILENAME,
+} from "../renderer/markdown/marimo-sw.js";
 import { pageCSS } from "../renderer/templates/assets.js";
 import type {
 	BuildOptions,
@@ -88,6 +92,10 @@ export function copyAssets(outDir: string) {
 	if (fs.existsSync(distClientDir)) copyDir(distClientDir, assetsDir);
 	// Then overlay src/client if we are running locally inside mr-md
 	if (fs.existsSync(srcClientDir)) copyDir(srcClientDir, assetsDir);
+	fs.writeFileSync(
+		path.join(outDir, MARIMO_SW_FILENAME),
+		MARIMO_SERVICE_WORKER_JS,
+	);
 }
 
 export function mergeOptions(

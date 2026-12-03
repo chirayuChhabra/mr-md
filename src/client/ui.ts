@@ -312,7 +312,8 @@ export function bkWireSidebarToggle(
 
 export function bkInitCodeCopy() {
 	document.querySelectorAll("pre > code").forEach((code) => {
-		if (code.closest(".bk-code-runner")) return;
+		if (code.closest(".bk-code-runner") || code.closest(".bk-marimo-source"))
+			return;
 		const pre = code.parentElement;
 		if (!pre) return;
 		let container = pre.closest(".bk-code-block");

@@ -21,13 +21,23 @@ export function bkBroadcastTheme(targetWindow) {
 		theme: root.dataset.theme || "light",
 		palette: root.dataset.palette || "ink",
 		ui: root.dataset.ui || "standard",
-		colors: bkThemeColors(styles),
+		colors: {
+			...bkThemeColors(styles),
+			"accent-fg": styles.getPropertyValue("--accent-foreground").trim(),
+		},
+		fonts: {
+			sans: styles.getPropertyValue("--font-sans").trim(),
+			display: styles.getPropertyValue("--font-display").trim(),
+			mono: styles.getPropertyValue("--font-mono").trim(),
+		},
 	};
 	if (targetWindow) {
 		targetWindow.postMessage({ type: "bk:theme-sync", state }, "*");
 	} else {
 		document
-			.querySelectorAll(".bk-embed-interactive iframe, .bk-steps-frame iframe")
+			.querySelectorAll(
+				".bk-embed-interactive iframe, .bk-steps-frame iframe, iframe.bk-marimo-frame",
+			)
 			.forEach((iframe) => {
 				if (iframe.contentWindow)
 					iframe.contentWindow.postMessage(
@@ -189,9 +199,13 @@ export function bkWireThemeControls() {
 				}
 				localStorage.setItem("bk-palette", newVal);
 				updatePaletteBtn(newVal);
+				root.style.removeProperty("--accent");
 				root.setAttribute("data-palette", newVal);
 				const shell = document.querySelector(".bk-shell");
-				if (shell) shell.setAttribute("data-palette", newVal);
+				if (shell) {
+					shell.style.removeProperty("--accent");
+					shell.setAttribute("data-palette", newVal);
+				}
 				bkBroadcastTheme();
 			}
 			return;
