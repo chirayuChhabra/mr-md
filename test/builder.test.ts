@@ -82,6 +82,27 @@ describe("Builder Utilities", () => {
 			);
 		});
 
+		test("should allow compact marimo block height >= 60 and reject < 60", () => {
+			const validFm: any = {
+				title: "My Lesson",
+				slug: "my-lesson",
+			};
+			expect(() =>
+				validateLesson(
+					validFm,
+					[{ type: "marimo", src: "widget.py", height: 120 }],
+					{ strict: true },
+				),
+			).not.toThrow();
+			expect(() =>
+				validateLesson(
+					validFm,
+					[{ type: "marimo", src: "widget.py", height: 40 }],
+					{ strict: true },
+				),
+			).toThrow("should be at least 60px tall");
+		});
+
 		test("should throw if observe simulation lacks caption", () => {
 			const validFm: any = {
 				title: "My Lesson",
