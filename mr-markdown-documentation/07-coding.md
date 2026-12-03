@@ -179,3 +179,17 @@ Options may be written on the fence; `title`, `stdin`, `timeout`, `expected`, `m
 Compiled-language examples normally use the two-step interface described above; challenges default to running and checking output.
 
 In the editor, use **Ctrl+Enter** or **Cmd+Enter** to run or check an answer. Tab and Shift+Tab indent and unindent; Ctrl+/ or Cmd+/ toggles a line comment.
+
+## Interactive Python with Marimo
+
+Use a `python marimo` (or `marimo`) code fence for reactive Python islands powered by Pyodide, or embed a `.py` Marimo notebook with `![Caption](./notebook.py)`.
+
+````markdown
+```python marimo title="Reactive slider" code
+import marimo as mo
+n = mo.ui.slider(1, 10, value=4, label="n")
+mo.hstack([n, mo.md(f"$n^2 = {n.value ** 2}$")])
+```
+````
+
+Non-colliding cells in the same lesson share one Pyodide runtime; cells with colliding top-level names or `isolated` run inside a sandboxed iframe. For `.py` embeds, an optional sibling `.config.json` supports `label`, `caption`, `height`, `code`, `open`, and `isolated`.
