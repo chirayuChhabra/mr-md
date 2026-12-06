@@ -157,8 +157,14 @@ export function renderSimulationControls(
 		}
 
 		// type === "range"
-		const min = control.min ?? Math.min(0, Number(value));
-		const max = control.max ?? Math.max(10, Number(value) * 2);
+		const numericVal =
+			typeof value === "number" && Number.isFinite(value)
+				? value
+				: Number.isFinite(Number(value))
+					? Number(value)
+					: 0;
+		const min = control.min ?? Math.min(0, numericVal);
+		const max = control.max ?? Math.max(10, numericVal * 2);
 		const step = control.step ?? 1;
 		const unitHtml = control.unit
 			? `<span class="bk-sim-unit">${escHtml(control.unit)}</span>`
@@ -192,8 +198,12 @@ export function renderSimulationControls(
 			const name =
 				item.control.group?.trim() ||
 				(item.type === "boolean" ? "Options" : "Parameters");
-			if (!groups.has(name)) groups.set(name, []);
-			groups.get(name)!.push(item);
+			let group = groups.get(name);
+			if (!group) {
+				group = [];
+				groups.set(name, group);
+			}
+			group.push(item);
 		}
 		return Array.from(
 			groups,

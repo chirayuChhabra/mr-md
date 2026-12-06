@@ -162,7 +162,7 @@ function parseCodeBlockMeta(text: string, lang?: string): ParsedCodeBlockMeta {
 	);
 	const isChallenge =
 		isChallengeFlag ||
-		Boolean(frontmatterData.expected) ||
+		frontmatterData.expected != null ||
 		raw.includes("expected=");
 
 	const isRunnable =
@@ -647,7 +647,7 @@ export function mdToHtml(
 				);
 			}
 		}
-		return `<img src="${resolvedHref}" alt="${text || ""}" title="${title || ""}" loading="lazy" decoding="async">`;
+		return `<img src="${escAttr(resolvedHref)}" alt="${escAttr(text || "")}" title="${escAttr(title || "")}" loading="lazy" decoding="async">`;
 	};
 
 	const processedMd = md.replace(

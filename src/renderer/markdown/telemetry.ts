@@ -95,10 +95,10 @@ function renderGraphControls(schema: SimulationTelemetry): string {
 	const defaultY =
 		Object.keys(schema).find((key) => key !== "time") || Object.keys(schema)[0];
 	const choices = Object.keys(schema)
-		.map(
-			(key) =>
-				`<option value="${escAttr(key)}"${key === defaultY ? " selected" : ""}>${escHtml(label(key))}${schema[key].unit ? ` (${escHtml(schema[key].unit!)})` : ""}</option>`,
-		)
+		.map((key) => {
+			const unit = schema[key].unit;
+			return `<option value="${escAttr(key)}"${key === defaultY ? " selected" : ""}>${escHtml(label(key))}${unit ? ` (${escHtml(unit)})` : ""}</option>`;
+		})
 		.join("");
 	const authored = Object.entries(schema)
 		.filter(([, item]) => item.graph)
@@ -117,10 +117,10 @@ function renderGraphControls(schema: SimulationTelemetry): string {
 		schema,
  )
 		.filter((key) => key !== "time")
-		.map(
-			(key) =>
-				`<option value="${escAttr(key)}">${escHtml(label(key))}${schema[key].unit ? ` (${escHtml(schema[key].unit!)})` : ""}</option>`,
-		)
+		.map((key) => {
+			const unit = schema[key].unit;
+			return `<option value="${escAttr(key)}">${escHtml(label(key))}${unit ? ` (${escHtml(unit)})` : ""}</option>`;
+		})
 		.join("")}</select></label>
  <label><span>Y axis</span><select data-graph-y>${choices}</select></label></div>
  <button type="button" class="bk-graph-create" data-create-graph>Open graph</button>

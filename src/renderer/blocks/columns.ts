@@ -1,6 +1,11 @@
 import katex from "katex";
 import type { BuildOptions, ColumnsBlock } from "../../types.js";
-import { blockChrome, mdToHtml, sanitizeHtml } from "../markdown/index.js";
+import {
+	blockChrome,
+	mdToHtml,
+	renderCodeBlock,
+	sanitizeHtml,
+} from "../markdown/index.js";
 import { resolveContent } from "../utils.js";
 
 export function renderColumns(
@@ -20,7 +25,7 @@ export function renderColumns(
 									column.latex != null
 										? `<div class="bk-latex-block">${sanitizeHtml(katex.renderToString(column.latex, { throwOnError: false, displayMode: true }))}</div>`
 										: column.code != null
-											? mdToHtml(`\`\`\`\n${column.code}\n\`\`\``, options).html
+											? renderCodeBlock(column.code)
 											: mdToHtml(
 													column.markdown ??
 														(column.src

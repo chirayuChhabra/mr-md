@@ -1,4 +1,3 @@
-import { marked } from "marked";
 import {
 	type BundledLanguage,
 	bundledLanguages,
@@ -8,66 +7,23 @@ import {
 import { LANG_DISPLAY, mrMdShikiTheme } from "./syntax-theme.js";
 
 export let shiki: Highlighter | undefined;
+let shikiInitPromise: Promise<Highlighter> | undefined;
+const loadedLangs = new Set<string>();
 
+// Keep initial startup lean; less common grammars load lazily from fenced blocks.
 export const COMMON_LANGUAGES: BundledLanguage[] = [
-	"asm",
 	"javascript",
 	"typescript",
-	"jsx",
-	"tsx",
-	"json",
-	"jsonc",
-	"html",
-	"css",
-	"scss",
-	"sass",
-	"less",
-	"bash",
-	"shellscript",
-	"rust",
-	"markdown",
-	"mdx",
-	"yaml",
-	"toml",
-	"xml",
+	"python",
 	"cpp",
 	"c",
-	"csharp",
-	"java",
-	"kotlin",
-	"swift",
+	"bash",
+	"json",
+	"html",
+	"css",
+	"markdown",
+	"rust",
 	"go",
-	"python",
-	"ruby",
-	"php",
-	"perl",
-	"sql",
-	"graphql",
-	"prisma",
-	"dockerfile",
-	"makefile",
-	"diff",
-	"lua",
-	"r",
-	"matlab",
-	"zig",
-	"solidity",
-	"latex",
-	"wasm",
-	"ini",
-	"vue",
-	"svelte",
-	"astro",
-	"dart",
-	"scala",
-	"elixir",
-	"clojure",
-	"haskell",
-	"ocaml",
-	"powershell",
-	"cmake",
-	"glsl",
-	"wgsl",
 ];
 
 export const LANGUAGE_ALIASES: Record<string, string> = {
@@ -156,14 +112,28 @@ export function normalizeLanguage(lang?: string): string {
 
 export const SHIKI_THEME_NAME = "mr-md";
 
+const pendingLangLoads = new Map<string, Promise<void>>();
+
 export async function initHighlighter(): Promise<Highlighter> {
-	if (!shiki) {
-		shiki = await createHighlighter({
+	if (shiki) return shiki;
+	if (!shikiInitPromise) {
+		shikiInitPromise = createHighlighter({
 			themes: [mrMdShikiTheme],
 			langs: COMMON_LANGUAGES,
-		});
+		})
+			.then((instance) => {
+				shiki = instance;
+				for (const lang of instance.getLoadedLanguages()) {
+					loadedLangs.add(lang);
+				}
+				return instance;
+			})
+			.catch((err) => {
+				shikiInitPromise = undefined;
+				throw err;
+			});
 	}
-	return shiki;
+	return shikiInitPromise;
 }
 
 export async function ensureLanguageLoaded(lang?: string): Promise<void> {
@@ -176,43 +146,73 @@ export async function ensureLanguageLoaded(lang?: string): Promise<void> {
 	}
 
 	if (
-		shiki &&
-		!shiki.getLoadedLanguages().includes(normalized) &&
-		normalized in bundledLanguages
+		!shiki ||
+		loadedLangs.has(normalized) ||
+		!(normalized in bundledLanguages)
 	) {
-		try {
-			await shiki.loadLanguage(normalized as BundledLanguage);
-		} catch (_e) {
-			// Fall back silently
-		}
+		return;
 	}
+
+	const existing = pendingLangLoads.get(normalized);
+	if (existing) {
+		await existing;
+		return;
+	}
+
+	const loadPromise = shiki
+		.loadLanguage(normalized as BundledLanguage)
+		.then(() => {
+			loadedLangs.add(normalized);
+		})
+		.catch(() => {
+			loadedLangs.delete(normalized);
+		})
+		.finally(() => {
+			pendingLangLoads.delete(normalized);
+		});
+	pendingLangLoads.set(normalized, loadPromise);
+	await loadPromise;
 }
 
 export async function preloadLanguagesFromMarkdown(
 	markdown: string,
 ): Promise<void> {
-	const tokens = marked.lexer(markdown);
 	const langsToLoad = new Set<string>();
-
-	marked.walkTokens(tokens, (token) => {
-		if (token.type === "code") {
-			if (token.lang) langsToLoad.add(token.lang);
-			for (const line of token.text.split(/\r?\n/)) {
-				const match = /^---[ \t]+([^\s]+)/.exec(line);
-				if (!match) continue;
-				const candidate = match[1].toLowerCase();
-				if (
-					candidate in LANG_DISPLAY ||
-					candidate === "jsx" ||
-					candidate === "tsx"
-				) {
-					langsToLoad.add(candidate);
-				}
-			}
+	// Fast regex fence scan avoids running a full marked.lexer pass per block.
+	for (const match of markdown.matchAll(
+		/^[ \t]*(?:```|~~~)[ \t]*([^\s`~]+)?/gm,
+	)) {
+		if (match[1]) langsToLoad.add(match[1]);
+	}
+	for (const match of markdown.matchAll(/^---[ \t]+([^\s]+)/gm)) {
+		const candidate = match[1].toLowerCase();
+		if (
+			candidate in LANG_DISPLAY ||
+			candidate === "jsx" ||
+			candidate === "tsx"
+		) {
+			langsToLoad.add(candidate);
 		}
-	});
+	}
 
-	for (const lang of langsToLoad) {
-		await ensureLanguageLoaded(lang);
+	if (langsToLoad.size === 0) return;
+	await initHighlighter();
+	await Promise.all(
+		Array.from(langsToLoad, (lang) => ensureLanguageLoaded(lang)),
+	);
+}
+
+/** Collect markdown blocks across all lessons in a chapter and preload every referenced language once. */
+export async function preloadChapterLanguages(
+	lessons: Array<{ blocks: Array<{ type: string; src?: string }> }>,
+): Promise<void> {
+	const chunks: string[] = [];
+	for (const lesson of lessons) {
+		for (const block of lesson.blocks) {
+			if (block.type === "markdown" && block.src) chunks.push(block.src);
+		}
+	}
+	if (chunks.length > 0) {
+		await preloadLanguagesFromMarkdown(chunks.join("\n"));
 	}
 }

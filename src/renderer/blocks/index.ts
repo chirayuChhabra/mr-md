@@ -90,9 +90,10 @@ export function renderBlock(
 			!block.src.includes("\n") &&
 			block.src.includes(".")
 		) {
-			const tag = result.html.match(/^<[a-z0-9-]+/i)?.[0];
-			if (tag && result.html.indexOf(">", tag.length) !== -1) {
-				result.html = `${tag} data-bk-src="${escAttr(block.src)}"${result.html.slice(tag.length)}`;
+			const trimmed = result.html.trimStart();
+			const tag = trimmed.match(/^<[a-z0-9-]+/i)?.[0];
+			if (tag && trimmed.indexOf(">", tag.length) !== -1) {
+				result.html = `${tag} data-bk-src="${escAttr(block.src)}"${trimmed.slice(tag.length)}`;
 			}
 		}
 		return result;
