@@ -297,7 +297,7 @@ export function projectSettings(config: MrmdConfig): BlogKitSettings {
 					message: issue.message,
 				})),
 			);
-		settings.learning = result.data;
+		settings.learning = { ...settings.learning, ...result.data };
 	}
 	return settings;
 }

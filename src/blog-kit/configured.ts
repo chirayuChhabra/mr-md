@@ -53,12 +53,12 @@ function loadEngine(
 		let resolved: string;
 		if (specifier.startsWith(".") || path.isAbsolute(specifier)) {
 			const root = realpathSync(directory);
-			const entry = chapterEnginePath(
-				section,
-				root,
-				path.resolve(root, specifier),
-			);
-			resolved = chapterEnginePath(section, root, require.resolve(entry));
+			const candidate = path.resolve(root, specifier);
+			const candidateRel = path.relative(root, candidate);
+			if (candidateRel.startsWith("..") || path.isAbsolute(candidateRel)) {
+				failure(section, "Local engines must be inside the chapter folder");
+			}
+			resolved = chapterEnginePath(section, root, require.resolve(candidate));
 		} else if (
 			specifier.split("/").some((part) => part === ".." || part === ".") ||
 			!/^(?:@[\w-]+\/)?[\w-]+(?:\/[\w./-]+)?$/.test(specifier)

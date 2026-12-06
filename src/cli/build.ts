@@ -70,7 +70,7 @@ async function buildFile(filePath: string) {
 export async function runBuild(args: string[]) {
 	const {
 		initHighlighter,
-		preloadLanguagesFromMarkdown,
+		preloadChapterLanguages,
 	} = require("../renderer/markdown/index.js");
 	await initHighlighter();
 	process.env.NODE_ENV = "production";
@@ -95,12 +95,7 @@ export async function runBuild(args: string[]) {
 			const outDir = path.join(targetPath, "out");
 			logger.startSpinner(`Building chapter from directory: ${targetPath}`);
 			const document = compileProject(targetPath);
-			for (const lesson of document.chapter.lessons) {
-				for (const block of lesson.blocks) {
-					if (block.type === "markdown")
-						await preloadLanguagesFromMarkdown(block.src);
-				}
-			}
+			await preloadChapterLanguages(document.chapter.lessons);
 			buildChapter(document.chapter, { outDir, contentBase: targetPath });
 
 			logger.succeedSpinner(
