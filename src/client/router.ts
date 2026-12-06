@@ -1,13 +1,23 @@
-// @ts-nocheck
-
 import { bkIsPhone } from "./device.js";
 import { applyLessonDocument } from "./lesson-document.js";
 import { lessonHistory } from "./lesson-history.js";
 import { bkInitPhoneApp } from "./phone-app.js";
-export function bkInitRouter() {
+import { resolveClientAssetHref } from "./shared/contracts.js";
+
+interface RouterWindow extends Window {
+	__bk_router_initialized?: boolean;
+}
+
+interface NetworkInfo {
+	saveData?: boolean;
+	effectiveType?: string;
+}
+
+export function bkInitRouter(): void {
+	const win = window as RouterWindow;
 	if (document.querySelector('meta[name="bk-engine-navigation"]')) return;
-	if (window.__bk_router_initialized) return;
-	window.__bk_router_initialized = true;
+	if (win.__bk_router_initialized) return;
+	win.__bk_router_initialized = true;
 	if (bkInitPhoneApp()) return;
 
 	const lessonEntries = lessonHistory();
@@ -22,7 +32,7 @@ export function bkInitRouter() {
 		Promise.resolve(document.cloneNode(true) as Document),
 	);
 	let pressed: HTMLElement | null = null;
-	function clearPress() {
+	function clearPress(): void {
 		pressed?.classList.remove("bk-touch-pressed");
 		pressed = null;
 	}
@@ -63,11 +73,14 @@ export function bkInitRouter() {
 				throw error;
 			});
 		pages.set(key, request);
-		if (pages.size > 8) pages.delete(pages.keys().next().value);
+		if (pages.size > 8) {
+			const oldest = pages.keys().next().value;
+			if (oldest) pages.delete(oldest);
+		}
 		return request;
 	}
 
-	function handleNavigation(url, addToHistory = true) {
+	function handleNavigation(url: string, addToHistory = true): boolean {
 		const targetUrl = new URL(url, window.location.origin);
 		if (targetUrl.origin !== window.location.origin) return false;
 
@@ -104,10 +117,8 @@ export function bkInitRouter() {
 									window.history.replaceState({}, "", targetUrl.href);
 								else window.history.pushState({}, "", targetUrl.href);
 							}
-							// Reset scroll to top or scroll to hash
 							const hash = targetUrl.hash;
 							if (hash) {
-								// Small delay to ensure DOM is fully updated and rendered
 								setTimeout(() => {
 									const targetEl = document.getElementById(hash.slice(1));
 									if (targetEl) {
@@ -163,17 +174,22 @@ export function bkInitRouter() {
 						window.location.href = targetUrl.href;
 				};
 
+				const docWithTransition = document as Document & {
+					startViewTransition?: (cb: () => void) => {
+						updateCallbackDone?: Promise<void>;
+					};
+				};
 				if (
-					document.startViewTransition &&
+					docWithTransition.startViewTransition &&
 					!bkIsPhone() &&
 					!window.matchMedia(
 						"(pointer: coarse), (prefers-reduced-motion: reduce)",
 					).matches
 				) {
-					document.startViewTransition(updateDOM);
-				} else {
-					updateDOM();
+					const vt = docWithTransition.startViewTransition(updateDOM);
+					return vt.updateCallbackDone?.catch(() => {});
 				}
+				updateDOM();
 			})
 			.catch((err) => {
 				if (requestId !== navigationId) return;
@@ -198,8 +214,8 @@ export function bkInitRouter() {
 		return true;
 	}
 
-	const prefetchLink = (e) => {
-		const a = e.target.closest("a");
+	const prefetchLink = (e: Event) => {
+		const a = (e.target as Element | null)?.closest("a");
 		if (!a?.href || a.hasAttribute("download") || a.target === "_blank") return;
 		const rawHref = a.getAttribute("href") || "";
 		const url = rawHref.startsWith("#")
@@ -212,24 +228,45 @@ export function bkInitRouter() {
 			url.origin !== location.origin ||
 			!html ||
 			(url.pathname === location.pathname && url.search === location.search)
-		)
+		) {
 			return;
-		// The page cache deduplicates in-flight requests and permits retry after eviction.
-		loadPage(url.href).catch(() => {});
+		}
+		loadPage(url.href)
+			.then((doc) => {
+				if (
+					!doc.querySelector(".bk-code-runner") ||
+					(window as { __bkCreateCodeMirrorEditor?: unknown })
+						.__bkCreateCodeMirrorEditor ||
+					document.querySelector(
+						'link[href*="cm-editor.bundle.js"], script[src*="cm-editor.bundle.js"]',
+					)
+				) {
+					return;
+				}
+				const link = document.createElement("link");
+				link.rel = "prefetch";
+				link.as = "script";
+				link.href = resolveClientAssetHref("cm-editor.bundle.js");
+				document.head.appendChild(link);
+			})
+			.catch(() => {});
 	};
 	let nearbyLinks: IntersectionObserver | undefined;
 	let prefetchGeneration = 0;
-	function prepareNearbyPages() {
+	function prepareNearbyPages(): void {
 		nearbyLinks?.disconnect();
 		const generation = ++prefetchGeneration;
+		const conn = (navigator as Navigator & { connection?: NetworkInfo })
+			.connection;
 		if (
 			!bkIsPhone() ||
-			navigator.connection?.saveData ||
-			/(^|-)2g$/.test(navigator.connection?.effectiveType || "")
-		)
+			conn?.saveData ||
+			/(^|-)2g$/.test(conn?.effectiveType || "")
+		) {
 			return;
+		}
 		const schedule =
-			window.requestIdleCallback || ((task) => setTimeout(task, 200));
+			win.requestIdleCallback || ((task: () => void) => setTimeout(task, 200));
 		schedule(() => {
 			if (generation !== prefetchGeneration) return;
 			const queue: string[] = [];
@@ -239,7 +276,8 @@ export function bkInitRouter() {
 				running = true;
 				while (queue.length && generation === prefetchGeneration) {
 					if (document.body.classList.contains("bk-is-navigating")) break;
-					await loadPage(queue.shift()!).catch(() => {});
+					const next = queue.shift();
+					if (next) await loadPage(next).catch(() => {});
 				}
 				running = false;
 			}
@@ -257,8 +295,9 @@ export function bkInitRouter() {
 			);
 			for (const link of document.querySelectorAll(
 				".bk-phone-catalogue li a, .bk-end-link[href]",
-			))
+			)) {
 				nearbyLinks.observe(link);
+			}
 		});
 	}
 	prepareNearbyPages();
@@ -267,14 +306,15 @@ export function bkInitRouter() {
 	document.addEventListener("touchstart", prefetchLink, { passive: true });
 
 	document.addEventListener("click", (e) => {
-		const a = e.target.closest("a");
+		const a = (e.target as Element | null)?.closest("a");
 		if (
 			!a?.href ||
 			a.hasAttribute("download") ||
 			a.href.startsWith("blob:") ||
 			a.href.startsWith("data:")
-		)
+		) {
 			return;
+		}
 		if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
 		if (a.target === "_blank") return;
 
@@ -362,7 +402,6 @@ export function bkInitRouter() {
 		handleNavigation(window.location.href, false);
 	});
 
-	// Handle initial URL hash on first page load
 	if (window.location.hash) {
 		setTimeout(() => {
 			const initialEl = document.getElementById(window.location.hash.slice(1));

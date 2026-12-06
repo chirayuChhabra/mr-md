@@ -136,9 +136,10 @@ export function renderSteps(
 	const hasTel = Boolean(
 		block.telemetry && Object.keys(block.telemetry).length > 0,
 	);
-	const telemetryHtml = hasTel
-		? renderSimulationTelemetry(id, block.telemetry!)
-		: "";
+	const telemetryHtml =
+		hasTel && block.telemetry
+			? renderSimulationTelemetry(id, block.telemetry)
+			: "";
 	const inspectorContent = renderInspectorTabs(
 		id,
 		controlsHtml,

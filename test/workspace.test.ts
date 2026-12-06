@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { rawThemeCSS } from "../src/renderer/templates/assets.js";
 import {
 	bkCollapseLab,
 	bkExpandLab,
@@ -18,7 +18,7 @@ function fixture(run: (document: Document, messages: unknown[]) => void) {
 		{ pretendToBeVisual: true },
 	);
 	const style = dom.window.document.createElement("style");
-	const css = readFileSync(new URL("../src/styles/theme.css", import.meta.url), "utf8");
+	const css = rawThemeCSS();
 	style.textContent = css.slice(css.indexOf(".bk-sim-pause-overlay[hidden]"), css.indexOf("@media (prefers-reduced-motion: reduce) { .bk-sim-scroll-cue"));
 	dom.window.document.head.append(style);
 	const names = [

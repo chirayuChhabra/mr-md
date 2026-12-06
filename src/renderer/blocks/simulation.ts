@@ -36,9 +36,10 @@ export function renderSimulation(
 		block as Extract<Block, { type: "simulation" }>,
 		id,
 	);
-	const telemetryHtml = hasTel
-		? renderSimulationTelemetry(id, block.telemetry!)
-		: "";
+	const telemetryHtml =
+		hasTel && block.telemetry
+			? renderSimulationTelemetry(id, block.telemetry)
+			: "";
 
 	const inspectorContent = renderInspectorTabs(
 		id,

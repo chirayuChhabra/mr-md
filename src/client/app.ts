@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import { bkIsPhone, bkWatchDevice } from "./device.js";
 import { bkInitInspectors } from "./inspector.js";
 import {
@@ -12,6 +10,7 @@ import { bkApplyPageSettings } from "./presentation.js";
 import { bkWireQuizzes } from "./quiz.js";
 import { bkInitRouter } from "./router.js";
 import { bkInitCodeRunners, bkWireCodeRunners } from "./runner.js";
+import type { MrMdWindow } from "./shared/contracts.js";
 import { bkInitSimControls, bkWireSimControls } from "./simulation.js";
 import { bkInitSteps, bkWireSteps } from "./steps.js";
 import { bkInitTelemetry, bkWireTelemetry } from "./telemetry.js";
@@ -34,9 +33,10 @@ import {
 	bkWireWorldPortals,
 } from "./world.js";
 
-function wireOnce() {
-	if (window.__bk_wired_once) return;
-	window.__bk_wired_once = true;
+function wireOnce(): void {
+	const win = window as MrMdWindow;
+	if (win.__bk_wired_once) return;
+	win.__bk_wired_once = true;
 
 	bkInitRouter();
 	bkWireMedia();
@@ -73,7 +73,7 @@ function wireOnce() {
 	bkWatchDevice(onDeviceChange);
 }
 
-function initOnPageLoad() {
+function initOnPageLoad(): void {
 	bkApplyPageSettings();
 	bkInitMedia();
 	bkInitCodeCopy();
@@ -101,8 +101,9 @@ window.addEventListener("bk-dev-reload", (event) => {
 	if (
 		!(request?.document instanceof Document) ||
 		typeof request.complete !== "function"
-	)
+	) {
 		return;
+	}
 	request.complete(reloadLessonDocument(request.document));
 });
 

@@ -75,10 +75,12 @@ export async function runDev(args: string[]) {
 				const data = JSON.parse(fs.readFileSync(pidFile, "utf-8"));
 				const pid = Number(data.pid);
 				let alive = false;
-				try {
-					process.kill(pid, 0);
-					alive = true;
-				} catch {}
+				if (Number.isInteger(pid) && pid > 0) {
+					try {
+						process.kill(pid, 0);
+						alive = true;
+					} catch {}
+				}
 				if (alive) {
 					logger.warn(
 						`Dev server is already running in background (PID ${pid}${data.localUrl ? ` at ${data.localUrl}` : ""}).`,
@@ -108,13 +110,27 @@ export async function runDev(args: string[]) {
 		});
 
 		let stdoutBuffer = "";
+		let settled = false;
+		const startupTimer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			try {
+				worker.kill("SIGTERM");
+			} catch {}
+			logger.error("Timed out waiting for background dev server to start.");
+			process.exit(1);
+		}, 15000);
+		startupTimer.unref();
+
 		worker.stdout?.on("data", (chunk: Buffer) => {
 			stdoutBuffer += chunk.toString();
 			if (stdoutBuffer.includes("\n")) {
 				try {
 					const line = stdoutBuffer.trim().split("\n")[0];
 					const info = JSON.parse(line);
-					if (info.ready) {
+					if (info.ready && !settled) {
+						settled = true;
+						clearTimeout(startupTimer);
 						const logFileRel =
 							path.relative(process.cwd(), path.resolve(outDir, "dev.log")) ||
 							"out/dev.log";
@@ -128,7 +144,6 @@ export async function runDev(args: string[]) {
 						logger.info(`Logs: tail -f ${logFileRel}`);
 
 						worker.unref();
-						worker.stdout?.destroy();
 						process.exit(0);
 					}
 				} catch {}
@@ -136,38 +151,38 @@ export async function runDev(args: string[]) {
 		});
 
 		worker.on("error", (err) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(startupTimer);
 			logger.error(`Failed to start detached dev server: ${err.message}`);
 			process.exit(1);
 		});
 
 		worker.on("exit", (code) => {
-			if (code !== 0 && code !== null) {
-				logger.error(
-					`Detached dev server exited unexpectedly with code ${code}.`,
-				);
-				process.exit(code);
-			}
+			if (settled) return;
+			settled = true;
+			clearTimeout(startupTimer);
+			logger.error(
+				`Detached dev server exited unexpectedly with code ${code ?? 1}.`,
+			);
+			process.exit(code && code !== 0 ? code : 1);
 		});
-
-		setTimeout(() => {
-			logger.error("Timed out waiting for background dev server to start.");
-			process.exit(1);
-		}, 15000).unref();
 
 		return;
 	}
 
+	let logStream: fs.WriteStream | undefined;
 	if (isDetachedWorker) {
 		if (!fs.existsSync(outDir)) {
 			fs.mkdirSync(outDir, { recursive: true });
 		}
 		const logPath = path.resolve(outDir, "dev.log");
-		const logStream = fs.createWriteStream(logPath, { flags: "w" });
+		logStream = fs.createWriteStream(logPath, { flags: "w" });
 		const writeLog = (...msgs: unknown[]) => {
 			const text = msgs
 				.map((m) => (typeof m === "string" ? m : JSON.stringify(m)))
 				.join(" ");
-			logStream.write(`${text}\n`);
+			logStream?.write(`${text}\n`);
 		};
 		console.log = writeLog;
 		console.error = writeLog;
@@ -181,7 +196,7 @@ export async function runDev(args: string[]) {
 	let singleFileSlug = "";
 	let previousFileSlug = "";
 
-	const rebuild = async (reloadPage = false) => {
+	const runRebuild = async (reloadPage = false) => {
 		logger.startSpinner("Rebuilding...");
 		try {
 			const {
@@ -191,18 +206,14 @@ export async function runDev(args: string[]) {
 				buildLesson,
 			} = require("../parser/mdx.js");
 			const {
+				preloadChapterLanguages,
 				preloadLanguagesFromMarkdown,
 			} = require("../renderer/markdown/index.js");
 
 			if (isDirectory) {
 				const { compileProject } = require("../compiler.js");
 				const document = compileProject(targetPath);
-				for (const lesson of document.chapter.lessons) {
-					for (const block of lesson.blocks) {
-						if (block.type === "markdown")
-							await preloadLanguagesFromMarkdown(block.src);
-					}
-				}
+				await preloadChapterLanguages(document.chapter.lessons);
 				buildChapter(document.chapter, { outDir, contentBase });
 			} else {
 				const { loadMrmdConfig, lessonConfiguration } = require("../config.js");
@@ -232,15 +243,15 @@ export async function runDev(args: string[]) {
 						path.basename(filePath),
 					);
 					const newSlug = lesson.meta.slug;
+					buildLesson(
+						{ ...lesson, engineSettings },
+						{ outDir, contentBase, presentation },
+					);
 					if (previousFileSlug && previousFileSlug !== newSlug) {
 						const staleFile = path.join(outDir, `${previousFileSlug}.html`);
 						if (fs.existsSync(staleFile)) fs.unlinkSync(staleFile);
 					}
 					singleFileSlug = newSlug;
-					buildLesson(
-						{ ...lesson, engineSettings },
-						{ outDir, contentBase, presentation },
-					);
 				}
 			}
 			logger.succeedSpinner(
@@ -260,9 +271,31 @@ export async function runDev(args: string[]) {
 		}
 	};
 
+	let rebuildInFlight: Promise<void> | null = null;
+	let pendingReloadArg: boolean | null = null;
+	const rebuild = (reloadPage = false): Promise<void> => {
+		if (rebuildInFlight) {
+			pendingReloadArg = Boolean(pendingReloadArg) || reloadPage;
+			return rebuildInFlight;
+		}
+		rebuildInFlight = (async () => {
+			let nextReload: boolean | null = reloadPage;
+			while (nextReload !== null) {
+				const arg = nextReload;
+				pendingReloadArg = null;
+				await runRebuild(arg);
+				nextReload = pendingReloadArg;
+			}
+		})().finally(() => {
+			rebuildInFlight = null;
+		});
+		return rebuildInFlight;
+	};
+
 	await rebuild();
 
 	let timeout: NodeJS.Timeout;
+	let debouncedReloadPage = false;
 	const watchRoot = fs.realpathSync(contentBase);
 	const watchOutput = path.join(watchRoot, "out");
 	const watcher = fs.watch(
@@ -294,13 +327,16 @@ export async function runDev(args: string[]) {
 			)
 				return;
 
+			const shouldReload =
+				relativeToRoot === "mrmd.config.json" ||
+				/\.(?:[cm]?js|ts)$/.test(relativeToRoot);
+			debouncedReloadPage = debouncedReloadPage || shouldReload;
 			clearTimeout(timeout);
 			timeout = setTimeout(() => {
+				const fullReload = debouncedReloadPage;
+				debouncedReloadPage = false;
 				logger.watch(`File changed: ${filename}`);
-				rebuild(
-					relativeToRoot === "mrmd.config.json" ||
-						/\.(?:[cm]?js|ts)$/.test(relativeToRoot),
-				);
+				void rebuild(fullReload);
 			}, 200);
 		},
 	);
@@ -308,7 +344,13 @@ export async function runDev(args: string[]) {
 		`Watching ${path.relative(process.cwd(), contentBase) || path.basename(contentBase)} for changes...`,
 	);
 
-	const basePort = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+	const parsedEnvPort = process.env.PORT
+		? Number.parseInt(process.env.PORT, 10)
+		: 3000;
+	const basePort =
+		Number.isInteger(parsedEnvPort) && parsedEnvPort >= 0
+			? parsedEnvPort
+			: 3000;
 	let port = basePort;
 	const maxPort = basePort + 10;
 
@@ -317,7 +359,12 @@ export async function runDev(args: string[]) {
 		const clientIp = srv.requestIP(req)?.address || "::1";
 		const url = new URL(req.url);
 		const method = req.method;
-		const decodedPath = decodeURIComponent(url.pathname);
+		let decodedPath: string;
+		try {
+			decodedPath = decodeURIComponent(url.pathname);
+		} catch {
+			return new Response("Bad Request", { status: 400 });
+		}
 
 		const isUpgrade = srv.upgrade(req);
 
@@ -336,14 +383,8 @@ export async function runDev(args: string[]) {
 			}
 
 			let outFilePath = path.resolve(outDir, `.${decodedPath}`);
-
 			if (decodedPath.endsWith("/")) {
-				outFilePath = path.join(outDir, "index.html");
-			} else if (
-				!fs.existsSync(outFilePath) &&
-				fs.existsSync(`${outFilePath}.html`)
-			) {
-				outFilePath += ".html";
+				outFilePath = path.join(outFilePath, "index.html");
 			}
 
 			const normalizedOutDir = outDir.endsWith(path.sep)
@@ -353,7 +394,17 @@ export async function runDev(args: string[]) {
 				return new Response("Forbidden", { status: 403 });
 			}
 
+			if (!fs.existsSync(outFilePath) && fs.existsSync(`${outFilePath}.html`)) {
+				outFilePath += ".html";
+			}
+
 			if (fs.existsSync(outFilePath) && fs.statSync(outFilePath).isFile()) {
+				const realOutDir = fs.realpathSync(outDir);
+				const realOutFile = fs.realpathSync(outFilePath);
+				const realRel = path.relative(realOutDir, realOutFile);
+				if (realRel.startsWith("..") || path.isAbsolute(realRel)) {
+					return new Response("Forbidden", { status: 403 });
+				}
 				if (outFilePath.endsWith(".html")) {
 					const file = Bun.file(outFilePath);
 					let text = await file.text();
@@ -415,11 +466,21 @@ export async function runDev(args: string[]) {
 						text += script;
 					}
 					return new Response(text, {
-						headers: { "Content-Type": "text/html" },
+						headers: {
+							"Content-Type": "text/html",
+							"Cache-Control": "no-store",
+							"X-Content-Type-Options": "nosniff",
+						},
 					});
 				}
 				return new Response(Bun.file(outFilePath), {
-					headers: { "Access-Control-Allow-Origin": "*" },
+					headers: {
+						"Access-Control-Allow-Origin": "*",
+						"Cache-Control": url.searchParams.has("v")
+							? "public, max-age=31536000, immutable"
+							: "no-cache",
+						"X-Content-Type-Options": "nosniff",
+					},
 				});
 			}
 
@@ -505,6 +566,7 @@ export async function runDev(args: string[]) {
 			server.stop();
 		}
 		watcher.close();
+		logStream?.end();
 		clearTimeout(timeout);
 		setTimeout(() => process.exit(0), 3000).unref();
 	};
@@ -541,7 +603,7 @@ export async function runDev(args: string[]) {
 					})}\n`,
 				);
 			} else {
-				logger.serveBox(getLocalUrl(), getNetworkUrl(), basePort, port);
+				logger.serveBox(getLocalUrl(), getNetworkUrl(), basePort, server.port);
 			}
 
 			if (shouldOpen) {
@@ -603,12 +665,16 @@ export async function runDev(args: string[]) {
 				logger.warn(`Port ${port} is in use, trying ${port + 1}...`);
 				port++;
 			} else {
+				watcher.close();
+				logStream?.end();
 				throw err;
 			}
 		}
 	}
 
 	if (!server) {
+		watcher.close();
+		logStream?.end();
 		logger.error(
 			`Could not find an open port between ${basePort} and ${maxPort}.`,
 		);

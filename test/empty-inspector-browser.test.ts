@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import puppeteer from "puppeteer";
 import { renderSimulation } from "../src/renderer/blocks/simulation.js";
 import { renderSteps } from "../src/renderer/blocks/steps.js";
+import { pageCSS } from "../src/renderer/templates/assets.js";
 
 const chrome = await puppeteer.executablePath();
 
@@ -25,7 +26,7 @@ test.skipIf(!existsSync(chrome))("expanded scenes reserve an inspector only for 
  const browser = await puppeteer.launch({headless:true,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]});
  try {
   const page = await browser.newPage();
-  await page.setContent(`<style>${readFileSync("src/styles/theme.css","utf8")}</style>${blocks}`);
+  await page.setContent(`<style>${pageCSS()}</style>${blocks}`);
   await page.addScriptTag({type:"module",content:source});
   for (const viewport of [{width:1440,height:900},{width:820,height:1180}]) {
    await page.setViewport(viewport);
@@ -57,7 +58,7 @@ test.skipIf(!existsSync(chrome))("phones expose desktop notices without live sim
  try {
   const page = await browser.newPage();
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
-  await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>${readFileSync("src/styles/theme.css","utf8")}</style>${blocks}`);
+  await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>${pageCSS()}</style>${blocks}`);
   await page.addScriptTag({type:"module",content:source});
   expect(await page.$$eval('.bk-phone-sim-notice', notices => notices.length === 4 && notices.every(notice => notice.getBoundingClientRect().height > 0))).toBe(true);
   expect(await page.$$eval('.bk-sim-workspace', spaces => spaces.every(space => space.getBoundingClientRect().height === 0))).toBe(true);

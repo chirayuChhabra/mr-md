@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import puppeteer from "puppeteer";
 import { renderSimulation } from "../src/renderer/blocks/simulation.js";
+import { pageCSS } from "../src/renderer/templates/assets.js";
 
 test("saved states load paused, resume without copies, return to live, and survive reload", async () => {
  const bundle = await Bun.build({entrypoints:["saved-harness"],target:"browser",plugins:[{name:"harness",setup(build){
@@ -29,7 +30,7 @@ const sim=window.defineSimulation({});let time=0;window.bkRegisterSnapshot({capt
  const oscillator=renderSimulation({...oscillatorConfig,type:"simulation",src:oscillatorSource},0,{}).html;
  const legacyOscillator=renderSimulation({...oscillatorConfig,type:"simulation",src:oscillatorSource.replace("time: state.time,","")},0,{}).html;
  const script=await bundle.outputs[0].text();
- const styles=readFileSync("src/styles/theme.css","utf8")+readFileSync("src/styles/measurement-timeline.css","utf8");
+ const styles=pageCSS();
  const server=Bun.serve({port:0,fetch:request=>new URL(request.url).pathname==="/app.js"?new Response(script,{headers:{"Content-Type":"text/javascript"}}):new Response(`<style>${styles}</style>${new URL(request.url).pathname==="/automatic"?automatic:new URL(request.url).pathname==="/oscillator"?oscillator:new URL(request.url).pathname==="/legacy-oscillator"?legacyOscillator:new URL(request.url).searchParams.has("runtime-update")?html.replace('srcdoc="','srcdoc="&lt;!-- updated framework runtime --&gt;'):html}<script src="/app.js"></script>`,{headers:{"Content-Type":"text/html"}})});
  const browser=await puppeteer.launch({headless:true,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]});
  try {

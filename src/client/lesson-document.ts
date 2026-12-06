@@ -1,4 +1,6 @@
 import { lessonHistory } from "./lesson-history.js";
+import { bkUnmountSteps } from "./steps/lifecycle.js";
+import type { StepsCardElement } from "./steps/state.js";
 import { bkCollapseLab } from "./workspace.js";
 import { bkExitWorld } from "./world.js";
 
@@ -28,6 +30,11 @@ export function applyLessonDocument(
 	const replacedTransient = lessonHistory().closeForNavigation();
 	bkCollapseLab(true);
 	bkExitWorld(undefined, { fromPopstate: true, immediate: true });
+	for (const card of document.querySelectorAll<StepsCardElement>(
+		".bk-steps-object",
+	)) {
+		bkUnmountSteps(card);
+	}
 
 	// An expanded lab moves the top bar. Resolve the live shell after cleanup.
 	for (const [index, selector] of shellParts.entries()) {
@@ -67,7 +74,11 @@ export async function reloadLessonDocument(next: Document): Promise<boolean> {
 				if (nav) nav.scrollTop = scroll.nav;
 				window.scrollTo(scroll.x, scroll.y);
 
-				const previous = liveStyles;
+				const previous =
+					liveStyles ??
+					Array.from(
+						document.head.querySelectorAll('link[rel="stylesheet"], style'),
+					);
 				liveStyles = Array.from(
 					next.head.querySelectorAll('link[rel="stylesheet"], style'),
 				);

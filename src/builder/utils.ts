@@ -55,39 +55,52 @@ export function getCallerDir(): string | undefined {
 	return undefined;
 }
 
+function copyIfChanged(src: string, dest: string) {
+	if (!fs.existsSync(src)) return;
+	const srcStat = fs.statSync(src);
+	if (fs.existsSync(dest)) {
+		const destStat = fs.statSync(dest);
+		if (
+			destStat.size === srcStat.size &&
+			Math.trunc(destStat.mtimeMs) === Math.trunc(srcStat.mtimeMs)
+		) {
+			return;
+		}
+	}
+	fs.copyFileSync(src, dest);
+	fs.utimesSync(dest, srcStat.atime, srcStat.mtime);
+}
+
 export function copyAssets(outDir: string) {
 	const assetsDir = path.join(outDir, "assets");
 	if (!fs.existsSync(assetsDir)) fs.mkdirSync(assetsDir, { recursive: true });
 
 	const packageRoot = path.join(__dirname, "../../");
-	const distStylesDir = path.join(packageRoot, "dist/styles");
-	const srcStylesDir = path.join(packageRoot, "src/styles");
 	const distClientDir = path.join(packageRoot, "dist/client");
 	const srcClientDir = path.join(packageRoot, "src/client");
 
-	const copyDir = (src: string, dest: string) => {
-		if (!fs.existsSync(src)) return;
-		if (!fs.existsSync(dest)) fs.mkdirSync(dest, { recursive: true });
-		for (const file of fs.readdirSync(src)) {
-			const srcFile = path.join(src, file);
-			const destFile = path.join(dest, file);
-			if (fs.statSync(srcFile).isDirectory()) {
-				copyDir(srcFile, destFile);
-			} else {
-				fs.copyFileSync(srcFile, destFile);
-			}
+	const css = pageCSS();
+	const themeDest = path.join(assetsDir, "theme.css");
+	if (
+		!fs.existsSync(themeDest) ||
+		fs.readFileSync(themeDest, "utf-8") !== css
+	) {
+		fs.writeFileSync(themeDest, css);
+	}
+
+	for (const asset of [
+		"app.bundle.js",
+		"cm-editor.bundle.js",
+		"pixel-portal-frame.png",
+	]) {
+		const distAsset = path.join(distClientDir, asset);
+		const srcAsset = path.join(srcClientDir, asset);
+		if (fs.existsSync(distAsset)) {
+			copyIfChanged(distAsset, path.join(assetsDir, asset));
+		} else if (fs.existsSync(srcAsset)) {
+			copyIfChanged(srcAsset, path.join(assetsDir, asset));
 		}
-	};
-
-	// Copy styles
-	if (fs.existsSync(distStylesDir)) copyDir(distStylesDir, assetsDir);
-	else if (fs.existsSync(srcStylesDir)) copyDir(srcStylesDir, assetsDir);
-	fs.writeFileSync(path.join(assetsDir, "theme.css"), pageCSS());
-
-	// Always try to copy the built client dir first to get app.bundle.js
-	if (fs.existsSync(distClientDir)) copyDir(distClientDir, assetsDir);
-	// Then overlay src/client if we are running locally inside mr-md
-	if (fs.existsSync(srcClientDir)) copyDir(srcClientDir, assetsDir);
+	}
 }
 
 export function mergeOptions(

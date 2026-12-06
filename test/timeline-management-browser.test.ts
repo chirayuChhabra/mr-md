@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import puppeteer from 'puppeteer';
+import { pageCSS } from '../src/renderer/templates/assets.js';
 
 for (const hasTouch of [false, true]) {
 test(`saved cards stay readable on mobile across themes and keyboard editing (touch: ${hasTouch})`,async()=>{
@@ -8,7 +8,7 @@ test(`saved cards stay readable on mobile across themes and keyboard editing (to
  const browser=await puppeteer.launch({headless:true,args:['--no-sandbox','--disable-gpu','--disable-dev-shm-usage']});
  try {
   const page=await browser.newPage();await page.setViewport({width:390,height:844,hasTouch});
-  await page.setContent(`<style>${readFileSync('src/styles/theme.css','utf8')+readFileSync('src/styles/measurement-timeline.css','utf8')}body{margin:0;padding:16px}#saved{width:300px;max-width:100%;box-sizing:border-box}</style><div id="saved"></div>`);
+  await page.setContent(`<style>${pageCSS()}body{margin:0;padding:16px}#saved{width:300px;max-width:100%;box-sizing:border-box}</style><div id="saved"></div>`);
   await page.addScriptTag({content:(await bundle.outputs[0].text()).replace(/export\s*\{[\s\S]*?\};?\s*$/, "")+"\nwindow.__createSaved=createMeasurementTimeline;"});
   await page.evaluate(async()=>{
    const t=(window as any).__createSaved(document.querySelector('#saved'),{schema:{},store:{read:async()=>({version:1,moments:[]}),write:async()=>{}},onRestoreSnapshot:()=>true});

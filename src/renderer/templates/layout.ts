@@ -1,7 +1,12 @@
 import type { BuildOptions } from "../../types.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { escapeScriptJson } from "../markdown/chrome.js";
-import { assetVersion, clientScript, pageCSS } from "./assets.js";
+import {
+	assetVersion,
+	clientScript,
+	cmEditorScript,
+	pageCSS,
+} from "./assets.js";
 
 function renderThemePanelContent(
 	theme: string,
@@ -78,7 +83,7 @@ export function renderLayout(
 	docTelemetryPanelHtml: string = "",
 ): string {
 	const theme = opts.theme ?? "light";
-	const schemeAttr = `data-theme="${theme}"`;
+	const schemeAttr = `data-theme="${escAttr(theme)}"`;
 	const preset = opts.preset ?? {};
 	const layout = preset.layout ?? "lesson";
 	const density = preset.density ?? "comfortable";
@@ -107,7 +112,7 @@ export function renderLayout(
 
 	const appearanceButtonHtml = `<button ${!opts.phoneApp ? 'class="bk-icon-btn bk-topbar-btn bk-fallback-appearance"' : ""} type="button" id="bk-phone-appearance" aria-label="Appearance" aria-controls="bk-sidebar" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>`;
 	return `<!DOCTYPE html>
-<html lang="en" data-palette="${palette}" data-ui="${ui}" ${schemeAttr} data-bk-theme-default="${escAttr(pageSettings.theme)}" data-bk-width="${escAttr(presentation.layout ?? "")}"${variables ? ` style="${escAttr(variables)}"` : ""}>
+<html lang="en" data-palette="${escAttr(palette)}" data-ui="${escAttr(ui)}" ${schemeAttr} data-bk-theme-default="${escAttr(pageSettings.theme)}" data-bk-width="${escAttr(presentation.layout ?? "")}"${variables ? ` style="${escAttr(variables)}"` : ""}>
 <head>
 ${opts.documentBase ? `<base data-bk-course-root href="${escAttr(opts.documentBase)}">` : ""}
 <script>
@@ -143,8 +148,8 @@ ${safeFont && opts.standalone === false ? `<style>:root { --font-sans: ${safeFon
 ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=${assetVersion("styles")}">` : `<style>\n${safeFont ? `:root { --font-sans: ${safeFont}, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }` : ""}\n${pageCSS()}\n</style>`}
 
 </head>
-<body class="bk-layout-${layout} bk-density-${density} bk-tone-${tone}">
-<div class="bk-shell" data-palette="${palette}" data-ui="${ui}" ${schemeAttr}${variables ? ` style="${escAttr(variables)}"` : ""}${_isChapter ? ' data-is-chapter="true"' : ""}>
+<body class="bk-layout-${escAttr(layout)} bk-density-${escAttr(density)} bk-tone-${escAttr(tone)}">
+<div class="bk-shell" data-palette="${escAttr(palette)}" data-ui="${escAttr(ui)}" ${schemeAttr}${variables ? ` style="${escAttr(variables)}"` : ""}${_isChapter ? ' data-is-chapter="true"' : ""}>
 <script>
   (function() {
     var shell = document.querySelector(".bk-shell");
@@ -242,6 +247,7 @@ ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=$
     </main>
   </div>
 </div>
+${contentHtml.includes("bk-code-runner") ? (opts.standalone === false ? `<script defer src="assets/cm-editor.bundle.js?v=${assetVersion("cm")}"></script>` : `<script>\n${cmEditorScript()}\n</script>`) : ""}
 ${opts.standalone === false ? `<script type="module" src="assets/app.bundle.js?v=${assetVersion("client")}"></script>` : `<script type="module">\n${clientScript()}\n</script>`}
 </body>
 </html>`;

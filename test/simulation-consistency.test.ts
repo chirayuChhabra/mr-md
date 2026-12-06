@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer from "puppeteer";
 import { renderSimulation } from "../src/renderer/blocks/simulation.js";
 import { renderSteps } from "../src/renderer/blocks/steps.js";
+import { pageCSS } from "../src/renderer/templates/assets.js";
 
 const chrome =
 	process.env.PUPPETEER_EXECUTABLE_PATH ||
@@ -122,7 +123,7 @@ window.bkSetup(800, 450, (ctx) => {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <style>${readFileSync("src/styles/theme.css", "utf8")}</style>
+  <style>${pageCSS()}</style>
 </head>
 <body>
   <div id="lesson-flow">

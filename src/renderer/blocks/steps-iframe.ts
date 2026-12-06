@@ -1,11 +1,6 @@
 import { canvasFramingRuntime } from "./canvas-framing.js";
-import {
-	canvasPlaybackRuntime,
-	frameRedrawRuntime,
-	simulationAuthoringRuntime,
-	workspaceKeyboardBridge,
-} from "./simulation-runtime.js";
-import { snapshotRuntimeCode } from "./snapshot-runtime.js";
+import { minifyInlineJs, sharedIframePreamble } from "./iframe-shared.js";
+import { canvasPlaybackRuntime } from "./simulation-runtime.js";
 import { escAttr } from "./utils.js";
 
 export function stepsIframeDoc(
@@ -48,11 +43,8 @@ ${scriptTags}
 window.__simProps = JSON.parse(document.getElementById("bk-sim-props").textContent || "{}");
 window.__loop = false;
 window.bkSetupCalled = false;
-${simulationAuthoringRuntime}
-${snapshotRuntimeCode}
-${frameRedrawRuntime}
-${workspaceKeyboardBridge}
-window.__bkTheme = { colors: {}, theme: "light", palette: "ink", ui: "standard" };
+${sharedIframePreamble(true)}
+${minifyInlineJs(`
 window.__bkStepCallbacks = [];
 window.__bkResetCallbacks = [];
 window.__currentStepIndex = typeof window.__simProps.step === "number" ? window.__simProps.step : 0;
@@ -88,62 +80,9 @@ window.addEventListener("unhandledrejection", function(e) {
   document.body.appendChild(errDiv);
 });
 
-window.bkThemeMode = function() {
-  const rootTheme = window.__bkTheme.theme;
-  if (rootTheme === "auto") {
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? "dark" : "light";
-  }
-  return rootTheme || "light";
-};
-
-window.bkColor = function(name) {
-  if (window.__bkTheme.colors && window.__bkTheme.colors[name]) {
-    return window.__bkTheme.colors[name];
-  }
-  const isDark = window.bkThemeMode() === "dark";
-  switch (name) {
-    case "bg": return isDark ? "#080c14" : "#f8fafc";
-    case "paper": return isDark ? "#0f172a" : "#ffffff";
-    case "line": return isDark ? "#1e293b" : "#e2e8f0";
-    case "line-strong": return isDark ? "#334155" : "#cbd5e1";
-    case "text": return isDark ? "#f8fafc" : "#0f172a";
-    case "text-light": return isDark ? "#94a3b8" : "#64748b";
-    case "accent": return isDark ? "#38bdf8" : "#0284c7";
-    case "accent-soft": return isDark ? "rgba(56, 189, 248, 0.15)" : "rgba(2, 132, 199, 0.1)";
-    default: return isDark ? "#ffffff" : "#000000";
-  }
-};
-
-window.bkUi = function() {
-  return window.__bkTheme.ui || "standard";
-};
-
-function bkSyncBackground() {
-  const bg = window.bkColor("bg");
-  if (bg) {
-    document.documentElement.style.backgroundColor = bg;
-    document.body.style.backgroundColor = bg;
-  }
-}
-bkSyncBackground();
-
-window.bkTelemetry = function(data) {
-  if (!data || typeof data !== "object") return;
-  if (window.parent && window.parent !== window) {
-    try {
-      window.parent.postMessage({ type: "bk:telemetry", data: data }, "*");
-    } catch (_) {}
-  }
-};
-
 window.addEventListener("message", function(e) {
   if (e.source !== window.parent || !e.data) return;
   if (e.data.type === "bk:theme-sync") {
-    window.__bkTheme = e.data.state;
-    const bg = window.bkColor("bg");
-    document.documentElement.style.backgroundColor = bg;
-    document.body.style.backgroundColor = bg;
-    window.dispatchEvent(new CustomEvent("bk:theme-changed", { detail: window.__bkTheme }));
     __bkRedrawPausedFrame();
   } else if (e.data.type === "bk:steps-set-step") {
     if (typeof window.__stopLoop === "function") {
@@ -277,6 +216,7 @@ window.bkCompleteStep = function(stepIndexOrMsg, feedbackMsg) {
     }, "*");
   }
 };
+`)}
 </script>
 <script src="data:text/javascript;charset=utf-8;base64,${simJsBase64}"></script>
 </body></html>`;

@@ -277,6 +277,8 @@ export interface BuildOptions {
 	outDir?: string;
 	/** Base path for resolving local files like `.md`, `.js`, `.json`. Default: `'.'` */
 	contentBase?: string;
+	/** @internal Project/chapter root boundary for path-confinement checks on nested lessons. */
+	contentRoot?: string;
 	/** Light or dark mode. Default: `'auto'` */
 	theme?: "light" | "dark" | "auto";
 	/** Visual color palette of the generated page. Default: `'ink'` */

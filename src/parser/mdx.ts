@@ -154,19 +154,25 @@ export function parseLesson(
 					continue;
 				}
 
-				const ext = path.extname(src).toLowerCase();
+				const cleanSrc = src.split(/[?#]/, 1)[0];
+				const ext = path.extname(cleanSrc).toLowerCase();
 
 				// Simulation or Step-by-Step Simulation
 				if (ext === ".ts" || ext === ".js") {
 					let fileConfig = null;
 					try {
-						const resolved = path.resolve(
-							options.contentBase || callerDir,
-							src,
-						);
+						const configBase = options.contentBase || callerDir;
+						const rootBound = path.resolve(options.contentRoot ?? configBase);
+						const resolved = path.resolve(configBase, cleanSrc);
 						const configPath = `${resolved.slice(0, -ext.length)}.config.json`;
 						if (fs.existsSync(configPath)) {
-							fileConfig = readSimulationConfig(configPath);
+							const relCfg = path.relative(
+								fs.realpathSync(rootBound),
+								fs.realpathSync(configPath),
+							);
+							if (!relCfg.startsWith("..") && !path.isAbsolute(relCfg)) {
+								fileConfig = readSimulationConfig(configPath);
+							}
 						}
 					} catch (e: unknown) {
 						if (e instanceof SimulationConfigError) throw e;
@@ -310,7 +316,7 @@ export function parseLesson(
 				const columns: ColumnItem[] = [];
 				// Match both <column ... /> and <div class="column" ...>...</div>
 				const columnRegex =
-					/<(?:column|div)\b([^>]*?)(?:\/?>|>.*?<\/(?:column|div)>)/gs;
+					/<(?:column|div)\b([^>]*?)(?:\/>|>.*?<\/(?:column|div)>)/gs;
 				for (const colMatch of innerContent.matchAll(columnRegex)) {
 					const colAttrs = parseAttributes(colMatch[1]);
 					if (
@@ -385,7 +391,8 @@ export function parseChapter(
 			(data.title || "untitled")
 				.toLowerCase()
 				.replace(/[^a-z0-9]+/g, "-")
-				.replace(/(^-|-$)/g, ""),
+				.replace(/(^-|-$)/g, "") ||
+			"untitled",
 	};
 
 	const tokens = marked.lexer(parsed.content);
@@ -402,15 +409,21 @@ export function parseChapter(
 			) {
 				const title = token.text;
 				const relPath = token.href;
-				const fullPath = path.resolve(
-					options.contentBase || callerDir,
-					relPath,
-				);
+				const chapterRoot = options.contentBase || callerDir;
+				const fullPath = path.resolve(chapterRoot, relPath);
 				if (fs.existsSync(fullPath)) {
+					const relLesson = path.relative(
+						fs.realpathSync(path.resolve(chapterRoot)),
+						fs.realpathSync(fullPath),
+					);
+					if (relLesson.startsWith("..") || path.isAbsolute(relLesson)) {
+						continue;
+					}
 					const lessonContent = fs.readFileSync(fullPath, "utf-8");
 					const lessonOptions = {
 						...options,
 						contentBase: path.dirname(fullPath),
+						contentRoot: options.contentRoot ?? path.resolve(chapterRoot),
 					};
 					const lesson = parseLesson(
 						lessonContent,
@@ -492,10 +505,11 @@ function pageBuildOptions(
 	};
 }
 
-export function buildLesson(
+function writeLessonHtml(
 	lesson: Lesson,
 	options: BuildOptions = {},
-): string {
+	skipAssets = false,
+): { outPath: string; html: string } {
 	const outDir = path.resolve(options.outDir || "./out");
 	const filename = `${lesson.meta.slug}.html`;
 	const outPath = safeOutputPath(outDir, filename);
@@ -508,14 +522,21 @@ export function buildLesson(
 	const outPathDir = path.dirname(outPath);
 	if (!fs.existsSync(outPathDir)) fs.mkdirSync(outPathDir, { recursive: true });
 	fs.writeFileSync(outPath, html, "utf-8");
-	if (options.standalone === false) {
+	if (options.standalone === false && !skipAssets) {
 		copyAssets(outDir);
 	}
 	const relPath = path.relative(process.cwd(), outPath);
 	logger.log(
 		`  ${pc.gray("├─")} ${pc.green(relPath)} ${pc.gray(`(${lesson.blocks.length} blocks)`)}`,
 	);
-	return outPath;
+	return { outPath, html };
+}
+
+export function buildLesson(
+	lesson: Lesson,
+	options: BuildOptions = {},
+): string {
+	return writeLessonHtml(lesson, options, false).outPath;
 }
 
 export function buildChapter(
@@ -534,10 +555,10 @@ export function buildChapter(
 	};
 	// A chapter shares its runtime across pages; single-file export is opt-in.
 	for (const lesson of chapter.lessons) {
-		const lessonPath = buildLesson(lesson, options);
+		const { html } = writeLessonHtml(lesson, options, true);
 		if (options.phoneApp)
 			phoneData.routes[`${lesson.meta.slug}.html`] = phoneRouteFromHtml(
-				fs.readFileSync(lessonPath, "utf8"),
+				html,
 				lesson.meta.title,
 				false,
 			);

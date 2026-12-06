@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import puppeteer from "puppeteer";
 import { renderSimulation } from "../src/renderer/blocks/simulation.js";
+import { rawThemeCSS } from "../src/renderer/templates/assets.js";
 
 test("built-in simulations keep controls inside the expanded lab", async () => {
 	const result = await Bun.build({ entrypoints: ["presentation-harness"], plugins: [{ name: "harness", setup(build) {
@@ -21,7 +21,7 @@ test("built-in simulations keep controls inside the expanded lab", async () => {
 		height: 320,
 	};
 	const html = renderSimulation(simulation, 0, {}).html;
-	const css = readFileSync("src/styles/theme.css", "utf8");
+	const css = rawThemeCSS();
 	const browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"] });
 	try {
 		const page = await browser.newPage();

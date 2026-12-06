@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import puppeteer from "puppeteer";
 import { renderSimulation } from "../src/renderer/blocks/simulation.js";
 import { renderSteps } from "../src/renderer/blocks/steps.js";
+import { pageCSS } from "../src/renderer/templates/assets.js";
 
 const chrome = process.env.PUPPETEER_EXECUTABLE_PATH || await puppeteer.executablePath();
 
@@ -21,7 +22,7 @@ test.skipIf(!existsSync(chrome))("fullscreen keyboard works from host, transport
   page.on('pageerror', err => console.error('PAGE ERROR:', err));
   page.on('console', msg => console.log('CONSOLE:', msg.text()));
   await page.setViewport({width:1280,height:800});
-  await page.setContent(`<style>${readFileSync('src/styles/theme.css','utf8')}</style>${block}${steps}`);
+  await page.setContent(`<style>${pageCSS()}</style>${block}${steps}`);
   await page.addScriptTag({content:await bundle.outputs[0]!.text()});
   await page.locator('#sim-0 [data-bk-expand-preview]').click();
   await page.waitForFunction(()=>document.querySelector('#sim-0')?.classList.contains('bk-object--maximized'));

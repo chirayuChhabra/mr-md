@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import puppeteer from 'puppeteer';
 import { renderSimulation } from '../src/renderer/blocks/simulation';
+import { pageCSS } from '../src/renderer/templates/assets.js';
 
 test('Measurements graphs view builds a custom plot from recorded values and windows move across the inspector', async () => {
  const bundle = await Bun.build({entrypoints:['graph-fixture'], target:'browser',plugins:[{name:'fixture',setup(build){
@@ -13,7 +13,7 @@ test('Measurements graphs view builds a custom plot from recorded values and win
  try{
   const page=await browser.newPage(); page.setDefaultTimeout(8000);
   await page.setViewport({width:1280,height:900});
-  await page.setContent(`<style>${readFileSync('src/styles/theme.css','utf8')}${readFileSync('src/styles/measurement-timeline.css','utf8')}</style>${html}`);
+  await page.setContent(`<style>${pageCSS()}</style>${html}`);
   await page.addScriptTag({content:await bundle.outputs[0].text()});
   await page.locator('[data-bk-expand-preview]').click();
   await page.locator('[role="tab"][aria-controls$="-panel-telemetry"]').click();

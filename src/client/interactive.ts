@@ -1,39 +1,33 @@
-// @ts-nocheck
 import { bkIsPhone } from "./device.js";
 
 let interactiveObs: IntersectionObserver | undefined;
 
-export function bkInitInteractiveFrames() {
+export function bkInitInteractiveFrames(): void {
 	if (!interactiveObs) {
 		interactiveObs = new IntersectionObserver(
 			(entries) => {
 				entries.forEach((e) => {
-					const frame = e.target;
-					const iframe = frame.querySelector("iframe");
+					const frame = e.target as HTMLElement;
+					const iframe = frame.querySelector<HTMLIFrameElement>("iframe");
 					if (
 						frame.classList.contains("bk-sim-preview") &&
 						frame.closest(".bk-object--maximized")
-					)
+					) {
 						return;
+					}
 					if (!e.isIntersecting) {
 						if (frame.classList.contains("is-interactive")) {
 							frame.classList.remove("is-interactive");
 						}
-						if (iframe?.contentWindow) {
-							iframe.contentWindow.postMessage({ type: "bk:pause" }, "*");
-						}
+						iframe?.contentWindow?.postMessage({ type: "bk:pause" }, "*");
 						const stepsCard = frame.closest?.(".bk-steps-object");
 						if (stepsCard) {
 							stepsCard.dispatchEvent(
 								new CustomEvent("bk:steps-deactivate", { bubbles: true }),
 							);
 						}
-					} else {
-						if (frame.dataset.isAnimation === "true") {
-							if (iframe?.contentWindow) {
-								iframe.contentWindow.postMessage({ type: "bk:play" }, "*");
-							}
-						}
+					} else if (frame.dataset.isAnimation === "true") {
+						iframe?.contentWindow?.postMessage({ type: "bk:play" }, "*");
 					}
 				});
 			},
@@ -44,15 +38,15 @@ export function bkInitInteractiveFrames() {
 	interactiveObs.disconnect();
 	if (bkIsPhone()) return;
 	document.querySelectorAll(".bk-embed-interactive").forEach((frame) => {
-		interactiveObs.observe(frame);
+		interactiveObs?.observe(frame);
 	});
 }
 
-export function bkWireInteractiveFrames() {
+export function bkWireInteractiveFrames(): void {
 	const interactiveHandler = (e: Event) => {
 		if (bkIsPhone()) return;
-		const target = e.target as HTMLElement;
-		const obj = target.closest?.(".bk-object");
+		const target = e.target as HTMLElement | null;
+		const obj = target?.closest?.(".bk-object");
 		const activateFrame = obj
 			? obj.querySelector(".bk-embed-interactive")
 			: null;
@@ -61,11 +55,15 @@ export function bkWireInteractiveFrames() {
 			.querySelectorAll(".bk-embed-interactive.is-interactive")
 			.forEach((frame) => {
 				if (frame !== activateFrame) {
-					frame.classList.remove("is-interactive");
-					const iframe = frame.querySelector("iframe");
-					if (iframe?.contentWindow) {
-						iframe.contentWindow.postMessage({ type: "bk:pause" }, "*");
+					if (
+						frame.classList.contains("bk-sim-preview") &&
+						frame.closest(".bk-object--maximized")
+					) {
+						return;
 					}
+					frame.classList.remove("is-interactive");
+					const iframe = frame.querySelector<HTMLIFrameElement>("iframe");
+					iframe?.contentWindow?.postMessage({ type: "bk:pause" }, "*");
 					const stepsCard = frame.closest?.(".bk-steps-object");
 					if (stepsCard) {
 						stepsCard.dispatchEvent(
@@ -80,18 +78,16 @@ export function bkWireInteractiveFrames() {
 
 			const isSteps = obj?.classList.contains("bk-steps-object");
 
-			// For step-by-step simulations, reading banner text, toggling hints, audio,
-			// or previewing step dots while not yet interactive should NOT prematurely
-			// dismiss the "Click to interact" canvas shield.
 			if (isSteps && !activateFrame.classList.contains("is-interactive")) {
-				const isCanvasClick = !!target.closest(
-					".bk-embed-interactive, .bk-embed-overlay",
+				const isCanvasClick = Boolean(
+					target?.closest(".bk-embed-interactive, .bk-embed-overlay"),
 				);
-				const isPlayOrReset = !!target.closest(
-					".bk-steps-btn--play, .bk-steps-btn--reset, .bk-steps-feedback-restart",
+				const isPlayOrReset = Boolean(
+					target?.closest(
+						".bk-steps-btn--play, .bk-steps-btn--reset, .bk-steps-feedback-restart",
+					),
 				);
 				if (!isCanvasClick && !isPlayOrReset) {
-					// User is interacting with outer banner, hints, or step browser; leave canvas shield intact
 					return;
 				}
 			}
@@ -101,10 +97,9 @@ export function bkWireInteractiveFrames() {
 				const isPaused =
 					isSteps && !obj?.querySelector(".bk-steps-btn--play.is-active");
 				if (!isPaused) {
-					const iframe = activateFrame.querySelector("iframe");
-					if (iframe?.contentWindow) {
-						iframe.contentWindow.postMessage({ type: "bk:play" }, "*");
-					}
+					const iframe =
+						activateFrame.querySelector<HTMLIFrameElement>("iframe");
+					iframe?.contentWindow?.postMessage({ type: "bk:play" }, "*");
 				}
 				if (isSteps && obj) {
 					obj.dispatchEvent(
@@ -139,21 +134,21 @@ export function bkWireInteractiveFrames() {
 	document.addEventListener(
 		"contentvisibilityautostatechange",
 		(e: Event & { skipped?: boolean }) => {
-			const frame = e.target as HTMLElement;
+			if (bkIsPhone() || document.hidden) return;
+			const frame = e.target as HTMLElement | null;
 			if (frame?.classList?.contains("bk-embed-interactive")) {
-				const iframe = frame.querySelector("iframe") as HTMLIFrameElement;
+				const iframe = frame.querySelector<HTMLIFrameElement>("iframe");
 				if (!iframe?.contentWindow) return;
 
 				if (e.skipped) {
 					iframe.contentWindow.postMessage({ type: "bk:pause" }, "*");
-				} else {
-					if (
-						frame.dataset.isAnimation === "true" ||
-						(frame.classList.contains("is-interactive") &&
-							frame.closest(".bk-object")?.dataset.bkPlaybackState !== "paused")
-					) {
-						iframe.contentWindow.postMessage({ type: "bk:play" }, "*");
-					}
+				} else if (
+					frame.dataset.isAnimation === "true" ||
+					(frame.classList.contains("is-interactive") &&
+						frame.closest<HTMLElement>(".bk-object")?.dataset
+							.bkPlaybackState !== "paused")
+				) {
+					iframe.contentWindow.postMessage({ type: "bk:play" }, "*");
 				}
 			}
 		},
