@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { bkThemeColors } from "../src/client/theme.js";
+import { rawThemeCSS } from "../src/renderer/templates/assets.js";
 
 describe("simulation theme colors", () => {
 	test("maps iframe text tokens to the host ink and muted colors", () => {
@@ -32,9 +33,7 @@ describe("simulation theme colors", () => {
 	});
 
 	test("theme.css includes Neo pseudo-element reset and timeline fixes", async () => {
-		const fs = await import("fs");
-		const path = await import("path");
-		const css = fs.readFileSync(path.join(__dirname, "../src/styles/theme.css"), "utf-8");
+		const css = rawThemeCSS();
 
 		// Universal pseudo-element reset for Neo mode
 		expect(css).toContain('html[data-ui="neo"] *::before');

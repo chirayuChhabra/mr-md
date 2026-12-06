@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import puppeteer from "puppeteer";
+import { pageCSS } from "../src/renderer/templates/assets.js";
 
 test("floating graphs preserve the simulation viewport, move, resize, minimize and pop out", async () => {
  const bundle = await Bun.build({ entrypoints: ["src/client/measurement-graphs.ts"], target: "browser", format: "esm" });
@@ -9,7 +9,7 @@ test("floating graphs preserve the simulation viewport, move, resize, minimize a
  try {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
-  await page.setContent(`<style>${readFileSync("src/styles/theme.css", "utf8")}${readFileSync("src/styles/measurement-timeline.css", "utf8")}</style><figure class="bk-object--maximized"><div class="bk-sim-stage" style="width:900px;height:650px"><div class="bk-embed-frame" style="flex:1"></div></div></figure>`);
+  await page.setContent(`<style>${pageCSS()}</style><figure class="bk-object--maximized"><div class="bk-sim-stage" style="width:900px;height:650px"><div class="bk-embed-frame" style="flex:1"></div></div></figure>`);
   await page.addScriptTag({ content: source + `
 window.workspace = createMeasurementGraphWorkspace({figure:document.querySelector('figure'),simId:'floating',specs:measurementGraphSpecs({speed:{label:'Speed',unit:'m/s',graph:true}}),initialWindows:[],onWindowsChange:()=>{}});
 workspace.update({speed:[{time:0,x:0,y:1},{time:1,x:1,y:3}]});` });

@@ -1,14 +1,14 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import puppeteer from 'puppeteer';
 import { renderInspectorTabs, renderSimulationTelemetry } from '../src/renderer/markdown/telemetry';
+import { pageCSS } from '../src/renderer/templates/assets.js';
 
 test('measurement inspector keeps labels, values and actions separated across themes and widths', async () => {
  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'] });
  try {
   const page = await browser.newPage();
   await page.setViewport({ width: 820, height: 1180 });
-  const css = ['theme', 'measurement-timeline'].map(name => readFileSync(`src/styles/${name}.css`, 'utf8')).join('\n');
+  const css = pageCSS();
   const telemetry = renderSimulationTelemetry('lab', {
    displacement: { label: 'Displacement from equilibrium', unit: 'm', scene: true, graph: true, description: 'Signed distance from the equilibrium position.' },
    energy: { label: 'Velocity v', unit: 'm/s', graph: true, states: [{ when: { op: 'lt', value: -0.05 }, label: 'Moving left', tone: 'accent' }] },
@@ -57,7 +57,7 @@ test('measurement navigation stays visible while the inspector scrolls', async (
  try {
   const page = await browser.newPage();
   await page.setViewport({ width: 820, height: 1180 });
-  const css = ['theme', 'measurement-timeline'].map(name => readFileSync(`src/styles/${name}.css`, 'utf8')).join('\n');
+  const css = pageCSS();
   const schema = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`value${i}`, { label: `Value ${i}`, graph: true }]));
   const telemetry = renderSimulationTelemetry('lab', schema);
   await page.setContent(`<style>${css}</style><figure class="bk-object bk-object--maximized"><aside style="width:300px;height:300px">${renderInspectorTabs('lab', '<div>Settings</div>', telemetry, schema)}</aside></figure>`);
@@ -82,7 +82,7 @@ test('inspector keeps full tab labels on one line and focus leaves the card quie
  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'] });
  try {
   const page = await browser.newPage();
-  const css = ['theme', 'measurement-timeline'].map(name => readFileSync(`src/styles/${name}.css`, 'utf8')).join('\n');
+  const css = pageCSS();
   for (const width of [280, 346, 480]) for (const count of [2, 1, 3]) for (const theme of ['light', 'dark']) for (const ui of ['standard', 'neo', 'playful']) {
    const tabs = renderInspectorTabs('lab', count > 1 ? '<button>Setting</button>' : '', '<div>Reading</div>', { value: { label: 'Reading' } }, count === 3);
    await page.setContent(`<html data-theme="${theme}" data-ui="${ui}"><style>${css}</style><figure class="bk-object bk-object--maximized"><aside style="width:${width}px">${tabs}</aside></figure></html>`);

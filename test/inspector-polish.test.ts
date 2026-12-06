@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import puppeteer from "puppeteer";
 import { renderSimulationControls } from "../src/renderer/markdown/controls.js";
 import { renderInspectorTabs, renderSimulationTelemetry } from "../src/renderer/markdown/telemetry.js";
+import { rawThemeCSS } from "../src/renderer/templates/assets.js";
 
 const chrome = process.env.PUPPETEER_EXECUTABLE_PATH || await puppeteer.executablePath();
 
@@ -13,7 +14,7 @@ test.skipIf(!existsSync(chrome))("inspector keeps headings compact and aligns va
   await page.setViewport({ width: 1280, height: 800 });
   const controls = renderSimulationControls({ props: { damping: 3 }, tunables: { damping: { label: "Damping (c)", type: "range", min: 0, max: 25, unit: "N·s/m" } } });
   const telemetry = renderSimulationTelemetry("lab", { omega: { label: "Natural angular frequency ω₀", unit: "rad/s" }, frequency: { label: "Frequency f₀", unit: "Hz" } });
-  await page.setContent(`<style>${readFileSync("src/styles/theme.css", "utf8")}</style><figure class="bk-object bk-object--maximized"><div class="bk-sim-workspace"><div class="bk-sim-stage"></div><aside class="bk-sim-inspector">${renderInspectorTabs("lab", controls, telemetry)}</aside></div></figure>`);
+  await page.setContent(`<style>${rawThemeCSS()}</style><figure class="bk-object bk-object--maximized"><div class="bk-sim-workspace"><div class="bk-sim-stage"></div><aside class="bk-sim-inspector">${renderInspectorTabs("lab", controls, telemetry)}</aside></div></figure>`);
   const gap = await page.evaluate(() => {
    const textBounds = (el: Element) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect(); };
    return textBounds(document.querySelector(".bk-sim-range > span")!).top - textBounds(document.querySelector("legend")!).bottom;
@@ -48,7 +49,7 @@ test.skipIf(!existsSync(chrome))("overflow cue follows the active panel and offe
   const props = Object.fromEntries(Array.from({length:20}, (_,i)=>[`parameter${i}`, i]));
   const controls = renderSimulationControls({props});
   const telemetry = renderSimulationTelemetry('overflow', {state:{label:'Status',display:'status'}});
-  await page.setContent(`<style>${readFileSync('src/styles/theme.css','utf8')}</style><figure class="bk-object bk-object--maximized"><div class="bk-sim-workspace"><div class="bk-sim-stage"></div><aside class="bk-sim-inspector">${renderInspectorTabs('overflow',controls,telemetry)}</aside></div></figure>`);
+  await page.setContent(`<style>${rawThemeCSS()}</style><figure class="bk-object bk-object--maximized"><div class="bk-sim-workspace"><div class="bk-sim-stage"></div><aside class="bk-sim-inspector">${renderInspectorTabs('overflow',controls,telemetry)}</aside></div></figure>`);
   await page.addScriptTag({type:'module',content: await bundle.outputs[0].text() + '\nbkInitInspectors();'});
   await page.waitForFunction(()=>!document.querySelector<HTMLButtonElement>('[data-bk-scroll-more]')!.hidden);
   expect(await page.$eval('[data-bk-scroll-label]',el=>el.textContent)).toBe('More settings below');

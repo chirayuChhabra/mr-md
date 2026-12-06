@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
 import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import puppeteer from 'puppeteer';
+import { pageCSS } from '../src/renderer/templates/assets.js';
 
 test('workspace preserves shell, source scroll, sidebar geometry and route cleanup', async () => {
  const bundle = await Bun.build({entrypoints:['lifecycle-fixture'],target:'browser',plugins:[{name:'fixture',setup(build){
@@ -11,7 +11,7 @@ test('workspace preserves shell, source scroll, sidebar geometry and route clean
  build.onLoad({filter:/.*/,namespace:'fixture'},()=>({loader:'ts',resolveDir:process.cwd(),contents:`import {bkWireWorkspace,bkExpandLab,bkCollapseLab} from './src/client/workspace.ts'; import {bkWireSidebarToggle} from './src/client/ui.ts'; import {bkInitRouter} from './src/client/router.ts'; import {bkEnterWorld,bkExitWorld,bkWireWorldPortals} from './src/client/world.ts'; Object.assign(window,{expand:bkExpandLab,collapse:bkCollapseLab,enterWorld:bkEnterWorld,exitWorld:bkExitWorld}); bkWireWorldPortals(); bkWireWorkspace(); bkWireSidebarToggle(); bkInitRouter();`}));
  }}]});
  const script=await bundle.outputs[0]!.text();
- const html=`<style>${readFileSync('src/styles/theme.css','utf8')}</style><div class="bk-shell"><header id="bk-topbar" class="bk-topbar"><div class="bk-topbar-left"><button id="bk-topbar-sidebar-toggle" class="bk-topbar-sidebar-toggle">Sidebar</button><nav class="bk-topbar-breadcrumbs"><a href="#source">Lesson</a></nav></div><div class="bk-topbar-right"></div></header><div class="bk-body"><aside class="bk-sidebar"><div class="bk-sidebar-header">Course<button id="bk-sidebar-collapse">Collapse</button><button id="bk-sidebar-expand">Expand</button></div><nav class="bk-nav"><a href="/other">Other</a></nav></aside><main class="bk-main"><div style="height:1000px"></div><h2 id="source">Source</h2><figure id="sim" class="bk-object"><div class="bk-object-header"><span class="bk-object-title">Lab</span></div><div class="bk-sim-workspace"><div class="bk-sim-preview"><iframe></iframe></div></div></figure><figure id="world" class="bk-object--world"><div class="bk-world-fullscreen"><div class="bk-world-frame-slot"></div></div></figure><div style="height:2000px"></div></main></div></div><script>${script}</script>`;
+ const html=`<style>${pageCSS()}</style><div class="bk-shell"><header id="bk-topbar" class="bk-topbar"><div class="bk-topbar-left"><button id="bk-topbar-sidebar-toggle" class="bk-topbar-sidebar-toggle">Sidebar</button><nav class="bk-topbar-breadcrumbs"><a href="#source">Lesson</a></nav></div><div class="bk-topbar-right"></div></header><div class="bk-body"><aside class="bk-sidebar"><div class="bk-sidebar-header">Course<button id="bk-sidebar-collapse">Collapse</button><button id="bk-sidebar-expand">Expand</button></div><nav class="bk-nav"><a href="/other">Other</a></nav></aside><main class="bk-main"><div style="height:1000px"></div><h2 id="source">Source</h2><figure id="sim" class="bk-object"><div class="bk-object-header"><span class="bk-object-title">Lab</span></div><div class="bk-sim-workspace"><div class="bk-sim-preview"><iframe></iframe></div></div></figure><figure id="world" class="bk-object--world"><div class="bk-world-fullscreen"><div class="bk-world-frame-slot"></div></div></figure><div style="height:2000px"></div></main></div></div><script>${script}</script>`;
  const server=Bun.serve({port:0,fetch:()=>new Response(html,{headers:{'Content-Type':'text/html'}})});
  const browser=await puppeteer.launch({headless:true,args:['--no-sandbox','--disable-gpu','--disable-dev-shm-usage']});
  try {
