@@ -9,8 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Variant dropdowns for copyable code blocks: separate options inside a single fenced block with `--- <option>` (such as `--- npm` and `--- bun`, plus optional `default` or language names like `--- javascript`) to switch displayed code, update the language badge, copy the active snippet, and sync matching selections across pages.
+- Code-split lazy loading for CodeMirror (`cm-editor.bundle.js`) with speculative link prefetching, a 10s loader timeout fallback, and AST-safe state-machine CSS minification alongside `DOMPurify` HTML sanitization.
+- Repository module map and architecture overview in `ARCHITECTURE.md`.
 
 ### Fixed
+- Enforce canonical path confinement (`realpathSync`), HTML/attribute escaping, and symlink/traversal guards across asset copying, chapter markdown links, companion `.config.json` loading, Blog Kit custom engines, and `mr-md dev`.
+- Serialize concurrent dev rebuilds, preserve accumulated reload flags, validate detached dev server PIDs on stop, and deduplicate concurrent Shiki language grammar loads.
+- Fix View Transitions navigation cancellation, PJAX step-simulation unmounting, iframe fallback reset non-`srcdoc` handling, phone overlay back-navigation recovery, mobile drawer collapse, and `localStorage` error guards.
+- Eliminate world portal rAF leaks, double-exit races, phone keyboard hold leaks, and detached CodeMirror / autocomplete listeners.
+- Fix telemetry dynamic iframe resolution, snapshot capture lockouts when no iframe is active, saved-moment CSV export, IndexedDB `onblocked`/`abort` handling, and saved-card inline rename persistence races.
+- Remove all `// @ts-nocheck` suppressions across source modules and fix duplicate world listeners in iframe templates.
 - Restore saved simulation state, controls, and measurement history together. Returning to Live restores its previous playback state, and a failed capture leaves the Live run available.
 - Keep browser Back and close actions in sync for expanded labs and worlds, including labs on pages with Blog Kit replacement engines.
 - Reinitialize Blog Kit replacement controls after Markdown edits in `mr-md dev`. In-place lesson reloads now close expanded workspaces before replacing the lesson.
@@ -18,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Make browser Back dismiss Search, Contents, and Appearance on phones. Forward reopens the overlay on the correct lesson.
 
 ### Changed
+- Modularize monolithic client entrypoints (`editor`, `measurement`, `phone`, `runner`, `steps`, `telemetry`, `ui`, `workspace`, `world`, `shared`) and split `src/styles/theme.css` into 11 layered theme partials (`src/styles/theme/*.css`).
+- Slim `dist/` and chapter `out/assets/` outputs by compiling only runtime bundles (`app.bundle.js`, `cm-editor.bundle.js`, `theme.css`, `pixel-portal-frame.png`), cutting `app.bundle.js` from `1.1M` to `291K` and `dist/` from `4.0M` to `2.6M`.
+- Preload Shiki grammars across chapter lessons in a single pass and parallelize framework TypeScript compilation and bundle generation.
 - Batch telemetry readout lookups and reuse number formatters to reduce work during simulation playback.
 - Cache authored phone search passages and their normalized text. Search still reads edited code from open lessons.
 
