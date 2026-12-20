@@ -52,15 +52,134 @@ const LessonFrontmatterSchema = z
 // Helper to parse HTML attributes
 function parseAttributes(attrString: string): Record<string, string> {
 	const attrs: Record<string, string> = {};
-	const regex = /([a-zA-Z0-9_-]+)(?:=(["'])(.*?)\2)?/gs;
+	const regex = /([a-zA-Z0-9_-]+)(?:=(?:(["'])(.*?)\2|([^\s"'=<>`]+)))?/gs;
 	for (const match of attrString.matchAll(regex)) {
-		const [, key, , value] = match;
-		if (key) attrs[key] = value || "true";
+		const [, key, , quoted, unquoted] = match;
+		if (key) attrs[key] = quoted ?? unquoted ?? "true";
 	}
 	return attrs;
 }
 
 const SUPPORTED_TAGS = ["columns"];
+
+function isExtensionTag(tag: string, options: BuildOptions): boolean {
+	if (SUPPORTED_TAGS.includes(tag)) return false;
+	return options.extensionRegistry
+		? options.extensionRegistry.hasBlock(tag)
+		: !STANDARD_HTML_TAGS.has(tag);
+}
+
+function isExtensionDirective(name: string, options: BuildOptions): boolean {
+	return options.extensionRegistry
+		? options.extensionRegistry.hasBlock(name)
+		: true;
+}
+const STANDARD_HTML_TAGS = new Set([
+	"a",
+	"abbr",
+	"address",
+	"article",
+	"aside",
+	"audio",
+	"b",
+	"blockquote",
+	"br",
+	"button",
+	"canvas",
+	"caption",
+	"cite",
+	"code",
+	"col",
+	"colgroup",
+	"data",
+	"datalist",
+	"dd",
+	"del",
+	"details",
+	"dfn",
+	"dialog",
+	"div",
+	"dl",
+	"dt",
+	"em",
+	"embed",
+	"fieldset",
+	"figcaption",
+	"figure",
+	"footer",
+	"form",
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6",
+	"header",
+	"hgroup",
+	"hr",
+	"i",
+	"iframe",
+	"img",
+	"input",
+	"ins",
+	"kbd",
+	"label",
+	"legend",
+	"li",
+	"link",
+	"main",
+	"map",
+	"mark",
+	"menu",
+	"meta",
+	"meter",
+	"nav",
+	"noscript",
+	"object",
+	"ol",
+	"optgroup",
+	"option",
+	"output",
+	"p",
+	"param",
+	"picture",
+	"pre",
+	"progress",
+	"q",
+	"rp",
+	"rt",
+	"ruby",
+	"s",
+	"samp",
+	"script",
+	"section",
+	"select",
+	"small",
+	"source",
+	"span",
+	"strong",
+	"style",
+	"sub",
+	"summary",
+	"sup",
+	"svg",
+	"table",
+	"tbody",
+	"td",
+	"template",
+	"textarea",
+	"tfoot",
+	"th",
+	"thead",
+	"time",
+	"tr",
+	"track",
+	"u",
+	"ul",
+	"var",
+	"video",
+	"wbr",
+]);
 
 export function parseLesson(
 	content: string,
@@ -120,7 +239,8 @@ export function parseLesson(
 	};
 
 	let strippedTitle = false;
-	for (const token of tokens) {
+	for (let tokenIdx = 0; tokenIdx < tokens.length; tokenIdx++) {
+		const token = tokens[tokenIdx];
 		if (
 			token.type === "heading" &&
 			token.depth === 1 &&
@@ -288,10 +408,11 @@ export function parseLesson(
 			let innerContent = "";
 			let attrs: Record<string, string> = {};
 
-			// Check for <columns> tag
+			// Check for <columns> tag or custom extension tag (<my-widget ...> / <marimo ... />)
 			const tagMatch =
-				trimmedText.match(/^<([a-z]+)(?:\s+([^>]*))?>(.*?)<\/\1>$/is) ||
-				trimmedText.match(/^<([a-z]+)\s*(.*?)\/?>$/i);
+				trimmedText.match(
+					/^<([a-z][a-z0-9-]*)(?:\s+([^>]*))?>(.*?)<\/\1>$/is,
+				) || trimmedText.match(/^<([a-z][a-z0-9-]*)(?:\s+([^>]*?))?\s*\/>$/is);
 
 			// Check for <div class="columns">
 			const divMatch = trimmedText.match(
@@ -342,6 +463,134 @@ export function parseLesson(
 					caption: attrs.caption,
 				});
 				continue;
+			}
+
+			// Closed or self-closing extension tag: registered extension block, or custom non-HTML tag when no registry is supplied
+			if (tagMatch) {
+				const tag = tagMatch[1].toLowerCase();
+				if (isExtensionTag(tag, options)) {
+					flushMarkdown();
+					const extAttrs = parseAttributes(tagMatch[2] || "");
+					blocks.push({
+						type: "extension",
+						name: tag,
+						props: extAttrs,
+						body: (tagMatch[3] || "").trim(),
+						...(extAttrs.src ? { src: extAttrs.src } : {}),
+					});
+					continue;
+				}
+			}
+
+			// Multi-token extension tag separated by blank lines (<demo-card ...>\n\n...\n\n</demo-card>)
+			const openTagMatch = trimmedText.match(
+				/^<([a-z][a-z0-9-]*)(?:\s+([^>\n]*?))?(?<!\/)>(?:\n([\s\S]*))?$/is,
+			);
+			if (openTagMatch) {
+				const tag = openTagMatch[1].toLowerCase();
+				if (isExtensionTag(tag, options)) {
+					const closeRe = new RegExp(`^([\\s\\S]*?)<\\/${tag}\\s*>\\s*$`, "i");
+					let endIdx = -1;
+					let collected = openTagMatch[3] ? `${openTagMatch[3]}\n\n` : "";
+					for (let j = tokenIdx + 1; j < tokens.length; j++) {
+						const nextRaw = tokens[j].raw;
+						const closeMatch = nextRaw.match(closeRe);
+						if (closeMatch) {
+							collected += closeMatch[1];
+							endIdx = j;
+							break;
+						}
+						collected += nextRaw;
+					}
+					if (endIdx !== -1) {
+						flushMarkdown();
+						const extAttrs = parseAttributes(openTagMatch[2] || "");
+						blocks.push({
+							type: "extension",
+							name: tag,
+							props: extAttrs,
+							body: collected.trim(),
+							...(extAttrs.src ? { src: extAttrs.src } : {}),
+						});
+						tokenIdx = endIdx;
+						continue;
+					}
+				}
+			}
+		}
+
+		// Check for :::extension-name props\n...\n::: (single or multi-token) OR single-line <custom-tag ...>
+		if (token.type === "paragraph") {
+			const rawTrimmed = token.raw.trim();
+			const dirMatch = rawTrimmed.match(
+				/^:::([a-z][a-z0-9_-]*)(?:[ \t]+([^\n]*))?\n([\s\S]*?)\n:::$/i,
+			);
+			if (dirMatch) {
+				const extName = dirMatch[1].toLowerCase();
+				if (isExtensionDirective(extName, options)) {
+					flushMarkdown();
+					const extAttrs = parseAttributes(dirMatch[2] || "");
+					blocks.push({
+						type: "extension",
+						name: extName,
+						props: extAttrs,
+						body: dirMatch[3].trim(),
+						...(extAttrs.src ? { src: extAttrs.src } : {}),
+					});
+					continue;
+				}
+			}
+			const openDirMatch = rawTrimmed.match(
+				/^:::([a-z][a-z0-9_-]*)(?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/i,
+			);
+			if (openDirMatch) {
+				const extName = openDirMatch[1].toLowerCase();
+				if (isExtensionDirective(extName, options)) {
+					let endIdx = -1;
+					let collected = openDirMatch[3] ? `${openDirMatch[3]}\n\n` : "";
+					for (let j = tokenIdx + 1; j < tokens.length; j++) {
+						const nextRaw = tokens[j].raw;
+						const closeMatch = nextRaw.match(/^([\s\S]*?)\n?:::\s*$/);
+						if (closeMatch) {
+							collected += closeMatch[1];
+							endIdx = j;
+							break;
+						}
+						collected += nextRaw;
+					}
+					if (endIdx !== -1) {
+						flushMarkdown();
+						const extAttrs = parseAttributes(openDirMatch[2] || "");
+						blocks.push({
+							type: "extension",
+							name: extName,
+							props: extAttrs,
+							body: collected.trim(),
+							...(extAttrs.src ? { src: extAttrs.src } : {}),
+						});
+						tokenIdx = endIdx;
+						continue;
+					}
+				}
+			}
+			const inlineTagMatch =
+				rawTrimmed.match(
+					/^<([a-z][a-z0-9-]*)(?:\s+([^>]*))?>([\s\S]*?)<\/\1>$/i,
+				) || rawTrimmed.match(/^<([a-z][a-z0-9-]*)(?:\s+([^>]*?))?\s*\/>$/i);
+			if (inlineTagMatch) {
+				const tag = inlineTagMatch[1].toLowerCase();
+				if (isExtensionTag(tag, options)) {
+					flushMarkdown();
+					const extAttrs = parseAttributes(inlineTagMatch[2] || "");
+					blocks.push({
+						type: "extension",
+						name: tag,
+						props: extAttrs,
+						body: (inlineTagMatch[3] || "").trim(),
+						...(extAttrs.src ? { src: extAttrs.src } : {}),
+					});
+					continue;
+				}
 			}
 		}
 

@@ -105,15 +105,28 @@ export function renderChapter(
 ): string {
 	const { navHtml, contentHtml, breadcrumbsHtml } =
 		renderChapterContent(chapter);
-	return renderLayout(
-		chapter.meta.title,
-		chapter.meta.description,
-		navHtml,
-		contentHtml,
-		opts,
-		"",
-		"",
-		breadcrumbsHtml,
-		true,
-	);
+	const defaultRender = () =>
+		renderLayout(
+			chapter.meta.title,
+			chapter.meta.description,
+			navHtml,
+			contentHtml,
+			opts,
+			"",
+			"",
+			breadcrumbsHtml,
+			true,
+			undefined,
+			"",
+			"",
+			{ chapter },
+		);
+	if (opts.extensionRegistry) {
+		return opts.extensionRegistry.renderChapterLayout(
+			chapter,
+			opts,
+			defaultRender,
+		);
+	}
+	return defaultRender();
 }

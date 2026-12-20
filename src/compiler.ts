@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import matter from "@11ty/gray-matter";
 import {
@@ -9,7 +9,21 @@ import {
 	projectSettings,
 	resolveLessonPath,
 } from "./config.js";
-import { buildChapter, parseLesson } from "./parser/mdx.js";
+import { emitExtensionAssets } from "./extensions/assets.js";
+import { loadExtensionRegistry } from "./extensions/loader.js";
+import type { ExtensionRegistry } from "./extensions/registry.js";
+import {
+	buildChapter,
+	buildLesson,
+	parseChapter,
+	parseLesson,
+} from "./parser/mdx.js";
+import {
+	preloadChapterLanguages,
+	preloadLanguagesFromMarkdown,
+} from "./renderer/markdown/index.js";
+import { phoneRouteFromHtml } from "./renderer/phone-app.js";
+import { defaultExtensions } from "./stdlib/index.js";
 import type { BuildOptions, Chapter } from "./types.js";
 
 /** Versioned handoff from Markdown compilation to Blog Kit rendering. */
@@ -117,4 +131,294 @@ export function buildProject(
 		contentBase: path.resolve(directory),
 		...options,
 	});
+}
+
+export interface CompiledProjectWithExtensions extends CompiledDocument {
+	registry: ExtensionRegistry;
+}
+
+export async function compileProjectAsync(
+	directory: string,
+	options: BuildOptions = {},
+): Promise<CompiledProjectWithExtensions> {
+	const root = path.resolve(directory);
+	const config = loadMrmdConfig(root);
+	const registry =
+		options.extensionRegistry ??
+		(await loadExtensionRegistry({
+			projectRoot: root,
+			config,
+			builtins: defaultExtensions,
+		}));
+	const files = discoverLessons(root, config);
+	if (!files.length) throw new Error(`No Markdown lessons found in ${root}`);
+	const title =
+		config.title ??
+		path
+			.basename(root)
+			.replace(/^\d+[-_]/, "")
+			.replace(/[-_]/, " ")
+			.replace(/\b\w/g, (char) => char.toUpperCase());
+
+	const rawLessons = await Promise.all(
+		files.map(async (file) => {
+			const source = resolveLessonPath(root, file);
+			const parseOpts: BuildOptions = {
+				...options,
+				extensionRegistry: registry,
+				contentBase: path.dirname(source),
+			};
+			let lesson = parseLesson(
+				readFileSync(source, "utf8"),
+				parseOpts,
+				path.dirname(source),
+				undefined,
+				path.basename(file),
+			);
+			Object.assign(lesson, lessonConfiguration(config, file));
+			lesson.meta.parentSlug = "index";
+			lesson.meta.parentTitle = title;
+			lesson = await registry.transformLesson(lesson, parseOpts);
+			return lesson;
+		}),
+	);
+
+	let chapter: Chapter = {
+		meta: { title, slug: "index", description: config.description },
+		presentation: projectSettings(config),
+		lessons: rawLessons,
+	};
+	chapter = await registry.transformChapter(chapter, options);
+
+	const outputRoot = path.resolve(options.outDir ?? path.join(root, "out"));
+	const outputKey = (slug: string) =>
+		path.resolve(outputRoot, `${slug}.html`).normalize("NFC").toLowerCase();
+	const outputs = new Set([outputKey(chapter.meta.slug)]);
+	for (const [index, lesson] of chapter.lessons.entries()) {
+		const filename = outputKey(lesson.meta.slug);
+		if (outputs.has(filename))
+			throw new Error(`Duplicate or reserved lesson slug: ${lesson.meta.slug}`);
+		outputs.add(filename);
+		const previous = chapter.lessons[index - 1];
+		const next = chapter.lessons[index + 1];
+		lesson.meta.prevSlug = previous?.meta.slug;
+		lesson.meta.prevTitle = previous?.meta.title;
+		lesson.meta.nextSlug = next?.meta.slug;
+		lesson.meta.nextTitle = next?.meta.title;
+	}
+	return {
+		version: 1,
+		kind: "chapter",
+		chapter,
+		config,
+		sourceFiles: files,
+		registry,
+	};
+}
+
+function hasCustomExtensionLayout(registry: ExtensionRegistry): boolean {
+	return registry
+		.getLoaded()
+		.some(
+			(loaded) =>
+				typeof loaded.extension.layout === "function" ||
+				typeof loaded.extension.chapterLayout === "function",
+		);
+}
+
+function hasExtensionHtmlTransform(registry: ExtensionRegistry): boolean {
+	return registry
+		.getLoaded()
+		.some((loaded) => typeof loaded.extension.transformHtml === "function");
+}
+
+async function applyChapterHtmlTransforms(
+	registry: ExtensionRegistry,
+	chapter: Chapter,
+	indexPath: string,
+	outDir: string,
+	buildOpts: BuildOptions,
+): Promise<void> {
+	if (!hasExtensionHtmlTransform(registry)) return;
+
+	const transformedLessons = new Map<string, string>();
+	for (const lesson of chapter.lessons) {
+		const filePath = path.join(outDir, `${lesson.meta.slug}.html`);
+		const html = readFileSync(filePath, "utf8");
+		const next = await registry.transformHtml(html, {
+			lesson,
+			options: buildOpts,
+		});
+		if (next !== html) writeFileSync(filePath, next, "utf8");
+		transformedLessons.set(`${lesson.meta.slug}.html`, next);
+	}
+
+	const indexHtml = readFileSync(indexPath, "utf8");
+	const nextIndex = await registry.transformHtml(indexHtml, {
+		chapter,
+		options: buildOpts,
+	});
+	if (nextIndex !== indexHtml) writeFileSync(indexPath, nextIndex, "utf8");
+
+	if (chapter.meta.slug && chapter.meta.slug !== "index") {
+		const aliasPath = path.join(outDir, `${chapter.meta.slug}.html`);
+		if (existsSync(aliasPath)) {
+			const aliasHtml = readFileSync(aliasPath, "utf8");
+			const nextAlias = await registry.transformHtml(aliasHtml, {
+				chapter,
+				options: buildOpts,
+			});
+			if (nextAlias !== aliasHtml) writeFileSync(aliasPath, nextAlias, "utf8");
+		}
+	}
+
+	const phoneAppPath = path.join(outDir, "assets/phone-app.json");
+	if (
+		buildOpts.standalone !== true &&
+		buildOpts.engineNavigation !== "document" &&
+		existsSync(phoneAppPath)
+	) {
+		const routes: Record<string, ReturnType<typeof phoneRouteFromHtml>> = {};
+		for (const lesson of chapter.lessons) {
+			const routeKey = `${lesson.meta.slug}.html`;
+			const html = transformedLessons.get(routeKey);
+			if (html !== undefined) {
+				routes[routeKey] = phoneRouteFromHtml(html, lesson.meta.title, false);
+			}
+		}
+		const courseRoute = phoneRouteFromHtml(nextIndex, chapter.meta.title, true);
+		routes["index.html"] = courseRoute;
+		if (chapter.meta.slug) {
+			routes[`${chapter.meta.slug}.html`] = courseRoute;
+		}
+		writeFileSync(
+			phoneAppPath,
+			JSON.stringify({ version: 1, home: "index.html", routes }),
+		);
+	}
+}
+
+export async function buildProjectAsync(
+	directory: string,
+	options: BuildOptions = {},
+): Promise<string> {
+	const root = path.resolve(directory);
+	const outDir = path.resolve(options.outDir ?? path.join(root, "out"));
+	const doc = await compileProjectAsync(root, { ...options, outDir });
+	await preloadChapterLanguages(doc.chapter.lessons);
+	const extensionAssets = await emitExtensionAssets(doc.registry, outDir, {
+		standalone: options.standalone === true,
+	});
+	const hasCustomLayout = hasCustomExtensionLayout(doc.registry);
+	const buildOpts: BuildOptions = {
+		outDir,
+		contentBase: root,
+		...(hasCustomLayout ? { engineNavigation: "document" as const } : {}),
+		...options,
+		extensionRegistry: doc.registry,
+		extensionAssets,
+	};
+	const indexPath = buildChapter(doc.chapter, buildOpts);
+
+	await applyChapterHtmlTransforms(
+		doc.registry,
+		doc.chapter,
+		indexPath,
+		outDir,
+		buildOpts,
+	);
+
+	await doc.registry.buildEnd({
+		outDir,
+		projectRoot: root,
+		chapter: doc.chapter,
+		options: buildOpts,
+	});
+	return indexPath;
+}
+
+export async function buildFileAsync(
+	filePath: string,
+	options: BuildOptions = {},
+): Promise<{ outPath: string; slug?: string; registry: ExtensionRegistry }> {
+	const resolvedFile = path.resolve(filePath);
+	const contentBase = path.dirname(resolvedFile);
+	const outDir = path.resolve(options.outDir ?? path.join(contentBase, "out"));
+	const config = loadMrmdConfig(contentBase);
+	const { presentation, engineSettings } = lessonConfiguration(
+		config,
+		path.basename(resolvedFile),
+	);
+	const registry =
+		options.extensionRegistry ??
+		(await loadExtensionRegistry({
+			projectRoot: contentBase,
+			config,
+			builtins: defaultExtensions,
+		}));
+	const content = readFileSync(resolvedFile, "utf8");
+	await preloadLanguagesFromMarkdown(content);
+	const parsed = matter(content);
+	const isChapter =
+		parsed.data.chapter === true || parsed.data.type === "chapter";
+	const standalone = options.standalone !== false;
+	const extensionAssets = await emitExtensionAssets(registry, outDir, {
+		standalone,
+	});
+	const hasCustomLayout = hasCustomExtensionLayout(registry);
+	const baseOpts: BuildOptions = {
+		outDir,
+		contentBase,
+		presentation,
+		...(hasCustomLayout ? { engineNavigation: "document" as const } : {}),
+		...options,
+		extensionRegistry: registry,
+		extensionAssets,
+	};
+
+	if (isChapter) {
+		let chapter = parseChapter(content, baseOpts, contentBase);
+		chapter = await registry.transformChapter(chapter, baseOpts);
+		const outPath = buildChapter(chapter, baseOpts);
+		await applyChapterHtmlTransforms(
+			registry,
+			chapter,
+			outPath,
+			outDir,
+			baseOpts,
+		);
+		await registry.buildEnd({
+			outDir,
+			projectRoot: contentBase,
+			chapter,
+			options: baseOpts,
+		});
+		return { outPath, registry };
+	}
+
+	let lesson = parseLesson(
+		content,
+		baseOpts,
+		contentBase,
+		undefined,
+		path.basename(resolvedFile),
+	);
+	lesson = { ...lesson, engineSettings };
+	lesson = await registry.transformLesson(lesson, baseOpts);
+	const outPath = buildLesson(lesson, baseOpts);
+	if (hasExtensionHtmlTransform(registry)) {
+		const html = readFileSync(outPath, "utf8");
+		const next = await registry.transformHtml(html, {
+			lesson,
+			options: baseOpts,
+		});
+		if (next !== html) writeFileSync(outPath, next, "utf8");
+	}
+	await registry.buildEnd({
+		outDir,
+		projectRoot: contentBase,
+		lesson,
+		options: baseOpts,
+	});
+	return { outPath, slug: lesson.meta.slug, registry };
 }

@@ -51,8 +51,8 @@ export async function runDev(args: string[]) {
 	if (fs.statSync(targetPath).isDirectory()) {
 		isDirectory = true;
 		try {
-			const { compileProject } = require("../compiler.js");
-			compileProject(targetPath);
+			const { compileProjectAsync } = require("../compiler.js");
+			await compileProjectAsync(targetPath);
 		} catch (err: unknown) {
 			logger.error(err instanceof Error ? err.message : String(err));
 			process.exit(1);
@@ -195,65 +195,94 @@ export async function runDev(args: string[]) {
 	let server: BunServer | undefined;
 	let singleFileSlug = "";
 	let previousFileSlug = "";
+	const projectRoot = isDirectory ? targetPath : contentBase;
+	type ExtRoute = {
+		prefix: string;
+		handler: (req: Request) => Response | Promise<Response>;
+	};
+	type ExtCleanup = () => void | Promise<void>;
+	let extRoutes: ExtRoute[] = [];
+	let extCleanups: ExtCleanup[] = [];
+
+	const runExtCleanups = async () => {
+		const pending = extCleanups;
+		extCleanups = [];
+		for (const cleanup of pending) {
+			try {
+				await cleanup();
+			} catch (err: unknown) {
+				const msg = err instanceof Error ? err.message : String(err);
+				logger.warn(`Extension server cleanup failed: ${msg}`);
+			}
+		}
+	};
+
+	const configureExtensionRoutes = async (
+		registry: import("../extensions/registry.js").ExtensionRegistry,
+		root: string,
+	): Promise<{ routes: ExtRoute[]; cleanups: ExtCleanup[] }> => {
+		const routes: ExtRoute[] = [];
+		const cleanups: ExtCleanup[] = [];
+		try {
+			await registry.configureServer({
+				projectRoot: root,
+				use(
+					prefix: string,
+					handler: (req: Request) => Response | Promise<Response>,
+				) {
+					const withSlash = prefix.startsWith("/") ? prefix : `/${prefix}`;
+					const normalized =
+						withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
+					routes.push({ prefix: normalized, handler });
+				},
+				onClose(cleanup: ExtCleanup) {
+					cleanups.push(cleanup);
+				},
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			logger.warn(`Extension server setup failed: ${msg}`);
+		}
+		return { routes, cleanups };
+	};
 
 	const runRebuild = async (reloadPage = false) => {
 		logger.startSpinner("Rebuilding...");
 		try {
-			const {
-				parseChapter,
-				parseLesson,
-				buildChapter,
-				buildLesson,
-			} = require("../parser/mdx.js");
-			const {
-				preloadChapterLanguages,
-				preloadLanguagesFromMarkdown,
-			} = require("../renderer/markdown/index.js");
+			const { loadMrmdConfig } = require("../config.js");
+			const { loadExtensionRegistry } = require("../extensions/loader.js");
+			const { defaultExtensions } = require("../stdlib/index.js");
+			const { buildFileAsync, buildProjectAsync } = require("../compiler.js");
+
+			const registry = await loadExtensionRegistry({
+				projectRoot,
+				config: loadMrmdConfig(projectRoot),
+				builtins: defaultExtensions,
+				bustCache: true,
+			});
 
 			if (isDirectory) {
-				const { compileProject } = require("../compiler.js");
-				const document = compileProject(targetPath);
-				await preloadChapterLanguages(document.chapter.lessons);
-				buildChapter(document.chapter, { outDir, contentBase });
+				await buildProjectAsync(targetPath, {
+					outDir,
+					extensionRegistry: registry,
+				});
 			} else {
-				const { loadMrmdConfig, lessonConfiguration } = require("../config.js");
-				const { presentation, engineSettings } = lessonConfiguration(
-					loadMrmdConfig(contentBase),
-					path.basename(filePath),
-				);
-				const content = fs.readFileSync(filePath, "utf-8");
-				await preloadLanguagesFromMarkdown(content);
-				const parsed = require("@11ty/gray-matter")(content);
-				const isChapter =
-					parsed.data.chapter === true || parsed.data.type === "chapter";
-
-				if (isChapter) {
-					const chapter = parseChapter(
-						content,
-						{ outDir, contentBase },
-						contentBase,
-					);
-					buildChapter(chapter, { outDir, contentBase, presentation });
-				} else {
-					const lesson = parseLesson(
-						content,
-						{ outDir, contentBase },
-						contentBase,
-						undefined,
-						path.basename(filePath),
-					);
-					const newSlug = lesson.meta.slug;
-					buildLesson(
-						{ ...lesson, engineSettings },
-						{ outDir, contentBase, presentation },
-					);
-					if (previousFileSlug && previousFileSlug !== newSlug) {
+				const result = await buildFileAsync(filePath, {
+					outDir,
+					extensionRegistry: registry,
+				});
+				if (result.slug) {
+					if (previousFileSlug && previousFileSlug !== result.slug) {
 						const staleFile = path.join(outDir, `${previousFileSlug}.html`);
 						if (fs.existsSync(staleFile)) fs.unlinkSync(staleFile);
 					}
-					singleFileSlug = newSlug;
+					singleFileSlug = result.slug;
 				}
 			}
+			await runExtCleanups();
+			const configured = await configureExtensionRoutes(registry, projectRoot);
+			extRoutes = configured.routes;
+			extCleanups = configured.cleanups;
 			logger.succeedSpinner(
 				`Build successful for ${path.relative(process.cwd(), targetPath) || path.basename(targetPath)}.`,
 			);
@@ -329,6 +358,7 @@ export async function runDev(args: string[]) {
 
 			const shouldReload =
 				relativeToRoot === "mrmd.config.json" ||
+				relativeToRoot === "package.json" ||
 				/\.(?:[cm]?js|ts)$/.test(relativeToRoot);
 			debouncedReloadPage = debouncedReloadPage || shouldReload;
 			clearTimeout(timeout);
@@ -370,6 +400,16 @@ export async function runDev(args: string[]) {
 
 		const handle = async () => {
 			if (isUpgrade) return null;
+
+			for (const route of extRoutes) {
+				if (
+					route.prefix === "/" ||
+					decodedPath === route.prefix ||
+					decodedPath.startsWith(`${route.prefix}/`)
+				) {
+					return await route.handler(req);
+				}
+			}
 
 			if (
 				!isDirectory &&
@@ -566,6 +606,7 @@ export async function runDev(args: string[]) {
 			server.stop();
 		}
 		watcher.close();
+		void runExtCleanups();
 		logStream?.end();
 		clearTimeout(timeout);
 		setTimeout(() => process.exit(0), 3000).unref();

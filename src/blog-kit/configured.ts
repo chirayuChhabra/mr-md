@@ -196,7 +196,9 @@ export function configuredBuildOptions(
 							`<script type="module" data-bk-engine>${js.replace(/<\/script/gi, "<\\/script")}</script>`,
 					)
 					.join("\n");
-			const marker = '<meta name="bk-engine-navigation" content="document">';
+			const marker = html.includes('name="bk-engine-navigation"')
+				? ""
+				: '<meta name="bk-engine-navigation" content="document">';
 			return html.includes("</head>")
 				? html.replace("</head>", () => `${marker}${assets}</head>`)
 				: `${marker}${html}${assets}`;

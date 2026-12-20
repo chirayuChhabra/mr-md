@@ -1,0 +1,166 @@
+import type { NavItem } from "../renderer/utils.js";
+import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
+
+export const MRMD_EXTENSION_API_VERSION = 1 as const;
+
+export type ExtensionSlotName =
+	| "head"
+	| "topBar"
+	| "sidebarTop"
+	| "sidebarBottom"
+	| "lessonHeader"
+	| "lessonFooter"
+	| "bodyEnd";
+
+export interface ExtensionAsset {
+	kind: "style" | "script";
+	/** Relative path from output root (e.g. "assets/ext/my-ext.css") or external URL. */
+	href: string;
+	/** Inlined asset source used when standalone HTML output is enabled. */
+	inlineContent?: string;
+}
+
+export interface ExtensionBlockRenderContext {
+	block: Block;
+	index: number;
+	options: BuildOptions;
+	lesson?: Lesson;
+	/** Render nested Markdown string into sanitized HTML using mr-md's pipeline. */
+	renderMarkdown: (markdown: string) => string;
+}
+
+export interface ExtensionBlockRenderResult {
+	html: string;
+	navItems?: NavItem[];
+	/** Extra head markup (e.g. inline styles or meta tags) needed by this block. */
+	head?: string;
+}
+
+export interface ExtensionBlockHandler<TBlock extends Block = Block> {
+	/** Render this block to HTML and optional navigation/head metadata. */
+	render(
+		block: TBlock,
+		ctx: ExtensionBlockRenderContext,
+	): ExtensionBlockRenderResult;
+}
+
+export interface ExtensionSlotContext {
+	lesson?: Lesson;
+	chapter?: Chapter;
+	options: BuildOptions;
+}
+
+export interface ExtensionLayoutContext {
+	lesson: Lesson;
+	navItems: NavItem[];
+	bodyHtml: string;
+	options: BuildOptions;
+	defaultRender: () => string;
+}
+
+export interface ExtensionChapterLayoutContext {
+	chapter: Chapter;
+	options: BuildOptions;
+	defaultRender: () => string;
+}
+
+export interface ExtensionHtmlContext {
+	lesson?: Lesson;
+	chapter?: Chapter;
+	options: BuildOptions;
+}
+
+export interface ExtensionBuildContext {
+	outDir: string;
+	projectRoot: string;
+	chapter?: Chapter;
+	lesson?: Lesson;
+	options: BuildOptions;
+}
+
+export interface ExtensionDevServer {
+	/** Register an HTTP handler for a path prefix (e.g. "/_ext/marimo"). */
+	use(
+		prefix: string,
+		handler: (req: Request) => Response | Promise<Response>,
+	): void;
+	/** Register a cleanup hook run before dev rebuild or server shutdown. */
+	onClose?(cleanup: () => void | Promise<void>): void;
+	projectRoot: string;
+}
+
+export interface ExtensionSetupContext {
+	projectRoot: string;
+	settings: Record<string, unknown>;
+}
+
+export interface MrmdExtension {
+	readonly name: string;
+	readonly apiVersion?: typeof MRMD_EXTENSION_API_VERSION;
+
+	/** Optional async initialization called once when the extension is loaded. */
+	setup?(ctx: ExtensionSetupContext): void | Promise<void>;
+
+	/** Block renderers keyed by block type (e.g. "marimo", "quiz", "markdown"). */
+	blocks?: Record<string, ExtensionBlockHandler<Block>>;
+
+	/** Transform a parsed lesson AST before rendering. */
+	transformLesson?(
+		lesson: Lesson,
+		ctx: { options: BuildOptions },
+	): Lesson | undefined | Promise<Lesson | undefined>;
+
+	/** Transform a parsed chapter AST before rendering. */
+	transformChapter?(
+		chapter: Chapter,
+		ctx: { options: BuildOptions },
+	): Chapter | undefined | Promise<Chapter | undefined>;
+
+	/** Inject HTML into named page slots. */
+	slots?: Partial<
+		Record<
+			ExtensionSlotName,
+			(ctx: ExtensionSlotContext) => string | undefined | null
+		>
+	>;
+
+	/** Override the full lesson page HTML shell. */
+	layout?(ctx: ExtensionLayoutContext): string;
+
+	/** Override the full chapter index HTML shell. */
+	chapterLayout?(ctx: ExtensionChapterLayoutContext): string;
+
+	/** Post-process final rendered HTML for a lesson or chapter page. */
+	transformHtml?(
+		html: string,
+		ctx: ExtensionHtmlContext,
+	): string | Promise<string>;
+
+	/** Path(s) to CSS files (resolved relative to extension package/file) to copy & link. */
+	styles?: string[];
+
+	/** Path to a browser JS/TS entry file to bundle/copy into out/assets/ext/. */
+	clientEntry?: string;
+
+	/** Emit extra files into outDir after build completes. */
+	buildEnd?(ctx: ExtensionBuildContext): void | Promise<void>;
+
+	/** Attach dev-server HTTP routes during `mr-md dev`, optionally returning a cleanup callback. */
+	configureServer?(
+		server: ExtensionDevServer,
+	):
+		| undefined
+		| void
+		| (() => void | Promise<void>)
+		| Promise<undefined | void | (() => void | Promise<void>)>;
+}
+
+/**
+ * Identity helper for authoring Mr. Markdown extensions with full TypeScript types.
+ */
+export function defineExtension(extension: MrmdExtension): MrmdExtension {
+	return {
+		apiVersion: MRMD_EXTENSION_API_VERSION,
+		...extension,
+	};
+}

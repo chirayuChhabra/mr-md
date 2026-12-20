@@ -128,7 +128,9 @@ export function renderPage(
 						: ""
 				}
       </header>
+      ${opts.extensionRegistry?.renderSlot("lessonHeader", { lesson, options: opts }) ?? ""}
       ${bodyHtml}
+      ${opts.extensionRegistry?.renderSlot("lessonFooter", { lesson, options: opts }) ?? ""}
       ${endNavHtml}
     </article>
 	`;
@@ -159,18 +161,32 @@ export function renderPage(
 	);
 	const docTelemetryPanelHtml = renderDocTelemetryPanel(telemetrySims);
 
-	return renderLayout(
-		lesson.meta.title,
-		lesson.meta.description,
-		navHtml,
-		contentHtml,
-		opts,
-		"",
-		topBarHtml,
-		breadcrumbsHtml,
-		false,
-		sidebarTitle,
-		docTelemetryButtonHtml,
-		docTelemetryPanelHtml,
-	);
+	const defaultRender = () =>
+		renderLayout(
+			lesson.meta.title,
+			lesson.meta.description,
+			navHtml,
+			contentHtml,
+			opts,
+			"",
+			topBarHtml,
+			breadcrumbsHtml,
+			false,
+			sidebarTitle,
+			docTelemetryButtonHtml,
+			docTelemetryPanelHtml,
+			{ lesson },
+		);
+
+	if (opts.extensionRegistry) {
+		return opts.extensionRegistry.renderLayout(
+			lesson,
+			navItems,
+			bodyHtml,
+			opts,
+			defaultRender,
+		);
+	}
+
+	return defaultRender();
 }

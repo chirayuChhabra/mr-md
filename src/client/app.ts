@@ -1,4 +1,9 @@
 import { bkIsPhone, bkWatchDevice } from "./device.js";
+import {
+	mountClientExtensions,
+	registerClientExtension,
+	unmountClientExtensions,
+} from "./extensions.js";
 import { bkInitInspectors } from "./inspector.js";
 import {
 	bkInitInteractiveFrames,
@@ -89,7 +94,14 @@ function initOnPageLoad(): void {
 	bkWireScrollProgress();
 	bkWireLastLessonTracking();
 	bkBroadcastTheme();
+	mountClientExtensions();
 }
+
+(window as unknown as Record<string, unknown>).MrMarkdown = {
+	registerExtension: registerClientExtension,
+	mountExtensions: mountClientExtensions,
+	unmountExtensions: unmountClientExtensions,
+};
 
 window.addEventListener("bk-dev-reload", (event) => {
 	const request = (

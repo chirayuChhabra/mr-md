@@ -104,6 +104,11 @@ const defaultThemeSettingsSchema = blogKitSettingsSchema.shape.theme
 		density: blogKitSettingsSchema.shape.density,
 		tone: blogKitSettingsSchema.shape.tone,
 	});
+export const extensionConfigEntrySchema = z.union([
+	z.string().trim().min(1),
+	z.tuple([z.string().trim().min(1), z.record(z.string(), z.unknown())]),
+]);
+
 export const mrmdConfigSchema = blogKitSettingsSchema
 	.extend({
 		$schema: z.string().optional(),
@@ -118,6 +123,8 @@ export const mrmdConfigSchema = blogKitSettingsSchema
 		title: z.string().min(1).optional(),
 		description: z.string().optional(),
 		lessons: z.array(lessonEntrySchema).min(1).optional(),
+		extensions: z.array(extensionConfigEntrySchema).optional(),
+		autoDiscoverExtensions: z.boolean().optional(),
 	})
 	.superRefine((config, context) => {
 		for (const section of ["content", "code", "simulation"] as const) {
