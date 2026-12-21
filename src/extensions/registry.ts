@@ -163,11 +163,7 @@ export class ExtensionRegistry {
 					this.builtinBlockNames.add(blockName);
 				}
 				const existing = this.blockHandlers.get(blockName);
-				if (
-					existing &&
-					!this.builtinBlockNames.has(blockName) &&
-					existing.owner !== trimmedName
-				) {
+				if (existing && existing.owner !== trimmedName) {
 					logger.warn(
 						`Block "${blockName}" from extension "${existing.owner}" is overridden by "${trimmedName}"`,
 					);

@@ -2210,4 +2210,45 @@ after
 			),
 		).toThrow(/Extension "bad-hook-ext" failed in markdown: boom in preprocess/);
 	});
+
+	test("handles escaped quotes in tag attributes and deduplicates object extensions in extra", async () => {
+		const { parseLesson } = await import("../src/parser/mdx.js");
+		const { loadExtensionRegistry } = await import(
+			"../src/extensions/loader.js"
+		);
+		const { defaultExtensions } = await import("../src/stdlib/index.js");
+		const parsed = parseLesson(
+			`---\ntitle: Escaped\n---\n\n<demo-card label="a \\"quoted\\" value" alt='it\\'s ok'>body</demo-card>\n`,
+		);
+		const extBlock = parsed.blocks.find((b) => b.type === "extension");
+		expect(extBlock).toBeDefined();
+		if (extBlock && extBlock.type === "extension") {
+			expect(extBlock.props.label).toBe('a "quoted" value');
+			expect(extBlock.props.alt).toBe("it's ok");
+		}
+
+		const firstObj = defineExtension({
+			name: "dup-obj",
+			blocks: {
+				"dup-tag": { render: () => ({ html: "<div>v1</div>" }) },
+			},
+		});
+		const secondObj = defineExtension({
+			name: "dup-obj",
+			blocks: {
+				"dup-tag": { render: () => ({ html: "<div>v2</div>" }) },
+			},
+		});
+		const reg = await loadExtensionRegistry({
+			projectRoot: tempRoot,
+			builtins: defaultExtensions,
+			extra: [firstObj, secondObj],
+		});
+		const rendered = reg.renderBlock(
+			{ type: "extension", name: "dup-tag", props: {}, body: "" },
+			0,
+			{ extensionRegistry: reg },
+		);
+		expect(rendered?.html).toBe("<div>v2</div>");
+	});
 });

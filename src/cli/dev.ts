@@ -309,11 +309,18 @@ export async function runDev(args: string[]) {
 					singleFileSlug = result.slug;
 				}
 			}
-			extRoutes = [];
-			await runExtCleanups();
 			const configured = await configureExtensionRoutes(registry, projectRoot);
+			const previousCleanups = extCleanups;
 			extRoutes = configured.routes;
 			extCleanups = configured.cleanups;
+			for (const cleanup of previousCleanups) {
+				try {
+					await cleanup();
+				} catch (err: unknown) {
+					const msg = err instanceof Error ? err.message : String(err);
+					logger.warn(`Extension server cleanup failed: ${msg}`);
+				}
+			}
 			syncExtensionWatchers(registry);
 			logger.succeedSpinner(
 				`Build successful for ${path.relative(process.cwd(), targetPath) || path.basename(targetPath)}.`,
@@ -547,7 +554,8 @@ export async function runDev(args: string[]) {
 					let text = await file.text();
 
 					const script = `<script>
-						const ws = new WebSocket(\`ws://\${location.host}/\`);
+						const wsProtocol = location.protocol === "https:" ? "wss" : "ws";
+						const ws = new WebSocket(\`\${wsProtocol}://\${location.host}/\`);
 							let reloadVersion = 0;
 						ws.onmessage = async (e) => { 
 								const version = ++reloadVersion;

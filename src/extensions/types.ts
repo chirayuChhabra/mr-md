@@ -142,7 +142,12 @@ export interface MrmdExtension {
 		ctx: { options: BuildOptions },
 	): Chapter | undefined | Promise<Chapter | undefined>;
 
-	/** Inject HTML into named page slots. */
+	/**
+	 * Inject HTML into named page slots.
+	 * During SPA navigation, `topBar`, `lessonHeader`, and `lessonFooter` are
+	 * replaced per lesson; `head`, `sidebarTop`, `sidebarBottom`, and `bodyEnd`
+	 * persist until a full page reload.
+	 */
 	slots?: Partial<
 		Record<
 			ExtensionSlotName,

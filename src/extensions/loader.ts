@@ -267,6 +267,14 @@ export async function loadExtensionRegistry(
 				return;
 			}
 			entryIndexByKey.set(key, entries.length);
+		} else if (isExtensionObject(entry)) {
+			const key = `obj:${entry.name.trim()}`;
+			const existingIdx = entryIndexByKey.get(key);
+			if (existingIdx !== undefined) {
+				if (override) entries[existingIdx] = entry;
+				return;
+			}
+			entryIndexByKey.set(key, entries.length);
 		}
 		entries.push(entry);
 	};

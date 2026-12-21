@@ -37,7 +37,17 @@ function mountElement(
 	}
 	try {
 		const cleanup = lifecycle.mount?.(el, props);
-		if (typeof cleanup === "function") {
+		if (typeof cleanup === "function" && lifecycle.unmount) {
+			const unmountFn = lifecycle.unmount.bind(lifecycle);
+			mountedCleanups.set(el, () => {
+				try {
+					cleanup();
+				} catch (error) {
+					console.error("Extension cleanup failed:", error);
+				}
+				unmountFn(el);
+			});
+		} else if (typeof cleanup === "function") {
 			mountedCleanups.set(el, cleanup);
 		} else if (lifecycle.unmount) {
 			mountedCleanups.set(el, () => lifecycle.unmount?.(el));
