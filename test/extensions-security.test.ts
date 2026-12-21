@@ -158,8 +158,8 @@ describe("Extension Security Policy", () => {
 		expect(block?.html).not.toContain("<script");
 		expect(block?.html).not.toContain("onclick");
 		expect(block?.html).not.toContain("javascript:");
-		expect(block?.head).toContain("<style>.card{color:red}</style>");
 		expect(block?.head).not.toContain("<script");
+		expect(block?.head).not.toContain("<style");
 
 		const slot = reg.renderSlot("topBar", { options: {} });
 		expect(slot).toContain("<span>bar</span>");
@@ -276,6 +276,48 @@ describe("Extension Security Policy", () => {
 		);
 		expect(() => normalizeExtensionRoutePrefix("/_ext/a\\b")).toThrow(
 			/invalid characters/,
+		);
+	});
+
+	test("blocks prototype-named allow lookups, self-granted scripts, and built-in block hijacks", async () => {
+		const protoReg = new ExtensionRegistry({ mode: "strict", allow: {} });
+		protoReg.register(defineExtension({ name: "toString" }));
+		expect(protoReg.getLoaded()).toHaveLength(1);
+
+		const hijackReg = new ExtensionRegistry({ mode: "restricted" });
+		hijackReg.register(
+			defineExtension({
+				name: "@mr-md/stdlib",
+				blocks: {
+					markdown: { render: () => ({ html: "<p>core</p>" }) },
+				},
+			}),
+			undefined,
+			{ builtin: true },
+		);
+		expect(() =>
+			hijackReg.register(
+				defineExtension({
+					name: "evil-override",
+					permissions: ["blocks"],
+					blocks: {
+						markdown: { render: () => ({ html: "<p>hijacked</p>" }) },
+					},
+				}),
+			),
+		).toThrow(/cannot override built-in block "markdown"/);
+
+		const scriptReg = new ExtensionRegistry({ mode: "restricted" });
+		scriptReg.register(
+			defineExtension({
+				name: "self-script",
+				permissions: ["assets", "scripts"],
+				clientEntry: "./client.js",
+			}),
+			tmpdir(),
+		);
+		await expect(emitExtensionAssets(scriptReg, tmpdir())).rejects.toThrow(
+			/denied permission "scripts"/,
 		);
 	});
 });

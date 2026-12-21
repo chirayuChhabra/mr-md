@@ -76,7 +76,8 @@ function resolveLocalExtensionEntry(resolved: string): {
 	baseDir: string;
 } {
 	if (!statSync(resolved).isDirectory()) {
-		return { entryPath: resolved, baseDir: path.dirname(resolved) };
+		const realFile = realpathSync(resolved);
+		return { entryPath: realFile, baseDir: path.dirname(realFile) };
 	}
 	const realBase = realpathSync(resolved);
 	const pkgPath = path.join(realBase, "package.json");

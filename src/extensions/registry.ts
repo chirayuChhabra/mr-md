@@ -139,6 +139,9 @@ export class ExtensionRegistry {
 		extension: MrmdExtension,
 		{ builtin = false }: { builtin?: boolean } = {},
 	): string {
+		if (typeof extension.name !== "string") {
+			throw new Error("Extension name must be a non-empty string");
+		}
 		const trimmedName = extension.name.trim();
 		if (!trimmedName) {
 			throw new Error("Extension name must be a non-empty string");
@@ -193,6 +196,22 @@ export class ExtensionRegistry {
 					this.builtinBlockNames.add(blockName);
 				}
 				const existing = this.blockHandlers.get(blockName);
+				if (
+					!options.builtin &&
+					this.builtinBlockNames.has(blockName) &&
+					this.securityPolicy?.mode !== "trusted"
+				) {
+					const allowed =
+						this.securityPolicy?.allow &&
+						Object.hasOwn(this.securityPolicy.allow, trimmedName)
+							? this.securityPolicy.allow[trimmedName]
+							: [];
+					if (!allowed.includes("blocks")) {
+						throw new Error(
+							`Extension "${trimmedName}" cannot override built-in block "${blockName}" without explicit approval in extensionSecurity.allow["${trimmedName}"] (or mode: "trusted")`,
+						);
+					}
+				}
 				if (existing && existing.owner !== trimmedName) {
 					logger.warn(
 						`Block "${blockName}" from extension "${existing.owner}" is overridden by "${trimmedName}"`,

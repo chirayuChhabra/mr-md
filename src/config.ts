@@ -117,6 +117,7 @@ export const extensionPermissionSchema = z.enum([
 	"layout",
 	"html",
 	"assets",
+	"scripts",
 	"build",
 	"server",
 	"rawHtml",

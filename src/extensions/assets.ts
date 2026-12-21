@@ -85,13 +85,24 @@ export async function emitExtensionAssets(
 		const hasStyles = Boolean(extension.styles?.length);
 		const hasClient = Boolean(extension.clientEntry);
 		if (!hasStyles && !hasClient) continue;
-		assertPermission(
-			extension,
-			"assets",
-			"styles/clientEntry",
-			registry.getSecurityPolicy(),
-			builtin,
-		);
+		if (hasStyles) {
+			assertPermission(
+				extension,
+				"assets",
+				"styles",
+				registry.getSecurityPolicy(),
+				builtin,
+			);
+		}
+		if (hasClient) {
+			assertPermission(
+				extension,
+				"scripts",
+				"clientEntry",
+				registry.getSecurityPolicy(),
+				builtin,
+			);
+		}
 		if (!baseDir) {
 			logger.warn(
 				`Extension "${extension.name}" declares styles/clientEntry without a baseDir; skipping asset emission.`,
@@ -184,6 +195,9 @@ export async function emitExtensionAssets(
 						) => void;
 					}) {
 						build.onResolve({ filter: /.*/ }, (args) => {
+							if (args.path.toLowerCase().startsWith("file:")) {
+								rejectEscape(args.path);
+							}
 							if (!args.path.startsWith(".") && !path.isAbsolute(args.path)) {
 								return undefined;
 							}

@@ -305,18 +305,13 @@ export async function runDev(args: string[]) {
 					singleFileSlug = result.slug;
 				}
 			}
+			// Clean up previous server routes/resources before configuring the new instance
+			// so port-binding or lock-holding extensions do not collide with themselves.
+			extRoutes = [];
+			await runExtCleanups();
 			const configured = await configureExtensionRoutes(registry, projectRoot);
-			const previousCleanups = extCleanups;
 			extRoutes = configured.routes;
 			extCleanups = configured.cleanups;
-			for (const cleanup of previousCleanups) {
-				try {
-					await cleanup();
-				} catch (err: unknown) {
-					const msg = err instanceof Error ? err.message : String(err);
-					logger.warn(`Extension server cleanup failed: ${msg}`);
-				}
-			}
 			syncExtensionWatchers(registry);
 			logger.succeedSpinner(
 				`Build successful for ${path.relative(process.cwd(), targetPath) || path.basename(targetPath)}.`,
@@ -479,6 +474,13 @@ export async function runDev(args: string[]) {
 		try {
 			decodedPath = decodeURIComponent(url.pathname);
 		} catch {
+			return new Response("Bad Request", { status: 400 });
+		}
+		if (
+			decodedPath.includes("\0") ||
+			decodedPath.includes("\\") ||
+			decodedPath.split("/").some((seg) => seg === "..")
+		) {
 			return new Response("Bad Request", { status: 400 });
 		}
 

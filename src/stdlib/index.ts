@@ -45,6 +45,7 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "section" }>,
 					ctx.index,
 					ctx.options,
+					ctx.lesson,
 				),
 		},
 		important: {

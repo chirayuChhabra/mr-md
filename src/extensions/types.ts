@@ -12,6 +12,7 @@ export const EXTENSION_PERMISSIONS = [
 	"layout",
 	"html",
 	"assets",
+	"scripts",
 	"build",
 	"server",
 	"rawHtml",
@@ -26,6 +27,7 @@ export type ExtensionPermission = (typeof EXTENSION_PERMISSIONS)[number];
  */
 export const PRIVILEGED_EXTENSION_PERMISSIONS = [
 	"rawHtml",
+	"scripts",
 	"server",
 	"build",
 	"html",

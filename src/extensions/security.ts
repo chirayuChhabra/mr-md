@@ -84,7 +84,11 @@ export function resolveEffectivePermissions(
 	if (mode === "trusted") return "all";
 
 	const effective = new Set<ExtensionPermission>();
-	const allowList = policy?.allow?.[extension.name.trim()] ?? [];
+	const name = extension.name.trim();
+	const allowList =
+		policy?.allow && Object.hasOwn(policy.allow, name)
+			? (policy.allow[name] ?? [])
+			: [];
 
 	if (mode === "restricted") {
 		for (const perm of extension.permissions ?? []) {
@@ -156,19 +160,19 @@ export function sanitizeExtensionHtml(html: string): string {
 }
 
 export function sanitizeExtensionHeadHtml(html: string): string {
-	// FORCE_BODY prevents DOMPurify from dropping leading <style>/<link> nodes in fragment mode.
+	// Without rawHtml permission, disallow <style>/<link> to prevent CSS exfiltration or UI redressing.
 	return DOMPurify.sanitize(html, {
 		...EXT_DOM_PURIFY_CONFIG,
-		FORCE_BODY: true,
-		ADD_TAGS: [...EXT_DOM_PURIFY_CONFIG.ADD_TAGS, "style", "link"],
-		ADD_ATTR: [
-			...EXT_DOM_PURIFY_CONFIG.ADD_ATTR,
-			"href",
-			"media",
-			"type",
-			"as",
+		FORBID_TAGS: [
+			"script",
+			"style",
+			"link",
+			"iframe",
+			"object",
+			"embed",
+			"base",
+			"meta",
 		],
-		FORBID_TAGS: ["script", "iframe", "object", "embed", "base", "meta"],
 	});
 }
 
