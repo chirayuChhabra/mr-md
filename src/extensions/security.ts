@@ -5,9 +5,13 @@ import {
 	type ExtensionSecurityMode,
 	type ExtensionSecurityPolicy,
 	type MrmdExtension,
+	PRIVILEGED_EXTENSION_PERMISSIONS,
 } from "./types.js";
 
 const VALID_PERMISSIONS = new Set<string>(EXTENSION_PERMISSIONS);
+const PRIVILEGED_PERMISSIONS = new Set<string>(
+	PRIVILEGED_EXTENSION_PERMISSIONS,
+);
 
 const EXT_DOM_PURIFY_CONFIG = {
 	USE_PROFILES: { html: true, mathMl: true, svg: true },
@@ -58,7 +62,7 @@ const EXT_DOM_PURIFY_CONFIG = {
 export function getSecurityMode(
 	policy?: ExtensionSecurityPolicy,
 ): ExtensionSecurityMode {
-	return policy?.mode ?? "trusted";
+	return policy?.mode ?? "restricted";
 }
 
 export function validateDeclaredPermissions(extension: MrmdExtension): void {
@@ -84,10 +88,12 @@ export function resolveEffectivePermissions(
 
 	if (mode === "restricted") {
 		for (const perm of extension.permissions ?? []) {
-			effective.add(perm);
+			if (!PRIVILEGED_PERMISSIONS.has(perm)) {
+				effective.add(perm);
+			}
 		}
 	}
-	// In both "restricted" and "strict", explicit config allow-lists grant capabilities.
+	// Explicit config allow-lists grant both standard and privileged capabilities.
 	// In "strict", config allow-lists are the sole source of truth (deny-by-default).
 	for (const perm of allowList) {
 		effective.add(perm);
@@ -127,8 +133,12 @@ export function assertPermission(
 ): void {
 	if (hasPermission(extension, permission, policy, builtin)) return;
 	const mode = getSecurityMode(policy);
+	const hint =
+		mode === "restricted" && PRIVILEGED_PERMISSIONS.has(permission)
+			? ` Add it to extensionSecurity.allow["${extension.name}"] or set extensionSecurity.mode to "trusted".`
+			: ` Declare "${permission}" in permissions, add it to extensionSecurity.allow["${extension.name}"], or set extensionSecurity.mode to "trusted".`;
 	throw new Error(
-		`Extension "${extension.name}" denied permission "${permission}" for ${hook} (security mode: ${mode})`,
+		`Extension "${extension.name}" denied permission "${permission}" for ${hook} (security mode: ${mode}).${hint}`,
 	);
 }
 

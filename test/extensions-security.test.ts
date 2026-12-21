@@ -37,8 +37,57 @@ describe("Extension Security Policy", () => {
 		).toBe(false);
 	});
 
-	test("trusted mode (default) preserves full privileges and raw HTML", async () => {
+	test("default mode is restricted: blocks privileged self-grants and sanitizes HTML", async () => {
 		const reg = new ExtensionRegistry();
+		reg.register(
+			defineExtension({
+				name: "self-claim-ext",
+				permissions: [
+					"blocks",
+					"slots",
+					"rawHtml",
+					"build",
+					"html",
+					"layout",
+					"server",
+				],
+				blocks: {
+					"raw-box": {
+						render: () => ({
+							html: '<div onclick="alert(1)"><script>window.x=1</script><span>ok</span></div>',
+						}),
+					},
+				},
+				slots: {
+					lessonFooter: () => '<script>/* footer */</script><span>hi</span>',
+				},
+				buildEnd: () => {},
+				transformHtml: (html) => html,
+				configureServer: () => {},
+			}),
+		);
+		const block = reg.renderBlock(
+			{ type: "extension", name: "raw-box", props: {}, body: "" },
+			0,
+			{ extensionRegistry: reg },
+		);
+		expect(block?.html).toBe("<div><span>ok</span></div>");
+		expect(reg.renderSlot("lessonFooter", { options: {} })).toBe(
+			"<span>hi</span>",
+		);
+		await expect(
+			reg.buildEnd({ outDir: "/tmp", projectRoot: "/tmp", options: {} }),
+		).rejects.toThrow(/denied permission "build"/);
+		await expect(
+			reg.transformHtml("<p>hi</p>", { options: {} }),
+		).rejects.toThrow(/denied permission "html"/);
+		await expect(
+			reg.configureServer({ use: () => {}, projectRoot: "/tmp" }),
+		).rejects.toThrow(/denied permission "server"/);
+	});
+
+	test("trusted mode (explicit opt-in) preserves full privileges and raw HTML", async () => {
+		const reg = new ExtensionRegistry({ mode: "trusted" });
 		reg.register(
 			defineExtension({
 				name: "trusted-ext",

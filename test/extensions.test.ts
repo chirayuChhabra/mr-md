@@ -38,7 +38,7 @@ describe("Modular Extension System", () => {
 		);
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({ autoDiscoverExtensions: true }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, autoDiscoverExtensions: true }),
 		);
 
 		writeFileSync(
@@ -196,7 +196,7 @@ Hello from directive
 
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({
+			JSON.stringify({ extensionSecurity: { mode: "trusted" },
 				extensions: ["./custom-theme.mjs"],
 			}),
 		);
@@ -253,7 +253,7 @@ Hello world!
 		);
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./sf-ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./sf-ext.mjs"] }),
 		);
 		const mdPath = path.join(projDir, "solo.md");
 		writeFileSync(
@@ -296,7 +296,7 @@ Hi
 		);
 		writeFileSync(
 			path.join(errProj, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./bad-ver.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./bad-ver.mjs"] }),
 		);
 		await expect(buildProjectAsync(errProj)).rejects.toThrow(/API v99/);
 
@@ -307,7 +307,7 @@ Hi
 		);
 		writeFileSync(
 			path.join(errProj, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./missing-style.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./missing-style.mjs"] }),
 		);
 		await expect(buildProjectAsync(errProj)).rejects.toThrow(/style not found/);
 
@@ -318,7 +318,7 @@ Hi
 		);
 		writeFileSync(
 			path.join(errProj, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./bad-export.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./bad-export.mjs"] }),
 		);
 		await expect(buildProjectAsync(errProj)).rejects.toThrow(
 			/must default-export an MrmdExtension/,
@@ -341,7 +341,7 @@ Hi
 		);
 		writeFileSync(
 			path.join(devProj, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./srv-ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./srv-ext.mjs"] }),
 		);
 		writeFileSync(
 			path.join(devProj, "01-home.md"),
@@ -431,7 +431,7 @@ Hello dev server
 
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./edge-ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./edge-ext.mjs"] }),
 		);
 
 		writeFileSync(
@@ -534,7 +534,7 @@ Keep this directive text
 		);
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./wrap-ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./wrap-ext.mjs"] }),
 		);
 		const mdPath = path.join(projDir, "page.md");
 		writeFileSync(
@@ -583,7 +583,7 @@ export default {
 		writeExt("v1");
 		writeFileSync(
 			path.join(devProj, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./hot-ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./hot-ext.mjs"] }),
 		);
 		writeFileSync(
 			path.join(devProj, "01-home.md"),
@@ -692,7 +692,7 @@ Hello
 
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({
+			JSON.stringify({ extensionSecurity: { mode: "trusted" },
 				title: "Hooks Course",
 				extensions: ["./ext-marimo.js", "./ext-wiki.js"],
 			}),
@@ -806,7 +806,7 @@ const regular = 1;
 			"../src/extensions/registry.js"
 		);
 		const { defaultExtensions } = await import("../src/stdlib/index.js");
-		const registry = new ExtensionRegistry();
+		const registry = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of [...defaultExtensions]) {
 			registry.register(ext, undefined, { builtin: true });
 		}
@@ -878,7 +878,7 @@ fn main() {}
 			path.join(extDir, "link.css"),
 		);
 
-		const traversalReg = new ExtensionRegistry();
+		const traversalReg = new ExtensionRegistry({ mode: "trusted" });
 		traversalReg.register(
 			defineExtension({ name: "trav-ext", styles: ["../outside/secret.css"] }),
 			extDir,
@@ -887,7 +887,7 @@ fn main() {}
 			emitExtensionAssets(traversalReg, path.join(sandbox, "out-1")),
 		).rejects.toThrow(/escapes extension directory/);
 
-		const symlinkReg = new ExtensionRegistry();
+		const symlinkReg = new ExtensionRegistry({ mode: "trusted" });
 		symlinkReg.register(
 			defineExtension({ name: "sym-ext", styles: ["link.css"] }),
 			extDir,
@@ -896,7 +896,7 @@ fn main() {}
 			emitExtensionAssets(symlinkReg, path.join(sandbox, "out-2")),
 		).rejects.toThrow(/escapes extension directory/);
 
-		const dirReg = new ExtensionRegistry();
+		const dirReg = new ExtensionRegistry({ mode: "trusted" });
 		dirReg.register(
 			defineExtension({ name: "dir-ext", styles: ["."] }),
 			extDir,
@@ -905,7 +905,7 @@ fn main() {}
 			emitExtensionAssets(dirReg, path.join(sandbox, "out-3")),
 		).rejects.toThrow(/escapes extension directory|must be a file/);
 
-		const collideReg = new ExtensionRegistry();
+		const collideReg = new ExtensionRegistry({ mode: "trusted" });
 		collideReg.register(
 			defineExtension({ name: "my/ext", styles: ["safe.css"] }),
 			extDir,
@@ -936,7 +936,7 @@ fn main() {}
 		);
 		const { mdInline } = await import("../src/renderer/markdown/sanitize.js");
 
-		const reg = new ExtensionRegistry();
+		const reg = new ExtensionRegistry({ mode: "trusted" });
 		expect(() => reg.register(defineExtension({ name: "   " }))).toThrow(
 			/non-empty/,
 		);
@@ -945,7 +945,7 @@ fn main() {}
 			/Duplicate extension name: "dup-ext"/,
 		);
 
-		const boomReg = new ExtensionRegistry();
+		const boomReg = new ExtensionRegistry({ mode: "trusted" });
 		boomReg.register(
 			defineExtension({
 				name: "boom-ext",
@@ -993,6 +993,7 @@ fn main() {}
 		const loaded = await loadExtensionRegistry({
 			projectRoot: dedupDir,
 			config: {
+				extensionSecurity: { mode: "trusted" },
 				extensions: [["./factory-ext.mjs", { mode: "prod" }], factoryPath],
 			},
 		});
@@ -1008,7 +1009,7 @@ fn main() {}
 		).rejects.toThrow(/Extension "factory-ext" failed in setup: setup boom/);
 
 		// mdInline runs extension markdown() hooks
-		const inlineReg = new ExtensionRegistry();
+		const inlineReg = new ExtensionRegistry({ mode: "trusted" });
 		inlineReg.register(
 			defineExtension({
 				name: "inline-tag",
@@ -1047,7 +1048,7 @@ fn main() {}
 		);
 		const { defaultExtensions } = await import("../src/stdlib/index.js");
 
-		const reg = new ExtensionRegistry();
+		const reg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			reg.register(ext, undefined, { builtin: true });
 		}
@@ -1172,7 +1173,7 @@ export default {
 		);
 		writeFileSync(
 			path.join(devProj, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./life-ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./life-ext.mjs"] }),
 		);
 		writeFileSync(
 			path.join(devProj, "01-home.md"),
@@ -1226,7 +1227,7 @@ export default {
 		);
 		const reg = await loadExtensionRegistry({
 			projectRoot: projDir,
-			config: { extensions: ["./my-dir-ext"] },
+			config: { extensionSecurity: { mode: "trusted" }, extensions: ["./my-dir-ext"] },
 		});
 		expect(reg.hasBlock("box")).toBe(true);
 
@@ -1305,7 +1306,7 @@ real end
 		expect(defaultReg.getLoaded()).toHaveLength(0);
 
 		// 2. Built-in block names (<section>, :::note, <quiz>) are NOT hijacked
-		const stdReg = new ExtensionRegistry();
+		const stdReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			stdReg.register(ext, undefined, { builtin: true });
 		}
@@ -1332,7 +1333,7 @@ real end
 		);
 		writeFileSync(
 			path.join(chapAssetDir, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./ext.mjs"] }),
 		);
 		writeFileSync(
 			path.join(chapAssetDir, "l1.md"),
@@ -1388,6 +1389,7 @@ real end
 		const expReg = await loadExtensionRegistry({
 			projectRoot: loaderDir,
 			config: {
+				extensionSecurity: { mode: "trusted" },
 				extensions: ["./exp-ext", "./exp-ext/src/entry.mjs"],
 			},
 			extra: [["./exp-ext", { v: "extra" }]],
@@ -1411,7 +1413,7 @@ real end
 			path.join(leakExt, "entry.js"),
 			`import { SECRET } from "../secret.js"; console.log(SECRET);\n`,
 		);
-		const leakReg = new ExtensionRegistry();
+		const leakReg = new ExtensionRegistry({ mode: "trusted" });
 		leakReg.register(
 			defineExtension({ name: "leak-ext", clientEntry: "./entry.js" }),
 			leakExt,
@@ -1425,7 +1427,7 @@ real end
 			path.join(jsxExt, "widget.jsx"),
 			`import "./style.css"; console.log("ok");\n`,
 		);
-		const jsxReg = new ExtensionRegistry();
+		const jsxReg = new ExtensionRegistry({ mode: "trusted" });
 		jsxReg.register(
 			defineExtension({ name: "MyExt", clientEntry: "./widget.jsx" }),
 			jsxExt,
@@ -1449,7 +1451,7 @@ real end
 		expect(ids.some((id) => id !== "myext")).toBe(true);
 
 		// 6. mdInline wired in renderMedia + ctx.renderMarkdown merges navItems + data-bk-src guard
-		const inlineReg = new ExtensionRegistry();
+		const inlineReg = new ExtensionRegistry({ mode: "trusted" });
 		inlineReg.register(
 			defineExtension({
 				name: "inline-wiring-ext",
@@ -1517,7 +1519,7 @@ real end
 		expect(urlBlockHtml.html).not.toContain("data-bk-src");
 
 		// 7. Parser edge cases: comment/inline code inside tag, trailing text after </box>, indented :::, 4-colon fence, adjacent directives, null-proto attrs
-		const edgeReg = new ExtensionRegistry();
+		const edgeReg = new ExtensionRegistry({ mode: "trusted" });
 		edgeReg.register(
 			defineExtension({
 				name: "edge-syntax",
@@ -1611,7 +1613,7 @@ second
 			path.join(cssBundleDir, "entry.ts"),
 			`import "./other.css"; console.log("hi");\n`,
 		);
-		const cssReg = new ExtensionRegistry();
+		const cssReg = new ExtensionRegistry({ mode: "trusted" });
 		cssReg.register(
 			defineExtension({ name: "css-imp-ext", clientEntry: "./entry.ts" }),
 			cssBundleDir,
@@ -1649,7 +1651,7 @@ second
 			path.join(escExt, "pkg-entry.js"),
 			`import { S } from "./subpkg"; console.log(S);\n`,
 		);
-		const pkgEscReg = new ExtensionRegistry();
+		const pkgEscReg = new ExtensionRegistry({ mode: "trusted" });
 		pkgEscReg.register(
 			defineExtension({ name: "pkg-esc", clientEntry: "./pkg-entry.js" }),
 			escExt,
@@ -1668,7 +1670,7 @@ second
 			path.join(escExt, "tsx-entry.js"),
 			`import { T } from "./subtsx"; console.log(T);\n`,
 		);
-		const tsxEscReg = new ExtensionRegistry();
+		const tsxEscReg = new ExtensionRegistry({ mode: "trusted" });
 		tsxEscReg.register(
 			defineExtension({ name: "tsx-esc", clientEntry: "./tsx-entry.js" }),
 			escExt,
@@ -1680,7 +1682,7 @@ second
 		).rejects.toThrow(/escapes extension directory/);
 
 		// 3. Single-token tags with backticks/comments/tilde fences + nested distinct directives
-		const tagReg = new ExtensionRegistry();
+		const tagReg = new ExtensionRegistry({ mode: "trusted" });
 		tagReg.register(
 			defineExtension({
 				name: "tag-nested",
@@ -1728,7 +1730,7 @@ world
 		expect((nestedLesson.blocks[3] as { body: string }).body).toContain("world");
 
 		// 4. Duplicate heading IDs avoided when ctx.renderMarkdown() is called twice in one block
-		const multiMdReg = new ExtensionRegistry();
+		const multiMdReg = new ExtensionRegistry({ mode: "trusted" });
 		multiMdReg.register(
 			defineExtension({
 				name: "multi-md",
@@ -1811,7 +1813,7 @@ world
 			path.join(nameDir, "dup.js"),
 			"import './widget.css'; console.log('dup');\n",
 		);
-		const nameReg = new ExtensionRegistry();
+		const nameReg = new ExtensionRegistry({ mode: "trusted" });
 		nameReg.register(
 			defineExtension({ name: "ext-mjs", clientEntry: "./widget.mjs" }),
 			nameDir,
@@ -1849,7 +1851,7 @@ world
 		expect(new Set(dupStyles.map((a) => a.href)).size).toBe(dupStyles.length);
 
 		// 2. @mr-md/ prefix reserved and built-in override keeps hasSyntaxBlock false
-		const spoofReg = new ExtensionRegistry();
+		const spoofReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			spoofReg.register(ext, undefined, { builtin: true });
 		}
@@ -1902,7 +1904,7 @@ world
 		);
 		const nestedLoaded = await loadExtensionRegistry({
 			projectRoot: expDir,
-			config: { extensions: ["./nested"] },
+			config: { extensionSecurity: { mode: "trusted" }, extensions: ["./nested"] },
 		});
 		expect(nestedLoaded.getLoaded()).toHaveLength(1);
 
@@ -1925,7 +1927,7 @@ world
 		).rejects.toThrow(/no index file or main entry/);
 
 		// 5. Cross-block heading IDs stay unique + markdown() error blames owning extension
-		const idReg = new ExtensionRegistry();
+		const idReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			idReg.register(ext, undefined, { builtin: true });
 		}
@@ -1953,7 +1955,7 @@ world
 		expect(r1?.html).toContain('id="bk-summary-0"');
 		expect(r2?.html).toContain('id="bk-summary-1"');
 
-		const throwMdReg = new ExtensionRegistry();
+		const throwMdReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			throwMdReg.register(ext, undefined, { builtin: true });
 		}
@@ -1980,7 +1982,7 @@ world
 		).toThrow(/Extension "throw-md" failed in markdown: boom in marked renderer/);
 
 		// 6. Parser: </card> inside nested attr, trailing text after single-token tag, inline triple backticks
-		const cardReg = new ExtensionRegistry();
+		const cardReg = new ExtensionRegistry({ mode: "trusted" });
 		cardReg.register(
 			defineExtension({
 				name: "card-ext",
@@ -2042,7 +2044,7 @@ after
 		expect(proseRes.html).not.toContain("data-bk-src");
 
 		// 8. columns code block runs extension markdown() code renderer
-		const colReg = new ExtensionRegistry();
+		const colReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			colReg.register(ext, undefined, { builtin: true });
 		}
@@ -2092,7 +2094,7 @@ after
 		).not.toThrow();
 
 		// Extension block matching a built-in name never dispatches to built-in AST renderer
-		const guardReg = new ExtensionRegistry();
+		const guardReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			guardReg.register(ext, undefined, { builtin: true });
 		}
@@ -2123,7 +2125,7 @@ after
 			path.join(nmExt, "entry.js"),
 			`import { X } from "sneaky.js"; console.log(X);\n`,
 		);
-		const nmReg = new ExtensionRegistry();
+		const nmReg = new ExtensionRegistry({ mode: "trusted" });
 		nmReg.register(
 			defineExtension({ name: "nm-ext", clientEntry: "./entry.js" }),
 			nmExt,
@@ -2135,7 +2137,7 @@ after
 		).rejects.toThrow(/escapes extension directory/);
 
 		// 3. Heading IDs stay unique across top-level markdown, callouts, and ctx.renderMarkdown()
-		const sharedReg = new ExtensionRegistry();
+		const sharedReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			sharedReg.register(ext, undefined, { builtin: true });
 		}
@@ -2181,7 +2183,7 @@ after
 		expect(cHtml).toContain('id="bk-intro-2"');
 
 		// 4. hooks.preprocess error blames owning extension + trimmed name stored
-		const hookReg = new ExtensionRegistry();
+		const hookReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			hookReg.register(ext, undefined, { builtin: true });
 		}
@@ -2240,6 +2242,7 @@ after
 			},
 		});
 		const reg = await loadExtensionRegistry({
+			config: { extensionSecurity: { mode: "trusted" } },
 			projectRoot: tempRoot,
 			builtins: defaultExtensions,
 			extra: [firstObj, secondObj],

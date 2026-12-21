@@ -38,4 +38,5 @@ export {
 	type ExtensionSlotName,
 	MRMD_EXTENSION_API_VERSION,
 	type MrmdExtension,
+	PRIVILEGED_EXTENSION_PERMISSIONS,
 } from "./types.js";

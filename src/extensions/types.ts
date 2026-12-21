@@ -19,13 +19,29 @@ export const EXTENSION_PERMISSIONS = [
 
 export type ExtensionPermission = (typeof EXTENSION_PERMISSIONS)[number];
 
+/**
+ * High-impact capabilities that cannot be self-granted by an extension in
+ * "restricted" mode. They require explicit user approval in
+ * `extensionSecurity.allow[name]` (or `extensionSecurity.mode: "trusted"`).
+ */
+export const PRIVILEGED_EXTENSION_PERMISSIONS = [
+	"rawHtml",
+	"server",
+	"build",
+	"html",
+	"layout",
+] as const;
+
 export type ExtensionSecurityMode = "trusted" | "restricted" | "strict";
 
 export interface ExtensionSecurityPolicy {
 	/**
-	 * - "trusted" (default): full v1 privileges, raw HTML allowed unless allowRawHtml is false.
-	 * - "restricted": extensions must declare permissions (or receive them via `allow`); HTML is sanitized unless `rawHtml` is granted.
-	 * - "strict": deny-by-default; only permissions explicitly listed in `allow[name]` are granted, and HTML is sanitized unless `rawHtml` is granted.
+	 * - "restricted" (default): extensions must declare standard permissions
+	 *   (`parse`, `blocks`, `ast`, `slots`, `assets`); privileged permissions
+	 *   (`rawHtml`, `server`, `build`, `html`, `layout`) require explicit user
+	 *   approval in `allow[name]`. HTML is sanitized unless `rawHtml` is granted.
+	 * - "strict": deny-by-default; every permission must be listed in `allow[name]`.
+	 * - "trusted": explicit opt-in granting full privileges and raw HTML.
 	 */
 	mode?: ExtensionSecurityMode;
 	/** Explicit per-extension capability allow-list keyed by extension name. */

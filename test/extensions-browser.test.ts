@@ -61,7 +61,7 @@ window.MrMarkdown?.registerExtension("live-widget", {
 
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./ext.mjs"] }),
 		);
 
 		writeFileSync(
@@ -206,7 +206,7 @@ window.MrMarkdown?.registerExtension("void-widget", {
 
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./ext-a.mjs", "./ext-b.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./ext-a.mjs", "./ext-b.mjs"] }),
 		);
 
 		writeFileSync(
@@ -321,7 +321,7 @@ window.MrMarkdown.registerExtension("persist-badge", {
 
 		writeFileSync(
 			path.join(projDir, "mrmd.config.json"),
-			JSON.stringify({ extensions: ["./slot-ext.mjs"] }),
+			JSON.stringify({ extensionSecurity: { mode: "trusted" }, extensions: ["./slot-ext.mjs"] }),
 		);
 		writeFileSync(
 			path.join(projDir, "01-first.md"),
