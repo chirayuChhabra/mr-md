@@ -10,13 +10,27 @@ const clientExtensionRegistry = new Map<string, ClientExtensionLifecycle>();
 const mountedElements = new WeakSet<HTMLElement>();
 const mountedCleanups = new WeakMap<HTMLElement, () => void>();
 
+const UNSAFE_PROP_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function sanitizeParsedProps(
+	raw: Record<string, unknown>,
+): Record<string, unknown> {
+	const safe: Record<string, unknown> = Object.create(null);
+	for (const [key, value] of Object.entries(raw)) {
+		if (!UNSAFE_PROP_KEYS.has(key)) {
+			safe[key] = value;
+		}
+	}
+	return safe;
+}
+
 function mountElement(
 	el: HTMLElement,
 	lifecycle: ClientExtensionLifecycle,
 ): void {
 	if (mountedElements.has(el)) return;
 	mountedElements.add(el);
-	let props: Record<string, unknown> = {};
+	let props: Record<string, unknown> = Object.create(null);
 	const rawProps = el.getAttribute("data-mrmd-props");
 	if (rawProps) {
 		try {
@@ -26,13 +40,13 @@ function mountElement(
 				typeof parsed === "object" &&
 				!Array.isArray(parsed)
 			) {
-				props = parsed as Record<string, unknown>;
+				props = sanitizeParsedProps(parsed as Record<string, unknown>);
 			} else {
 				console.warn("Expected data-mrmd-props JSON to be an object");
 			}
 		} catch (error) {
 			console.warn("Invalid data-mrmd-props JSON:", error);
-			props = {};
+			props = Object.create(null);
 		}
 	}
 	try {

@@ -7,7 +7,18 @@ export {
 } from "./loader.js";
 export { ExtensionRegistry, type LoadedExtension } from "./registry.js";
 export {
+	assertPermission,
+	getSecurityMode,
+	hasPermission,
+	normalizeExtensionRoutePrefix,
+	resolveEffectivePermissions,
+	sanitizeExtensionHeadHtml,
+	sanitizeExtensionHtml,
+	shouldSanitizeExtensionHtml,
+} from "./security.js";
+export {
 	defineExtension,
+	EXTENSION_PERMISSIONS,
 	type ExtensionAsset,
 	type ExtensionBlockHandler,
 	type ExtensionBlockRenderContext,
@@ -19,6 +30,9 @@ export {
 	type ExtensionLayoutContext,
 	type ExtensionMarkdownContext,
 	type ExtensionParseContext,
+	type ExtensionPermission,
+	type ExtensionSecurityMode,
+	type ExtensionSecurityPolicy,
 	type ExtensionSetupContext,
 	type ExtensionSlotContext,
 	type ExtensionSlotName,

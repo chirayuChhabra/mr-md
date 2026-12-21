@@ -10,6 +10,7 @@ import {
 import path from "node:path";
 import { logger } from "../cli/logger.js";
 import type { ExtensionRegistry } from "./registry.js";
+import { assertPermission } from "./security.js";
 import type { ExtensionAsset } from "./types.js";
 
 function sanitizeExtId(name: string, usedIds: Set<string>): string {
@@ -80,10 +81,17 @@ export async function emitExtensionAssets(
 	const standalone = options.standalone === true;
 	const usedExtIds = new Set<string>();
 
-	for (const { extension, baseDir } of registry.getLoaded()) {
+	for (const { extension, baseDir, builtin } of registry.getLoaded()) {
 		const hasStyles = Boolean(extension.styles?.length);
 		const hasClient = Boolean(extension.clientEntry);
 		if (!hasStyles && !hasClient) continue;
+		assertPermission(
+			extension,
+			"assets",
+			"styles/clientEntry",
+			registry.getSecurityPolicy(),
+			builtin,
+		);
 		if (!baseDir) {
 			logger.warn(
 				`Extension "${extension.name}" declares styles/clientEntry without a baseDir; skipping asset emission.`,

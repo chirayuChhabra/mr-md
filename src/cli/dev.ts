@@ -237,14 +237,10 @@ export async function runDev(args: string[]) {
 					prefix: string,
 					handler: (req: Request) => Response | Promise<Response>,
 				) {
-					const withSlash = prefix.startsWith("/") ? prefix : `/${prefix}`;
-					const normalized =
-						withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
-					if (normalized === "/") {
-						throw new Error(
-							'Extension server route prefix cannot be "/" (use a scoped prefix such as "/_ext/my-ext")',
-						);
-					}
+					const {
+						normalizeExtensionRoutePrefix,
+					} = require("../extensions/security.js");
+					const normalized = normalizeExtensionRoutePrefix(prefix);
 					routes.push({ prefix: normalized, handler });
 				},
 				onClose(cleanup: ExtCleanup) {

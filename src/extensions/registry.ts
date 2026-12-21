@@ -4,12 +4,20 @@ import { renderMarkdown } from "../renderer/blocks/markdown.js";
 import type { NavItem } from "../renderer/utils.js";
 import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
 import {
+	assertPermission,
+	sanitizeExtensionHeadHtml,
+	sanitizeExtensionHtml,
+	shouldSanitizeExtensionHtml,
+	validateDeclaredPermissions,
+} from "./security.js";
+import {
 	type ExtensionBlockHandler,
 	type ExtensionBlockRenderResult,
 	type ExtensionBuildContext,
 	type ExtensionDevServer,
 	type ExtensionHtmlContext,
 	type ExtensionParseContext,
+	type ExtensionSecurityPolicy,
 	type ExtensionSlotContext,
 	type ExtensionSlotName,
 	MRMD_EXTENSION_API_VERSION,
@@ -20,6 +28,7 @@ export interface LoadedExtension {
 	extension: MrmdExtension;
 	/** Base directory on disk where this extension lives (for resolving styles/clientEntry). */
 	baseDir?: string;
+	builtin?: boolean;
 }
 
 function wrapExtensionError(
@@ -116,6 +125,15 @@ export class ExtensionRegistry {
 		{ value: number }
 	>();
 	private markdownParserCache = new WeakMap<BuildOptions, Marked>();
+	private readonly securityPolicy: ExtensionSecurityPolicy | undefined;
+
+	constructor(securityPolicy?: ExtensionSecurityPolicy) {
+		this.securityPolicy = securityPolicy;
+	}
+
+	getSecurityPolicy(): ExtensionSecurityPolicy | undefined {
+		return this.securityPolicy;
+	}
 
 	assertValidExtension(
 		extension: MrmdExtension,
@@ -139,6 +157,7 @@ export class ExtensionRegistry {
 				`Extension "${trimmedName}" targets API v${version}, expected v${MRMD_EXTENSION_API_VERSION}`,
 			);
 		}
+		validateDeclaredPermissions(extension);
 		return trimmedName;
 	}
 
@@ -148,17 +167,28 @@ export class ExtensionRegistry {
 		options: { builtin?: boolean } = {},
 	): void {
 		const trimmedName = this.assertValidExtension(extension, options);
+		const normalizedExt =
+			extension.name === trimmedName
+				? extension
+				: { ...extension, name: trimmedName };
 		this.extensionNames.add(trimmedName);
 		this.extensions.push({
-			extension:
-				extension.name === trimmedName
-					? extension
-					: { ...extension, name: trimmedName },
+			extension: normalizedExt,
 			baseDir,
+			builtin: options.builtin === true,
 		});
 		this.markdownParserCache = new WeakMap();
-		if (extension.blocks) {
-			for (const [blockName, handler] of Object.entries(extension.blocks)) {
+		if (normalizedExt.blocks) {
+			for (const [blockName, handler] of Object.entries(normalizedExt.blocks)) {
+				if (!options.builtin) {
+					assertPermission(
+						normalizedExt,
+						"blocks",
+						`blocks.${blockName}`,
+						this.securityPolicy,
+						false,
+					);
+				}
 				if (options.builtin) {
 					this.builtinBlockNames.add(blockName);
 				}
@@ -227,9 +257,16 @@ export class ExtensionRegistry {
 		ctx: ExtensionParseContext,
 	): Promise<string> {
 		let current = source;
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.beforeParse) continue;
 			try {
+				assertPermission(
+					extension,
+					"parse",
+					"beforeParse",
+					this.securityPolicy,
+					builtin,
+				);
 				const next = await extension.beforeParse(current, ctx);
 				if (typeof next === "string") current = next;
 			} catch (error) {
@@ -246,9 +283,16 @@ export class ExtensionRegistry {
 		const cached = this.markdownExtCache.get(markedInstance);
 		if (cached) return cached;
 		const collected: MarkedExtension[] = [];
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.markdown) continue;
 			try {
+				assertPermission(
+					extension,
+					"parse",
+					"markdown",
+					this.securityPolicy,
+					builtin,
+				);
 				const result = extension.markdown({ marked: markedInstance, options });
 				if (!result) continue;
 				if (Array.isArray(result)) {
@@ -295,10 +339,13 @@ export class ExtensionRegistry {
 		}
 		const entry = this.blockHandlers.get(key);
 		if (!entry) return undefined;
+		const ownerLoaded = this.extensions.find(
+			(loaded) => loaded.extension.name === entry.owner,
+		);
 		const nestedNavItems: NavItem[] = [];
 		const headingIdCounter = this.getHeadingCounter(options, lesson);
 		try {
-			const result = entry.handler.render(block, {
+			const rawResult = entry.handler.render(block, {
 				block,
 				index,
 				options,
@@ -316,6 +363,22 @@ export class ExtensionRegistry {
 					return rendered.html;
 				},
 			});
+			const sanitize =
+				ownerLoaded &&
+				shouldSanitizeExtensionHtml(
+					ownerLoaded.extension,
+					this.securityPolicy,
+					ownerLoaded.builtin,
+				);
+			const result = sanitize
+				? {
+						...rawResult,
+						html: sanitizeExtensionHtml(rawResult.html),
+						...(rawResult.head
+							? { head: sanitizeExtensionHeadHtml(rawResult.head) }
+							: {}),
+					}
+				: rawResult;
 			if (nestedNavItems.length > 0) {
 				const merged = [...(result.navItems ?? [])];
 				const seenIds = new Set(merged.map((item) => item.id));
@@ -338,9 +401,16 @@ export class ExtensionRegistry {
 		options: BuildOptions,
 	): Promise<Lesson> {
 		let current = lesson;
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.transformLesson) continue;
 			try {
+				assertPermission(
+					extension,
+					"ast",
+					"transformLesson",
+					this.securityPolicy,
+					builtin,
+				);
 				const next = await extension.transformLesson(current, { options });
 				if (next) current = next;
 			} catch (error) {
@@ -355,9 +425,16 @@ export class ExtensionRegistry {
 		options: BuildOptions,
 	): Promise<Chapter> {
 		let current = chapter;
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.transformChapter) continue;
 			try {
+				assertPermission(
+					extension,
+					"ast",
+					"transformChapter",
+					this.securityPolicy,
+					builtin,
+				);
 				const next = await extension.transformChapter(current, { options });
 				if (next) current = next;
 			} catch (error) {
@@ -369,12 +446,32 @@ export class ExtensionRegistry {
 
 	renderSlot(slot: ExtensionSlotName, ctx: ExtensionSlotContext): string {
 		const parts: string[] = [];
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			const fn = extension.slots?.[slot];
 			if (!fn) continue;
 			try {
+				assertPermission(
+					extension,
+					"slots",
+					`slots.${slot}`,
+					this.securityPolicy,
+					builtin,
+				);
 				const html = fn(ctx);
-				if (html) parts.push(html);
+				if (html) {
+					const sanitize = shouldSanitizeExtensionHtml(
+						extension,
+						this.securityPolicy,
+						builtin,
+					);
+					parts.push(
+						sanitize
+							? slot === "head"
+								? sanitizeExtensionHeadHtml(html)
+								: sanitizeExtensionHtml(html)
+							: html,
+					);
+				}
 			} catch (error) {
 				throw wrapExtensionError(extension.name, `slots.${slot}`, error);
 			}
@@ -390,13 +487,20 @@ export class ExtensionRegistry {
 		defaultRender: () => string,
 	): string {
 		let current = defaultRender;
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.layout) continue;
 			const prev = current;
 			const layoutFn = extension.layout.bind(extension);
 			const extName = extension.name;
 			current = () => {
 				try {
+					assertPermission(
+						extension,
+						"layout",
+						"layout",
+						this.securityPolicy,
+						builtin,
+					);
 					return layoutFn({
 						lesson,
 						navItems,
@@ -418,13 +522,20 @@ export class ExtensionRegistry {
 		defaultRender: () => string,
 	): string {
 		let current = defaultRender;
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.chapterLayout) continue;
 			const prev = current;
 			const layoutFn = extension.chapterLayout.bind(extension);
 			const extName = extension.name;
 			current = () => {
 				try {
+					assertPermission(
+						extension,
+						"layout",
+						"chapterLayout",
+						this.securityPolicy,
+						builtin,
+					);
 					return layoutFn({
 						chapter,
 						options,
@@ -443,9 +554,16 @@ export class ExtensionRegistry {
 		ctx: ExtensionHtmlContext,
 	): Promise<string> {
 		let current = html;
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.transformHtml) continue;
 			try {
+				assertPermission(
+					extension,
+					"html",
+					"transformHtml",
+					this.securityPolicy,
+					builtin,
+				);
 				current = await extension.transformHtml(current, ctx);
 			} catch (error) {
 				throw wrapExtensionError(extension.name, "transformHtml", error);
@@ -455,9 +573,16 @@ export class ExtensionRegistry {
 	}
 
 	async buildEnd(ctx: ExtensionBuildContext): Promise<void> {
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.buildEnd) continue;
 			try {
+				assertPermission(
+					extension,
+					"build",
+					"buildEnd",
+					this.securityPolicy,
+					builtin,
+				);
 				await extension.buildEnd(ctx);
 			} catch (error) {
 				throw wrapExtensionError(extension.name, "buildEnd", error);
@@ -466,9 +591,16 @@ export class ExtensionRegistry {
 	}
 
 	async configureServer(server: ExtensionDevServer): Promise<void> {
-		for (const { extension } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.configureServer) continue;
 			try {
+				assertPermission(
+					extension,
+					"server",
+					"configureServer",
+					this.securityPolicy,
+					builtin,
+				);
 				const cleanup = await extension.configureServer(server);
 				if (typeof cleanup === "function") {
 					server.onClose?.(cleanup);

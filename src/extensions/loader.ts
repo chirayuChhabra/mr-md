@@ -245,7 +245,7 @@ let cacheBustSeq = 0;
 export async function loadExtensionRegistry(
 	opts: LoadExtensionsOptions,
 ): Promise<ExtensionRegistry> {
-	const registry = new ExtensionRegistry();
+	const registry = new ExtensionRegistry(opts.config?.extensionSecurity);
 	const projectRoot = path.resolve(opts.projectRoot);
 
 	for (const builtin of opts.builtins ?? []) {

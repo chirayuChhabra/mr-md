@@ -109,6 +109,29 @@ export const extensionConfigEntrySchema = z.union([
 	z.tuple([z.string().trim().min(1), z.record(z.string(), z.unknown())]),
 ]);
 
+export const extensionPermissionSchema = z.enum([
+	"parse",
+	"blocks",
+	"ast",
+	"slots",
+	"layout",
+	"html",
+	"assets",
+	"build",
+	"server",
+	"rawHtml",
+]);
+
+export const extensionSecurityPolicySchema = z
+	.object({
+		mode: z.enum(["trusted", "restricted", "strict"]).optional(),
+		allow: z
+			.record(z.string().min(1), z.array(extensionPermissionSchema))
+			.optional(),
+		allowRawHtml: z.boolean().optional(),
+	})
+	.strict();
+
 export const mrmdConfigSchema = blogKitSettingsSchema
 	.extend({
 		$schema: z.string().optional(),
@@ -125,6 +148,7 @@ export const mrmdConfigSchema = blogKitSettingsSchema
 		lessons: z.array(lessonEntrySchema).min(1).optional(),
 		extensions: z.array(extensionConfigEntrySchema).optional(),
 		autoDiscoverExtensions: z.boolean().optional(),
+		extensionSecurity: extensionSecurityPolicySchema.optional(),
 	})
 	.superRefine((config, context) => {
 		for (const section of ["content", "code", "simulation"] as const) {

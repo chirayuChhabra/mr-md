@@ -4,6 +4,36 @@ import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
 
 export const MRMD_EXTENSION_API_VERSION = 1 as const;
 
+export const EXTENSION_PERMISSIONS = [
+	"parse",
+	"blocks",
+	"ast",
+	"slots",
+	"layout",
+	"html",
+	"assets",
+	"build",
+	"server",
+	"rawHtml",
+] as const;
+
+export type ExtensionPermission = (typeof EXTENSION_PERMISSIONS)[number];
+
+export type ExtensionSecurityMode = "trusted" | "restricted" | "strict";
+
+export interface ExtensionSecurityPolicy {
+	/**
+	 * - "trusted" (default): full v1 privileges, raw HTML allowed unless allowRawHtml is false.
+	 * - "restricted": extensions must declare permissions (or receive them via `allow`); HTML is sanitized unless `rawHtml` is granted.
+	 * - "strict": deny-by-default; only permissions explicitly listed in `allow[name]` are granted, and HTML is sanitized unless `rawHtml` is granted.
+	 */
+	mode?: ExtensionSecurityMode;
+	/** Explicit per-extension capability allow-list keyed by extension name. */
+	allow?: Record<string, ExtensionPermission[]>;
+	/** Global override for raw HTML output. Set false to force DOMPurify sanitization across non-builtin extensions. */
+	allowRawHtml?: boolean;
+}
+
 export type ExtensionSlotName =
 	| "head"
 	| "topBar"
@@ -108,6 +138,8 @@ export interface ExtensionMarkdownContext {
 export interface MrmdExtension {
 	readonly name: string;
 	readonly apiVersion?: typeof MRMD_EXTENSION_API_VERSION;
+	/** Optional declared capabilities enforced when `extensionSecurity.mode` is "restricted". */
+	readonly permissions?: readonly ExtensionPermission[];
 
 	/** Optional async initialization called when the extension is loaded (including each dev rebuild). */
 	setup?(ctx: ExtensionSetupContext): void | Promise<void>;
