@@ -478,6 +478,13 @@ html[data-ui="playful"] .bk-topbar-sidebar-toggle:focus {
 }
 
 /* --- Built-in Right-Side Extension Bar --- */
+/* Offset left side symmetrically on desktop so centered prose stays on the exact same axis as pages without an extension bar. */
+@media (min-width: 1025px) {
+	.bk-body:has(> .bk-ext-bar) > .bk-main {
+		padding-left: 44px;
+		box-sizing: border-box;
+	}
+}
 .bk-ext-bar {
 	width: 44px;
 	flex: 0 0 44px;
