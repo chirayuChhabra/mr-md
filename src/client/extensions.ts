@@ -20,8 +20,18 @@ function mountElement(
 	const rawProps = el.getAttribute("data-mrmd-props");
 	if (rawProps) {
 		try {
-			props = JSON.parse(rawProps) as Record<string, unknown>;
-		} catch {
+			const parsed: unknown = JSON.parse(rawProps);
+			if (
+				parsed !== null &&
+				typeof parsed === "object" &&
+				!Array.isArray(parsed)
+			) {
+				props = parsed as Record<string, unknown>;
+			} else {
+				console.warn("Expected data-mrmd-props JSON to be an object");
+			}
+		} catch (error) {
+			console.warn("Invalid data-mrmd-props JSON:", error);
 			props = {};
 		}
 	}
@@ -37,14 +47,29 @@ function mountElement(
 	}
 }
 
+function unmountElement(el: HTMLElement): void {
+	mountedElements.delete(el);
+	const cleanup = mountedCleanups.get(el);
+	if (!cleanup) return;
+	mountedCleanups.delete(el);
+	try {
+		cleanup();
+	} catch (error) {
+		// Ensure one failing extension cleanup does not block others.
+		console.error("Extension cleanup failed:", error);
+	}
+}
+
 function mountExtensionByName(
 	name: string,
 	lifecycle: ClientExtensionLifecycle,
 	root: ParentNode = document,
 ): void {
-	const nodes = root.querySelectorAll<HTMLElement>(
-		`[data-mrmd-ext="${CSS.escape(name)}"]`,
-	);
+	const selector = `[data-mrmd-ext="${CSS.escape(name)}"]`;
+	if (root instanceof HTMLElement && root.matches(selector)) {
+		mountElement(root, lifecycle);
+	}
+	const nodes = root.querySelectorAll<HTMLElement>(selector);
 	for (const el of nodes) {
 		mountElement(el, lifecycle);
 	}
@@ -57,17 +82,12 @@ export function mountClientExtensions(root: ParentNode = document): void {
 }
 
 export function unmountClientExtensions(root: ParentNode = document): void {
+	if (root instanceof HTMLElement && root.hasAttribute("data-mrmd-ext")) {
+		unmountElement(root);
+	}
 	const nodes = root.querySelectorAll<HTMLElement>("[data-mrmd-ext]");
 	for (const el of nodes) {
-		mountedElements.delete(el);
-		const cleanup = mountedCleanups.get(el);
-		if (!cleanup) continue;
-		mountedCleanups.delete(el);
-		try {
-			cleanup();
-		} catch {
-			// Ensure one failing extension cleanup does not block others.
-		}
+		unmountElement(el);
 	}
 }
 
@@ -75,6 +95,12 @@ export function registerClientExtension(
 	name: string,
 	lifecycle: ClientExtensionLifecycle,
 ): void {
+	if (clientExtensionRegistry.has(name)) {
+		const selector = `[data-mrmd-ext="${CSS.escape(name)}"]`;
+		for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+			unmountElement(el);
+		}
+	}
 	clientExtensionRegistry.set(name, lifecycle);
 	mountExtensionByName(name, lifecycle, document);
 }
