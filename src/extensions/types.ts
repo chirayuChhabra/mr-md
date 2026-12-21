@@ -254,6 +254,42 @@ export interface MrmdExtension {
 		| Promise<undefined | void | (() => void | Promise<void>)>;
 }
 
+export interface ClientExtensionActionContext {
+	id: string;
+	button: HTMLButtonElement;
+	active: boolean;
+	setActive: (active: boolean) => void;
+}
+
+export interface ClientExtensionLifecycle {
+	mount?: (
+		el: HTMLElement,
+		props: Record<string, unknown>,
+	) => undefined | (() => void);
+	unmount?: (el: HTMLElement) => void;
+	onActivate?: (ctx: ClientExtensionActionContext) => void;
+}
+
+export interface MrMarkdownClientApi {
+	registerExtension: (
+		name: string,
+		lifecycle: ClientExtensionLifecycle,
+	) => void;
+	mountExtensions: (root?: ParentNode) => void;
+	unmountExtensions: (root?: ParentNode) => void;
+	setActivityActive: (
+		extensionName: string,
+		id: string,
+		active: boolean,
+	) => boolean;
+}
+
+declare global {
+	interface Window {
+		MrMarkdown?: MrMarkdownClientApi;
+	}
+}
+
 /**
  * Identity helper for authoring Mr. Markdown extensions with full TypeScript types.
  */

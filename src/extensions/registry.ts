@@ -500,12 +500,20 @@ export class ExtensionRegistry {
 					typeof item.label !== "string" ||
 					!item.label.trim()
 				) {
+					logger.warn(
+						`Ignoring invalid activityBar item from extension "${extension.name}" (non-empty "id" and "label" are required)`,
+					);
 					continue;
 				}
 				const id = item.id.trim();
 				const label = item.label.trim();
 				const key = `${extension.name}\0${id}`;
-				if (seen.has(key)) continue;
+				if (seen.has(key)) {
+					logger.warn(
+						`Duplicate activityBar item id "${id}" in extension "${extension.name}" ignored`,
+					);
+					continue;
+				}
 				seen.add(key);
 				resolved.push({
 					extensionName: extension.name,

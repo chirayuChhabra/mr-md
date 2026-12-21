@@ -14,6 +14,20 @@ export type ClientExtensionLifecycle = {
 	onActivate?: (ctx: ClientExtensionActionContext) => void;
 };
 
+export type MrMarkdownClientApi = {
+	registerExtension: (
+		name: string,
+		lifecycle: ClientExtensionLifecycle,
+	) => void;
+	mountExtensions: (root?: ParentNode) => void;
+	unmountExtensions: (root?: ParentNode) => void;
+	setActivityActive: (
+		extensionName: string,
+		id: string,
+		active: boolean,
+	) => boolean;
+};
+
 const clientExtensionRegistry = new Map<string, ClientExtensionLifecycle>();
 const mountedElements = new WeakSet<HTMLElement>();
 const mountedCleanups = new WeakMap<HTMLElement, () => void>();
@@ -147,6 +161,23 @@ function setExtensionBarButtonActive(
 	btn.setAttribute("data-active", value);
 }
 
+/**
+ * Sync an activity bar button's active state from outside `onActivate`
+ * (for example, keyboard shortcuts or closing a drawer/modal).
+ * Returns `true` if a matching button was found and updated.
+ */
+export function setExtensionActivityActive(
+	extensionName: string,
+	id: string,
+	active: boolean,
+): boolean {
+	const selector = `.bk-ext-bar-btn[data-mrmd-ext-action="${CSS.escape(extensionName)}"][data-mrmd-action-id="${CSS.escape(id)}"]`;
+	const btn = document.querySelector<HTMLButtonElement>(selector);
+	if (!btn) return false;
+	setExtensionBarButtonActive(btn, Boolean(active));
+	return true;
+}
+
 export function wireExtensionBar(): void {
 	if (extensionBarWired) return;
 	extensionBarWired = true;
@@ -160,7 +191,8 @@ export function wireExtensionBar(): void {
 		const extName = btn.getAttribute("data-mrmd-ext-action");
 		if (!extName) return;
 		const id = btn.getAttribute("data-mrmd-action-id") ?? "";
-		const nextActive = btn.getAttribute("aria-pressed") !== "true";
+		const prevActive = btn.getAttribute("aria-pressed") === "true";
+		const nextActive = !prevActive;
 		setExtensionBarButtonActive(btn, nextActive);
 		const lifecycle = clientExtensionRegistry.get(extName);
 		try {
@@ -172,6 +204,7 @@ export function wireExtensionBar(): void {
 					setExtensionBarButtonActive(btn, Boolean(active)),
 			});
 		} catch (error) {
+			setExtensionBarButtonActive(btn, prevActive);
 			console.error("Extension activation failed:", error);
 		}
 		btn.dispatchEvent(

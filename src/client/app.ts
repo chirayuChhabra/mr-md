@@ -2,6 +2,7 @@ import { bkIsPhone, bkWatchDevice } from "./device.js";
 import {
 	mountClientExtensions,
 	registerClientExtension,
+	setExtensionActivityActive,
 	unmountClientExtensions,
 	wireExtensionBar,
 } from "./extensions.js";
@@ -99,10 +100,11 @@ function initOnPageLoad(): void {
 	mountClientExtensions();
 }
 
-(window as unknown as Record<string, unknown>).MrMarkdown = {
+window.MrMarkdown = {
 	registerExtension: registerClientExtension,
 	mountExtensions: mountClientExtensions,
 	unmountExtensions: unmountClientExtensions,
+	setActivityActive: setExtensionActivityActive,
 };
 
 window.addEventListener("bk-dev-reload", (event) => {

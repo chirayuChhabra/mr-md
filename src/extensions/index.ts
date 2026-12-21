@@ -22,6 +22,8 @@ export {
 	shouldSanitizeExtensionHtml,
 } from "./security.js";
 export {
+	type ClientExtensionActionContext,
+	type ClientExtensionLifecycle,
 	defineExtension,
 	EXTENSION_PERMISSIONS,
 	type ExtensionActivityItem,
@@ -43,6 +45,7 @@ export {
 	type ExtensionSlotContext,
 	type ExtensionSlotName,
 	MRMD_EXTENSION_API_VERSION,
+	type MrMarkdownClientApi,
 	type MrmdExtension,
 	PRIVILEGED_EXTENSION_PERMISSIONS,
 } from "./types.js";
