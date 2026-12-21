@@ -2254,4 +2254,109 @@ after
 		);
 		expect(rendered?.html).toBe("<div>v2</div>");
 	});
+
+	test("native right-side extension bar is hidden when empty, excludes builtins and non-opted-in extensions, escapes metadata, sanitizes SVG icons, and enforces slots permission", async () => {
+		const { ExtensionRegistry } = await import("../src/extensions/registry.js");
+		const { renderLayout } = await import("../src/renderer/templates/layout.js");
+		const { defaultExtensions } = await import("../src/stdlib/index.js");
+
+		// 1. Empty / structural / builtin extensions -> bar is NOT rendered at all
+		const emptyReg = new ExtensionRegistry();
+		for (const builtin of defaultExtensions) {
+			emptyReg.register(builtin, undefined, { builtin: true });
+		}
+		emptyReg.register(
+			defineExtension({
+				name: "structural-ext",
+				permissions: ["parse", "blocks"],
+				blocks: {
+					"struct-box": { render: () => ({ html: "<div>ok</div>" }) },
+				},
+			}),
+		);
+		const emptyHtml = renderLayout(
+			"Empty",
+			undefined,
+			"",
+			"<p>Body</p>",
+			{ extensionRegistry: emptyReg, standalone: false },
+		);
+		expect(emptyHtml).not.toContain("bk-ext-bar");
+
+		// 2. Opt-in builtin is still excluded
+		const builtinOptInReg = new ExtensionRegistry();
+		builtinOptInReg.register(
+			defineExtension({
+				name: "@mr-md/fake-builtin",
+				activityBar: { id: "x", label: "Builtin", icon: "B" },
+			}),
+			undefined,
+			{ builtin: true },
+		);
+		expect(builtinOptInReg.getActivityBarItems()).toEqual([]);
+
+		// 3. Permission enforcement in restricted mode
+		const deniedReg = new ExtensionRegistry({ mode: "restricted" });
+		deniedReg.register(
+			defineExtension({
+				name: "no-slots-ext",
+				permissions: ["parse"],
+				activityBar: { id: "open", label: "Open", icon: "O" },
+			}),
+		);
+		expect(() => deniedReg.getActivityBarItems()).toThrow(
+			/denied permission "slots"/,
+		);
+
+		// 4. Allowed extensions render sorted, escaped, and with DOMPurify-sanitized icons
+		const activeReg = new ExtensionRegistry({ mode: "restricted" });
+		activeReg.register(
+			defineExtension({
+				name: "notes-ext",
+				permissions: ["slots"],
+				activityBar: {
+					id: 'notes"x',
+					label: 'Study <Notes> "Pro"',
+					icon: '<svg viewBox="0 0 24 24" onclick="alert(1)"><script>window.pwn=1</script><path d="M4 4h16v16H4z"/></svg>',
+					order: 20,
+				},
+			}),
+		);
+		activeReg.register(
+			defineExtension({
+				name: "bad-icon-ext",
+				permissions: ["slots"],
+				activityBar: {
+					id: "bad",
+					label: "Fallback Tool",
+					icon: '<img src=x onerror="alert(1)">',
+					order: 10,
+				},
+			}),
+		);
+		const html = renderLayout(
+			"With Bar",
+			undefined,
+			"",
+			"<p>Body</p>",
+			{ extensionRegistry: activeReg, standalone: false },
+		);
+		expect(html).toContain('<aside class="bk-ext-bar" id="bk-ext-bar" aria-label="Extensions">');
+		// Ordered: bad-icon-ext (10) before notes-ext (20)
+		expect(html.indexOf('data-mrmd-ext-action="bad-icon-ext"')).toBeLessThan(
+			html.indexOf('data-mrmd-ext-action="notes-ext"'),
+		);
+		// Placed inside .bk-body after .bk-main
+		expect(html.indexOf("</main>")).toBeLessThan(html.indexOf('id="bk-ext-bar"'));
+		// Escaped metadata
+		expect(html).toContain('data-mrmd-action-id="notes&quot;x"');
+		expect(html).toContain('aria-label="Study &lt;Notes&gt; &quot;Pro&quot;"');
+		expect(html).toContain('title="Study &lt;Notes&gt; &quot;Pro&quot;"');
+		// Sanitized SVG & malicious icon fallback
+		expect(html).not.toContain("<script>window.pwn=1</script>");
+		expect(html).not.toContain('onclick="alert(1)"');
+		expect(html).not.toContain("onerror=");
+		expect(html).toContain('<path d="M4 4h16v16H4z"></path>');
+		expect(html).toContain('<span class="bk-ext-bar-icon" aria-hidden="true">F</span>');
+	});
 });

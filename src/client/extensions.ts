@@ -1,14 +1,23 @@
+export type ClientExtensionActionContext = {
+	id: string;
+	button: HTMLButtonElement;
+	active: boolean;
+	setActive: (active: boolean) => void;
+};
+
 export type ClientExtensionLifecycle = {
 	mount?: (
 		el: HTMLElement,
 		props: Record<string, unknown>,
 	) => undefined | (() => void);
 	unmount?: (el: HTMLElement) => void;
+	onActivate?: (ctx: ClientExtensionActionContext) => void;
 };
 
 const clientExtensionRegistry = new Map<string, ClientExtensionLifecycle>();
 const mountedElements = new WeakSet<HTMLElement>();
 const mountedCleanups = new WeakMap<HTMLElement, () => void>();
+let extensionBarWired = false;
 
 const UNSAFE_PROP_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -127,4 +136,53 @@ export function registerClientExtension(
 	}
 	clientExtensionRegistry.set(name, lifecycle);
 	mountExtensionByName(name, lifecycle, document);
+}
+
+function setExtensionBarButtonActive(
+	btn: HTMLButtonElement,
+	active: boolean,
+): void {
+	const value = active ? "true" : "false";
+	btn.setAttribute("aria-pressed", value);
+	btn.setAttribute("data-active", value);
+}
+
+export function wireExtensionBar(): void {
+	if (extensionBarWired) return;
+	extensionBarWired = true;
+	document.addEventListener("click", (event) => {
+		const target = event.target;
+		if (!(target instanceof Element)) return;
+		const btn = target.closest<HTMLButtonElement>(
+			".bk-ext-bar-btn[data-mrmd-ext-action]",
+		);
+		if (!btn) return;
+		const extName = btn.getAttribute("data-mrmd-ext-action");
+		if (!extName) return;
+		const id = btn.getAttribute("data-mrmd-action-id") ?? "";
+		const nextActive = btn.getAttribute("aria-pressed") !== "true";
+		setExtensionBarButtonActive(btn, nextActive);
+		const lifecycle = clientExtensionRegistry.get(extName);
+		try {
+			lifecycle?.onActivate?.({
+				id,
+				button: btn,
+				active: nextActive,
+				setActive: (active) =>
+					setExtensionBarButtonActive(btn, Boolean(active)),
+			});
+		} catch (error) {
+			console.error("Extension activation failed:", error);
+		}
+		btn.dispatchEvent(
+			new CustomEvent("mrmd:extension-activate", {
+				bubbles: true,
+				detail: {
+					extension: extName,
+					id,
+					active: btn.getAttribute("aria-pressed") === "true",
+				},
+			}),
+		);
+	});
 }

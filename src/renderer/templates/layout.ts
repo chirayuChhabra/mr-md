@@ -1,3 +1,4 @@
+import { sanitizeExtensionIcon } from "../../extensions/security.js";
 import type { BuildOptions, Chapter, Lesson } from "../../types.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { escapeScriptJson } from "../markdown/chrome.js";
@@ -66,6 +67,23 @@ function renderThemePanelContent(
             </div>
           </div>
 	`;
+}
+
+function renderExtensionBar(opts: BuildOptions): string {
+	const items = opts.extensionRegistry?.getActivityBarItems() ?? [];
+	if (items.length === 0) return "";
+	const buttons = items
+		.map((item) => {
+			const safeExt = escAttr(item.extensionName);
+			const safeId = escAttr(item.id);
+			const safeLabel = escAttr(item.label);
+			const safeIcon = sanitizeExtensionIcon(item.icon, item.label);
+			return `<button type="button" class="bk-ext-bar-btn" data-mrmd-ext-action="${safeExt}" data-mrmd-action-id="${safeId}" data-active="false" aria-pressed="false" aria-label="${safeLabel}" title="${safeLabel}"><span class="bk-ext-bar-icon" aria-hidden="true">${safeIcon}</span></button>`;
+		})
+		.join("\n      ");
+	return `<aside class="bk-ext-bar" id="bk-ext-bar" aria-label="Extensions">
+      ${buttons}
+    </aside>`;
 }
 
 export function renderLayout(
@@ -260,6 +278,7 @@ ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=$
       </button>
       ${contentHtml}
     </main>
+    ${renderExtensionBar(opts)}
   </div>
 </div>
 ${contentHtml.includes("bk-code-runner") ? (opts.standalone === false ? `<script defer src="assets/cm-editor.bundle.js?v=${assetVersion("cm")}"></script>` : `<script>\n${cmEditorScript()}\n</script>`) : ""}

@@ -139,6 +139,16 @@ html, body {
 		position: relative;
 		overflow: hidden;
 	}
+	.bk-ext-bar {
+		width: 40px;
+		flex: 0 0 40px;
+		padding: 6px 3px;
+		padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+	}
+	.bk-ext-bar-btn {
+		width: 32px;
+		height: 32px;
+	}
 	/* Responsive drawer */
 	.bk-sidebar {
 		position: fixed;
@@ -485,6 +495,10 @@ html[data-is-phone="true"] .bk-object--maximized {
 
 html[data-is-phone="true"] .bk-phone-sim-notice {
 	display: block;
+}
+
+html[data-phone-app] .bk-ext-bar {
+	display: none !important;
 }
 
 @media (prefers-reduced-motion: no-preference) {

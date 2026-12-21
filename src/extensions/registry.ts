@@ -31,6 +31,14 @@ export interface LoadedExtension {
 	builtin?: boolean;
 }
 
+export interface ResolvedExtensionActivityItem {
+	readonly extensionName: string;
+	readonly id: string;
+	readonly label: string;
+	readonly icon: string;
+	readonly order: number;
+}
+
 function wrapExtensionError(
 	extensionName: string,
 	hook: string,
@@ -461,6 +469,58 @@ export class ExtensionRegistry {
 			}
 		}
 		return current;
+	}
+
+	getActivityBarItems(): ResolvedExtensionActivityItem[] {
+		const resolved: ResolvedExtensionActivityItem[] = [];
+		const seen = new Set<string>();
+		for (const { extension, builtin } of this.extensions) {
+			// Built-in @mr-md/* extensions never appear in the user extension bar.
+			if (builtin || extension.name.startsWith("@mr-md/")) continue;
+			if (!extension.activityBar) continue;
+			try {
+				assertPermission(
+					extension,
+					"slots",
+					"activityBar",
+					this.securityPolicy,
+					builtin,
+				);
+			} catch (error) {
+				throw wrapExtensionError(extension.name, "activityBar", error);
+			}
+			const rawItems = Array.isArray(extension.activityBar)
+				? extension.activityBar
+				: [extension.activityBar];
+			for (const item of rawItems) {
+				if (
+					!item ||
+					typeof item.id !== "string" ||
+					!item.id.trim() ||
+					typeof item.label !== "string" ||
+					!item.label.trim()
+				) {
+					continue;
+				}
+				const id = item.id.trim();
+				const label = item.label.trim();
+				const key = `${extension.name}\0${id}`;
+				if (seen.has(key)) continue;
+				seen.add(key);
+				resolved.push({
+					extensionName: extension.name,
+					id,
+					label,
+					icon: typeof item.icon === "string" ? item.icon : "",
+					order:
+						typeof item.order === "number" && Number.isFinite(item.order)
+							? item.order
+							: 100,
+				});
+			}
+		}
+		resolved.sort((a, b) => a.order - b.order);
+		return resolved;
 	}
 
 	renderSlot(slot: ExtensionSlotName, ctx: ExtensionSlotContext): string {

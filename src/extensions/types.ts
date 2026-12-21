@@ -61,6 +61,17 @@ export type ExtensionSlotName =
 	| "lessonFooter"
 	| "bodyEnd";
 
+export interface ExtensionActivityItem {
+	/** Unique identifier within the extension (used in DOM data attributes and activation dispatch). */
+	readonly id: string;
+	/** Accessible label shown as tooltip (`title`) and `aria-label`. */
+	readonly label: string;
+	/** Icon markup: plain text/emoji or inline SVG (always sanitized with DOMPurify). */
+	readonly icon: string;
+	/** Optional sort order in the right-side extension bar (lower comes first; default 100). */
+	readonly order?: number;
+}
+
 export interface ExtensionAsset {
 	kind: "style" | "script";
 	/** Relative path from output root (e.g. "assets/ext/my-ext.css") or external URL. */
@@ -191,6 +202,13 @@ export interface MrmdExtension {
 		chapter: Chapter,
 		ctx: { options: BuildOptions },
 	): Chapter | undefined | Promise<Chapter | undefined>;
+
+	/**
+	 * Optional user-activated item(s) displayed in mr-md's built-in right-side
+	 * extension bar. Structural, parser, theme, and built-in `@mr-md/*` extensions
+	 * do not appear unless they explicitly opt in here.
+	 */
+	activityBar?: ExtensionActivityItem | readonly ExtensionActivityItem[];
 
 	/**
 	 * Inject HTML into named page slots.

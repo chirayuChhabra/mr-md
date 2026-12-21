@@ -3,6 +3,7 @@ import {
 	mountClientExtensions,
 	registerClientExtension,
 	unmountClientExtensions,
+	wireExtensionBar,
 } from "./extensions.js";
 import { bkInitInspectors } from "./inspector.js";
 import {
@@ -57,6 +58,7 @@ function wireOnce(): void {
 	bkWireQuizzes();
 	bkWireWorldPortals();
 	bkWireSteps();
+	wireExtensionBar();
 
 	const onDeviceChange = () => {
 		if (

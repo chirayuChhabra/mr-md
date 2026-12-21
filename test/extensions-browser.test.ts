@@ -388,4 +388,119 @@ window.MrMarkdown.registerExtension("persist-badge", {
 			server.stop(true);
 		}
 	}, 20000);
+
+	test("toggles right-side extension bar active state on click and persists across SPA navigation", async () => {
+		const projDir = path.join(tempRoot, "ext-bar-e2e");
+		mkdirSync(projDir, { recursive: true });
+
+		writeFileSync(
+			path.join(projDir, "client.js"),
+			`window.__barEvents = [];
+window.MrMarkdown?.registerExtension("tutor-ext", {
+  onActivate({ id, active }) {
+    window.__barEvents.push(id + ":" + active);
+  },
+});
+`,
+		);
+		writeFileSync(
+			path.join(projDir, "ext.mjs"),
+			`export default {
+  name: "tutor-ext",
+  apiVersion: 1,
+  permissions: ["slots"],
+  clientEntry: "./client.js",
+  activityBar: {
+    id: "tutor",
+    label: "Open Tutor",
+    icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  },
+};
+`,
+		);
+		writeFileSync(
+			path.join(projDir, "mrmd.config.json"),
+			JSON.stringify({
+				extensionSecurity: { mode: "restricted", allow: { "tutor-ext": ["slots", "scripts"] } },
+				extensions: ["./ext.mjs"],
+			}),
+		);
+		writeFileSync(
+			path.join(projDir, "01-first.md"),
+			`---\ntitle: First Lesson\n---\n\nFirst content\n`,
+		);
+		writeFileSync(
+			path.join(projDir, "02-second.md"),
+			`---\ntitle: Second Lesson\n---\n\nSecond content\n`,
+		);
+
+		const indexPath = await buildProjectAsync(projDir);
+		const outDir = path.dirname(indexPath);
+
+		const server = Bun.serve({
+			port: 0,
+			async fetch(req) {
+				const url = new URL(req.url);
+				const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+				const file = Bun.file(path.join(outDir, rel));
+				if (await file.exists()) {
+					return new Response(file);
+				}
+				return new Response("Not Found", { status: 404 });
+			},
+		});
+
+		const browser = await puppeteer.launch({
+			headless: true,
+			args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
+		});
+
+		try {
+			const page = await browser.newPage();
+			await page.goto(`http://localhost:${server.port}/01-first.html`, {
+				waitUntil: "networkidle0",
+			});
+
+			const btnSelector = '.bk-ext-bar-btn[data-mrmd-ext-action="tutor-ext"]';
+			const initialPressed = await page.$eval(btnSelector, (el) =>
+				el.getAttribute("aria-pressed"),
+			);
+			expect(initialPressed).toBe("false");
+
+			// Activate on click
+			await page.click(btnSelector);
+			const activeState = await page.$eval(btnSelector, (el) => ({
+				pressed: el.getAttribute("aria-pressed"),
+				active: el.getAttribute("data-active"),
+			}));
+			expect(activeState).toEqual({ pressed: "true", active: "true" });
+
+			// Navigate via SPA: bar button and active state persist
+			await page.click('a.bk-end-link--next[href="02-second.html"]');
+			await page.waitForFunction(() => document.title.includes("Second"), {
+				timeout: 5000,
+			});
+			const afterNavState = await page.$eval(btnSelector, (el) => ({
+				pressed: el.getAttribute("aria-pressed"),
+				active: el.getAttribute("data-active"),
+			}));
+			expect(afterNavState).toEqual({ pressed: "true", active: "true" });
+
+			// Toggle off on second click
+			await page.click(btnSelector);
+			const finalState = await page.$eval(btnSelector, (el) => ({
+				pressed: el.getAttribute("aria-pressed"),
+				active: el.getAttribute("data-active"),
+			}));
+			expect(finalState).toEqual({ pressed: "false", active: "false" });
+
+			const events = await page.evaluate(
+				() => (window as unknown as { __barEvents: string[] }).__barEvents,
+			);
+			expect(events).toEqual(["tutor:true", "tutor:false"]);
+		} finally {
+			await browser.close();
+			server.stop(true);
+		}
+	}, 20000);
 });

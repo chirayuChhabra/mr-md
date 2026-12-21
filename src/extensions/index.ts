@@ -5,7 +5,11 @@ export {
 	type LoadExtensionsOptions,
 	loadExtensionRegistry,
 } from "./loader.js";
-export { ExtensionRegistry, type LoadedExtension } from "./registry.js";
+export {
+	ExtensionRegistry,
+	type LoadedExtension,
+	type ResolvedExtensionActivityItem,
+} from "./registry.js";
 export {
 	assertPermission,
 	getSecurityMode,
@@ -14,11 +18,13 @@ export {
 	resolveEffectivePermissions,
 	sanitizeExtensionHeadHtml,
 	sanitizeExtensionHtml,
+	sanitizeExtensionIcon,
 	shouldSanitizeExtensionHtml,
 } from "./security.js";
 export {
 	defineExtension,
 	EXTENSION_PERMISSIONS,
+	type ExtensionActivityItem,
 	type ExtensionAsset,
 	type ExtensionBlockHandler,
 	type ExtensionBlockRenderContext,

@@ -176,6 +176,86 @@ export function sanitizeExtensionHeadHtml(html: string): string {
 	});
 }
 
+const EXT_ICON_DOM_PURIFY_CONFIG = {
+	USE_PROFILES: { svg: true },
+	FORBID_TAGS: [
+		"script",
+		"style",
+		"foreignObject",
+		"iframe",
+		"object",
+		"embed",
+		"base",
+		"meta",
+		"a",
+	],
+	FORBID_ATTR: ["formaction", "style"],
+	ADD_TAGS: [
+		"svg",
+		"path",
+		"polyline",
+		"polygon",
+		"rect",
+		"line",
+		"circle",
+		"g",
+		"defs",
+	],
+	ADD_ATTR: [
+		"d",
+		"viewBox",
+		"preserveAspectRatio",
+		"fill",
+		"stroke",
+		"stroke-width",
+		"stroke-linecap",
+		"stroke-linejoin",
+		"cx",
+		"cy",
+		"r",
+		"x",
+		"y",
+		"x1",
+		"y1",
+		"x2",
+		"y2",
+		"width",
+		"height",
+		"points",
+		"transform",
+	],
+};
+
+function escapeIconText(value: string): string {
+	return value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;");
+}
+
+/**
+ * Sanitize an extension activity-bar icon for safe insertion inside a native button.
+ * Inline SVG is always sanitized with DOMPurify; plain text/emoji is HTML-escaped.
+ */
+export function sanitizeExtensionIcon(
+	icon: string,
+	fallbackLabel = "",
+): string {
+	const trimmed = typeof icon === "string" ? icon.trim() : "";
+	if (trimmed.includes("<")) {
+		const sanitized = DOMPurify.sanitize(
+			trimmed,
+			EXT_ICON_DOM_PURIFY_CONFIG,
+		).trim();
+		if (sanitized) return sanitized;
+	} else if (trimmed) {
+		return escapeIconText(trimmed);
+	}
+	const fallback = fallbackLabel.trim().charAt(0).toUpperCase();
+	return escapeIconText(fallback || "•");
+}
+
 export function normalizeExtensionRoutePrefix(prefix: string): string {
 	if (!prefix || typeof prefix !== "string") {
 		throw new Error("Extension server route prefix must be a non-empty string");
