@@ -287,4 +287,105 @@ title: Two
 			server.stop(true);
 		}
 	}, 20000);
+
+	test("keeps persistent sidebarTop extension mounted across SPA navigation and cleans up on re-register", async () => {
+		const projDir = path.join(tempRoot, "persistent-slot");
+		mkdirSync(projDir, { recursive: true });
+
+		writeFileSync(
+			path.join(projDir, "slot-client.js"),
+			`const log = (window.__slotLog = []);
+window.MrMarkdown.registerExtension("persist-badge", {
+  mount(el, props) {
+    log.push("mount:" + (props.v || "v1"));
+    return () => log.push("unmount:" + (props.v || "v1"));
+  },
+});
+`,
+		);
+
+		writeFileSync(
+			path.join(projDir, "slot-ext.mjs"),
+			`export default {
+  name: "slot-ext",
+  apiVersion: 1,
+  clientEntry: "./slot-client.js",
+  slots: {
+    sidebarTop({ lesson }) {
+      return '<div data-mrmd-ext="persist-badge" data-mrmd-props=\\'' + JSON.stringify({ v: lesson?.meta?.slug || "" }) + '\\'>Badge</div>';
+    },
+  },
+};
+`,
+		);
+
+		writeFileSync(
+			path.join(projDir, "mrmd.config.json"),
+			JSON.stringify({ extensions: ["./slot-ext.mjs"] }),
+		);
+		writeFileSync(
+			path.join(projDir, "01-first.md"),
+			"---\ntitle: First\n---\n\nAlpha\n",
+		);
+		writeFileSync(
+			path.join(projDir, "02-second.md"),
+			"---\ntitle: Second\n---\n\nBeta\n",
+		);
+
+		const indexPath = await buildProjectAsync(projDir);
+		const outDir = path.dirname(indexPath);
+
+		const server = Bun.serve({
+			port: 0,
+			async fetch(req) {
+				const url = new URL(req.url);
+				const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+				const file = Bun.file(path.join(outDir, rel));
+				if (await file.exists()) return new Response(file);
+				return new Response("Not Found", { status: 404 });
+			},
+		});
+
+		const browser = await puppeteer.launch({
+			headless: true,
+			args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
+		});
+
+		try {
+			const page = await browser.newPage();
+			await page.goto(`http://localhost:${server.port}/01-first.html`, {
+				waitUntil: "networkidle0",
+			});
+
+			await page.click('a.bk-end-link--next[href="02-second.html"]');
+			await page.waitForFunction(
+				() => document.title.includes("Second"),
+				{ timeout: 5000 },
+			);
+
+			const afterNav = await page.evaluate(
+				() => (window as unknown as { __slotLog: string[] }).__slotLog.slice(),
+			);
+			expect(afterNav).toEqual(["mount:01-first"]);
+
+			const afterReregister = await page.evaluate(() => {
+				const log = (window as unknown as { __slotLog: string[] }).__slotLog;
+				window.MrMarkdown?.registerExtension("persist-badge", {
+					mount() {
+						log.push("mount:v2");
+						return () => log.push("unmount:v2");
+					},
+				});
+				return log.slice();
+			});
+			expect(afterReregister).toEqual([
+				"mount:01-first",
+				"unmount:01-first",
+				"mount:v2",
+			]);
+		} finally {
+			await browser.close();
+			server.stop(true);
+		}
+	}, 20000);
 });

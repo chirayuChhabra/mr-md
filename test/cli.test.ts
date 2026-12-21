@@ -94,6 +94,7 @@ describe("CLI Deep Tests", () => {
       await writeFile(join(tempDir, "chapter.md"), "---\nindex: 1\n---\ntest");
       const dummyServer = Bun.serve({
         port: 3080,
+        hostname: "127.0.0.1",
         fetch() { return new Response("dummy"); }
       });
 
