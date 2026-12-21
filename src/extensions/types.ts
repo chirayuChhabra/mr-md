@@ -109,7 +109,7 @@ export interface MrmdExtension {
 	readonly name: string;
 	readonly apiVersion?: typeof MRMD_EXTENSION_API_VERSION;
 
-	/** Optional async initialization called once when the extension is loaded. */
+	/** Optional async initialization called when the extension is loaded (including each dev rebuild). */
 	setup?(ctx: ExtensionSetupContext): void | Promise<void>;
 
 	/** Transform raw Markdown source before frontmatter and block parsing. */

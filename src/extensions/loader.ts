@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,18 +23,107 @@ function isExtensionObject(value: unknown): value is MrmdExtension {
 	);
 }
 
-function unwrapExtensionModule(mod: unknown, specifier: string): MrmdExtension {
+async function unwrapExtensionModule(
+	mod: unknown,
+	specifier: string,
+	settings: Record<string, unknown> = {},
+): Promise<MrmdExtension> {
 	const candidate =
 		(mod as { default?: unknown })?.default ??
 		(mod as { extension?: unknown })?.extension ??
 		mod;
 	if (typeof candidate === "function") {
-		const result = candidate();
+		const result = await candidate(settings);
 		if (isExtensionObject(result)) return result;
 	}
 	if (isExtensionObject(candidate)) return candidate;
 	throw new Error(
 		`Extension "${specifier}" must default-export an MrmdExtension object (use defineExtension({...}))`,
+	);
+}
+
+function confineLocalEntry(
+	realBase: string,
+	candidate: string,
+	label: string,
+): string {
+	const realFull = realpathSync(candidate);
+	const rel = path.relative(realBase, realFull);
+	if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+		throw new Error(`Local extension entry escapes directory: ${label}`);
+	}
+	return realFull;
+}
+
+function pickPackageExportEntry(exportsField: unknown): string | undefined {
+	if (typeof exportsField === "string") return exportsField;
+	if (!exportsField || typeof exportsField !== "object") return undefined;
+	const obj = exportsField as Record<string, unknown>;
+	const target = "." in obj ? obj["."] : obj;
+	if (typeof target === "string") return target;
+	if (target && typeof target === "object") {
+		const conditions = target as Record<string, unknown>;
+		for (const key of ["bun", "import", "default"]) {
+			const nested = pickPackageExportEntry(conditions[key]);
+			if (nested) return nested;
+		}
+	}
+	return undefined;
+}
+
+function resolveLocalExtensionEntry(resolved: string): {
+	entryPath: string;
+	baseDir: string;
+} {
+	if (!statSync(resolved).isDirectory()) {
+		return { entryPath: resolved, baseDir: path.dirname(resolved) };
+	}
+	const realBase = realpathSync(resolved);
+	const pkgPath = path.join(realBase, "package.json");
+	if (existsSync(pkgPath)) {
+		let pkg: { exports?: unknown; main?: string; module?: string } | null =
+			null;
+		try {
+			pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+				exports?: unknown;
+				main?: string;
+				module?: string;
+			};
+		} catch {
+			pkg = null;
+		}
+		const hasExports = pkg?.exports !== undefined;
+		const entry = hasExports
+			? pickPackageExportEntry(pkg?.exports)
+			: (pkg?.module ?? pkg?.main);
+		if (entry) {
+			const full = path.resolve(realBase, entry);
+			if (existsSync(full) && statSync(full).isFile()) {
+				return {
+					entryPath: confineLocalEntry(realBase, full, entry),
+					baseDir: realBase,
+				};
+			}
+		}
+	}
+	const candidates = [
+		"index.ts",
+		"index.mts",
+		"index.js",
+		"index.mjs",
+		"index.cjs",
+	];
+	for (const candidate of candidates) {
+		const full = path.join(realBase, candidate);
+		if (existsSync(full) && statSync(full).isFile()) {
+			return {
+				entryPath: confineLocalEntry(realBase, full, candidate),
+				baseDir: realBase,
+			};
+		}
+	}
+	throw new Error(
+		`Local extension directory has no index file or main entry: ${resolved}`,
 	);
 }
 
@@ -47,7 +136,7 @@ function resolveExtensionModule(
 		if (!existsSync(resolved)) {
 			throw new Error(`Local extension not found: ${resolved}`);
 		}
-		return { entryPath: resolved, baseDir: path.dirname(resolved) };
+		return resolveLocalExtensionEntry(resolved);
 	}
 
 	const anchor = existsSync(path.join(projectRoot, "package.json"))
@@ -106,6 +195,24 @@ function discoverPackageExtensions(projectRoot: string): string[] {
 	return discovered;
 }
 
+function normalizeSpecifierKey(specifier: string, projectRoot: string): string {
+	if (specifier.startsWith(".") || path.isAbsolute(specifier)) {
+		const resolved = path.resolve(projectRoot, specifier);
+		if (existsSync(resolved)) {
+			if (statSync(resolved).isDirectory()) {
+				try {
+					return resolveLocalExtensionEntry(resolved).entryPath;
+				} catch {
+					return realpathSync(resolved);
+				}
+			}
+			return realpathSync(resolved);
+		}
+		return resolved;
+	}
+	return specifier;
+}
+
 export interface LoadExtensionsOptions {
 	projectRoot: string;
 	config?: MrmdConfig;
@@ -117,6 +224,24 @@ export interface LoadExtensionsOptions {
 	bustCache?: boolean;
 }
 
+async function runSetup(
+	extension: MrmdExtension,
+	projectRoot: string,
+	settings: Record<string, unknown>,
+): Promise<void> {
+	try {
+		await extension.setup?.({ projectRoot, settings });
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		throw new Error(
+			`Extension "${extension.name}" failed in setup: ${detail}`,
+			{ cause: error },
+		);
+	}
+}
+
+let cacheBustSeq = 0;
+
 export async function loadExtensionRegistry(
 	opts: LoadExtensionsOptions,
 ): Promise<ExtensionRegistry> {
@@ -124,62 +249,65 @@ export async function loadExtensionRegistry(
 	const projectRoot = path.resolve(opts.projectRoot);
 
 	for (const builtin of opts.builtins ?? []) {
-		await builtin.setup?.({ projectRoot, settings: {} });
-		registry.register(builtin);
+		registry.assertValidExtension(builtin, { builtin: true });
+		await runSetup(builtin, projectRoot, {});
+		registry.register(builtin, undefined, { builtin: true });
 	}
 
 	const entries: ExtensionConfigEntry[] = [];
-	const seenSpecifiers = new Set<string>();
+	const entryIndexByKey = new Map<string, number>();
 
-	const addEntry = (entry: ExtensionConfigEntry) => {
-		if (typeof entry === "string") {
-			if (seenSpecifiers.has(entry)) return;
-			seenSpecifiers.add(entry);
-		} else if (Array.isArray(entry)) {
-			if (seenSpecifiers.has(entry[0])) return;
-			seenSpecifiers.add(entry[0]);
+	const addEntry = (entry: ExtensionConfigEntry, override = false) => {
+		if (typeof entry === "string" || Array.isArray(entry)) {
+			const spec = Array.isArray(entry) ? entry[0] : entry;
+			const key = normalizeSpecifierKey(spec, projectRoot);
+			const existingIdx = entryIndexByKey.get(key);
+			if (existingIdx !== undefined) {
+				if (override) entries[existingIdx] = entry;
+				return;
+			}
+			entryIndexByKey.set(key, entries.length);
 		}
 		entries.push(entry);
 	};
 
-	const configExts = (opts.config as { extensions?: ExtensionConfigEntry[] })
-		?.extensions;
+	const configExts = opts.config?.extensions;
 	if (Array.isArray(configExts)) {
 		for (const entry of configExts) addEntry(entry);
 	}
-	for (const entry of opts.extra ?? []) addEntry(entry);
+	for (const entry of opts.extra ?? []) addEntry(entry, true);
 
-	const autoDiscover =
-		(opts.config as { autoDiscoverExtensions?: boolean })
-			?.autoDiscoverExtensions !== false;
+	const autoDiscover = opts.config?.autoDiscoverExtensions === true;
 	if (autoDiscover) {
 		for (const pkgName of discoverPackageExtensions(projectRoot)) {
 			addEntry(pkgName);
 		}
 	}
 
-	if (opts.bustCache) {
-		const req = createRequire(
-			existsSync(path.join(projectRoot, "package.json"))
-				? path.join(projectRoot, "package.json")
-				: path.join(projectRoot, "index.js"),
-		);
-		const realRoot = existsSync(projectRoot)
-			? realpathSync(projectRoot)
-			: projectRoot;
+	const clearCjsCacheUnder = (dir: string) => {
+		const anchor = existsSync(path.join(dir, "package.json"))
+			? path.join(dir, "package.json")
+			: path.join(dir, "index.js");
+		const req = createRequire(anchor);
+		const realDir = existsSync(dir) ? realpathSync(dir) : dir;
 		for (const cachedFile of Object.keys(req.cache)) {
 			if (
-				cachedFile.startsWith(`${realRoot}${path.sep}`) &&
+				cachedFile.startsWith(`${realDir}${path.sep}`) &&
 				!cachedFile.includes(`${path.sep}node_modules${path.sep}`)
 			) {
 				delete req.cache[cachedFile];
 			}
 		}
+	};
+
+	if (opts.bustCache) {
+		clearCjsCacheUnder(projectRoot);
 	}
 
 	for (const entry of entries) {
 		if (isExtensionObject(entry)) {
-			await entry.setup?.({ projectRoot, settings: {} });
+			registry.assertValidExtension(entry);
+			await runSetup(entry, projectRoot, {});
 			registry.register(entry);
 			continue;
 		}
@@ -193,6 +321,9 @@ export async function loadExtensionRegistry(
 		);
 		const isLocal = specifier.startsWith(".") || path.isAbsolute(specifier);
 		if (opts.bustCache && isLocal) {
+			if (!baseDir.includes(`${path.sep}node_modules${path.sep}`)) {
+				clearCjsCacheUnder(baseDir);
+			}
 			const req = createRequire(entryPath);
 			delete req.cache[entryPath];
 			if (existsSync(entryPath)) {
@@ -201,11 +332,12 @@ export async function loadExtensionRegistry(
 		}
 		const importUrl =
 			opts.bustCache && isLocal
-				? `${pathToFileURL(entryPath).href}?t=${Date.now()}`
+				? `${pathToFileURL(entryPath).href}?t=${Date.now()}-${++cacheBustSeq}`
 				: pathToFileURL(entryPath).href;
 		const mod = await import(importUrl);
-		const extension = unwrapExtensionModule(mod, specifier);
-		await extension.setup?.({ projectRoot, settings });
+		const extension = await unwrapExtensionModule(mod, specifier, settings);
+		registry.assertValidExtension(extension);
+		await runSetup(extension, projectRoot, settings);
 		registry.register(extension, baseDir);
 		logger.info?.(`Loaded extension: ${extension.name}`);
 	}

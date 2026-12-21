@@ -1,12 +1,65 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+} from "node:fs";
 import path from "node:path";
+import { logger } from "../cli/logger.js";
 import type { ExtensionRegistry } from "./registry.js";
 import type { ExtensionAsset } from "./types.js";
 
-function sanitizeExtId(name: string): string {
-	return (
-		name.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "ext"
-	);
+function sanitizeExtId(name: string, usedIds: Set<string>): string {
+	const raw = name.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+	const base =
+		!raw || raw === "." || raw === ".." || /^[.-]+$/.test(raw) ? "ext" : raw;
+	const lowerBase = base.toLowerCase();
+	if (!usedIds.has(lowerBase)) {
+		usedIds.add(lowerBase);
+		return base;
+	}
+	const hash = createHash("sha256").update(name).digest("hex").slice(0, 8);
+	let candidate = `${base}-${hash}`;
+	let counter = 1;
+	while (usedIds.has(candidate.toLowerCase())) {
+		candidate = `${base}-${hash}-${counter++}`;
+	}
+	usedIds.add(candidate.toLowerCase());
+	return candidate;
+}
+
+function resolveConfinedAsset(
+	baseDir: string,
+	relPath: string,
+	extName: string,
+	kind: "style" | "clientEntry",
+): string {
+	const realBase = realpathSync(baseDir);
+	const candidate = path.resolve(realBase, relPath);
+	if (!existsSync(candidate)) {
+		throw new Error(`Extension "${extName}" ${kind} not found: ${candidate}`);
+	}
+	const realTarget = realpathSync(candidate);
+	const relative = path.relative(realBase, realTarget);
+	if (
+		relative === "" ||
+		relative === ".." ||
+		relative.startsWith(`..${path.sep}`) ||
+		path.isAbsolute(relative)
+	) {
+		throw new Error(
+			`Extension "${extName}" ${kind} escapes extension directory: ${relPath}`,
+		);
+	}
+	if (!statSync(realTarget).isFile()) {
+		throw new Error(
+			`Extension "${extName}" ${kind} must be a file: ${relPath}`,
+		);
+	}
+	return realTarget;
 }
 
 export interface EmitExtensionAssetsOptions {
@@ -25,37 +78,46 @@ export async function emitExtensionAssets(
 ): Promise<ExtensionAsset[]> {
 	const assets: ExtensionAsset[] = [];
 	const standalone = options.standalone === true;
+	const usedExtIds = new Set<string>();
 
 	for (const { extension, baseDir } of registry.getLoaded()) {
-		if (!baseDir) continue;
-		const extId = sanitizeExtId(extension.name);
+		const hasStyles = Boolean(extension.styles?.length);
+		const hasClient = Boolean(extension.clientEntry);
+		if (!hasStyles && !hasClient) continue;
+		if (!baseDir) {
+			logger.warn(
+				`Extension "${extension.name}" declares styles/clientEntry without a baseDir; skipping asset emission.`,
+			);
+			continue;
+		}
+		const extId = sanitizeExtId(extension.name, usedExtIds);
 		const extOutDir = path.join(outDir, "assets", "ext", extId);
+		const usedStyleNames = new Set<string>();
+		const emittedStyleHrefs = new Set<string>();
 
 		if (extension.styles?.length) {
+			const resolvedStyles = extension.styles.map((styleRel) =>
+				resolveConfinedAsset(baseDir, styleRel, extension.name, "style"),
+			);
 			if (!standalone) {
 				mkdirSync(extOutDir, { recursive: true });
 			}
-			const usedStyleNames = new Set<string>();
-			for (const styleRel of extension.styles) {
-				const srcPath = path.resolve(baseDir, styleRel);
-				if (!existsSync(srcPath)) {
-					throw new Error(
-						`Extension "${extension.name}" style not found: ${srcPath}`,
-					);
-				}
+			for (const srcPath of resolvedStyles) {
 				const baseName = path.basename(srcPath);
 				let fileName = baseName;
 				let suffix = 1;
-				while (usedStyleNames.has(fileName)) {
+				while (usedStyleNames.has(fileName.toLowerCase())) {
 					fileName = `${suffix++}-${baseName}`;
 				}
-				usedStyleNames.add(fileName);
+				usedStyleNames.add(fileName.toLowerCase());
 				if (!standalone) {
 					copyFileSync(srcPath, path.join(extOutDir, fileName));
 				}
+				const href = `assets/ext/${extId}/${fileName}`;
+				emittedStyleHrefs.add(href.toLowerCase());
 				assets.push({
 					kind: "style",
-					href: `assets/ext/${extId}/${fileName}`,
+					href,
 					...(standalone
 						? { inlineContent: readFileSync(srcPath, "utf8") }
 						: {}),
@@ -64,14 +126,16 @@ export async function emitExtensionAssets(
 		}
 
 		if (extension.clientEntry) {
-			const entrySrc = path.resolve(baseDir, extension.clientEntry);
-			if (!existsSync(entrySrc)) {
-				throw new Error(
-					`Extension "${extension.name}" clientEntry not found: ${entrySrc}`,
-				);
-			}
-			const isTypeScript = /\.(ts|tsx|mts)$/.test(entrySrc);
-			const outName = path.basename(entrySrc).replace(/\.(ts|tsx|mts)$/, ".js");
+			const entrySrc = resolveConfinedAsset(
+				baseDir,
+				extension.clientEntry,
+				extension.name,
+				"clientEntry",
+			);
+			const extNameLower = path.extname(entrySrc).toLowerCase();
+			const isTransformRequired = /\.(ts|tsx|mts|cts|jsx)$/i.test(extNameLower);
+			const outBase = path.basename(entrySrc, path.extname(entrySrc));
+			const outName = `${outBase}.js`;
 
 			const bunRuntime = (
 				globalThis as unknown as {
@@ -79,7 +143,11 @@ export async function emitExtensionAssets(
 						build?: (opts: Record<string, unknown>) => Promise<{
 							success: boolean;
 							logs: Array<{ message: string }>;
-							outputs?: Array<{ text: () => Promise<string> }>;
+							outputs?: Array<{
+								path?: string;
+								type?: string;
+								text: () => Promise<string>;
+							}>;
 						}>;
 					};
 				}
@@ -87,34 +155,183 @@ export async function emitExtensionAssets(
 
 			let inlineContent: string | undefined;
 			if (typeof bunRuntime?.build === "function") {
+				const realBase = realpathSync(baseDir);
+				let escapeError: Error | undefined;
+				const rejectEscape = (importPath: string) => {
+					escapeError = new Error(
+						`Extension "${extension.name}" clientEntry import escapes extension directory: ${importPath}`,
+					);
+					throw escapeError;
+				};
+				const confineImportsPlugin = {
+					name: "mrmd-confine-ext-imports",
+					setup(build: {
+						onResolve: (
+							filter: { filter: RegExp },
+							callback: (args: { path: string; resolveDir: string }) => unknown,
+						) => void;
+						onLoad?: (
+							filter: { filter: RegExp },
+							callback: (args: { path: string }) => unknown,
+						) => void;
+					}) {
+						build.onResolve({ filter: /.*/ }, (args) => {
+							if (!args.path.startsWith(".") && !path.isAbsolute(args.path)) {
+								return undefined;
+							}
+							const candidate = path.resolve(args.resolveDir, args.path);
+							const rawRel = path.relative(realBase, candidate);
+							if (
+								rawRel === ".." ||
+								rawRel.startsWith(`..${path.sep}`) ||
+								path.isAbsolute(rawRel)
+							) {
+								rejectEscape(args.path);
+							}
+							const probePaths = [
+								candidate,
+								`${candidate}.ts`,
+								`${candidate}.tsx`,
+								`${candidate}.mts`,
+								`${candidate}.cts`,
+								`${candidate}.js`,
+								`${candidate}.jsx`,
+								`${candidate}.mjs`,
+								`${candidate}.cjs`,
+								path.join(candidate, "index.ts"),
+								path.join(candidate, "index.tsx"),
+								path.join(candidate, "index.mts"),
+								path.join(candidate, "index.cts"),
+								path.join(candidate, "index.js"),
+								path.join(candidate, "index.jsx"),
+								path.join(candidate, "index.mjs"),
+								path.join(candidate, "index.cjs"),
+							];
+							for (const probe of probePaths) {
+								if (!existsSync(probe)) continue;
+								const realTarget = realpathSync(probe);
+								const rel = path.relative(realBase, realTarget);
+								if (
+									rel === ".." ||
+									rel.startsWith(`..${path.sep}`) ||
+									path.isAbsolute(rel)
+								) {
+									rejectEscape(args.path);
+								}
+							}
+							return undefined;
+						});
+						build.onLoad?.({ filter: /.*/ }, (args) => {
+							if (!args.path || !existsSync(args.path)) return undefined;
+							const realTarget = realpathSync(args.path);
+							const rel = path.relative(realBase, realTarget);
+							if (
+								rel === ".." ||
+								rel.startsWith(`..${path.sep}`) ||
+								path.isAbsolute(rel)
+							) {
+								rejectEscape(args.path);
+							}
+							return undefined;
+						});
+					},
+				};
 				if (!standalone) {
 					mkdirSync(extOutDir, { recursive: true });
 				}
-				const result = await bunRuntime.build({
-					entrypoints: [entrySrc],
-					...(standalone ? {} : { outdir: extOutDir, naming: outName }),
-					target: "browser",
-					format: "esm",
-					minify: process.env.NODE_ENV === "production",
-				});
+				let result: {
+					success: boolean;
+					logs: Array<{ message: string }>;
+					outputs?: Array<{
+						path?: string;
+						type?: string;
+						text: () => Promise<string>;
+					}>;
+				};
+				try {
+					result = await bunRuntime.build({
+						entrypoints: [entrySrc],
+						...(standalone
+							? {}
+							: {
+									outdir: extOutDir,
+									naming: {
+										entry: `${outBase}.[ext]`,
+										chunk: "[name]-[hash].[ext]",
+										asset: "[name]-[hash].[ext]",
+									},
+								}),
+						target: "browser",
+						format: "esm",
+						minify: process.env.NODE_ENV === "production",
+						plugins: [confineImportsPlugin],
+					});
+				} catch (error) {
+					if (escapeError) throw escapeError;
+					throw error;
+				}
+				if (escapeError) throw escapeError;
 				if (!result.success) {
 					const messages = result.logs.map((l) => l.message).join("\n");
 					throw new Error(
 						`Failed to bundle clientEntry for extension "${extension.name}":\n${messages}`,
 					);
 				}
+				const outputs = result.outputs ?? [];
+				const cssOutputs = outputs.filter(
+					(o) =>
+						o.path?.toLowerCase().endsWith(".css") ||
+						o.type?.toLowerCase().includes("css"),
+				);
 				if (standalone) {
-					const firstOutput = result.outputs?.[0];
-					if (!firstOutput) {
+					const jsOutput =
+						outputs.find(
+							(o) =>
+								o.path?.toLowerCase().endsWith(".js") ||
+								o.type?.toLowerCase().includes("javascript"),
+						) ?? outputs[0];
+					if (!jsOutput) {
 						throw new Error(
 							`Failed to inline clientEntry for extension "${extension.name}": empty build output`,
 						);
 					}
-					inlineContent = await firstOutput.text();
+					inlineContent = await jsOutput.text();
+					for (let i = 0; i < cssOutputs.length; i++) {
+						const cssOut = cssOutputs[i];
+						const rawCssName = cssOut.path
+							? path.basename(cssOut.path)
+							: `bundle-${i}.css`;
+						const cssText = await cssOut.text();
+						const baseHref = `assets/ext/${extId}/${rawCssName}`;
+						if (emittedStyleHrefs.has(baseHref.toLowerCase())) {
+							continue;
+						}
+						emittedStyleHrefs.add(baseHref.toLowerCase());
+						assets.push({
+							kind: "style",
+							href: baseHref,
+							inlineContent: cssText,
+						});
+					}
+				} else {
+					for (const cssOut of cssOutputs) {
+						if (!cssOut.path) continue;
+						const cssName = path.basename(cssOut.path);
+						const href = `assets/ext/${extId}/${cssName}`;
+						if (emittedStyleHrefs.has(href.toLowerCase())) {
+							continue;
+						}
+						emittedStyleHrefs.add(href.toLowerCase());
+						usedStyleNames.add(cssName.toLowerCase());
+						assets.push({
+							kind: "style",
+							href,
+						});
+					}
 				}
-			} else if (isTypeScript) {
+			} else if (isTransformRequired) {
 				throw new Error(
-					`Bundling TypeScript clientEntry ("${entrySrc}") for extension "${extension.name}" requires Bun runtime.`,
+					`Bundling "${entrySrc}" for extension "${extension.name}" requires Bun runtime.`,
 				);
 			} else if (standalone) {
 				inlineContent = readFileSync(entrySrc, "utf8");
