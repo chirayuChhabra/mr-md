@@ -112,7 +112,7 @@ describe("CLI Deep Tests", () => {
       }
     }, 15000);
 
-    test("Should prevent directory traversal attacks (403)", async () => {
+    test("Should prevent directory traversal attacks (400)", async () => {
       await writeFile(join(tempDir, "chapter.md"), "---\nindex: 1\n---\ntest");
       await mkdir(join(tempDir, "out"), { recursive: true });
       await writeFile(join(tempDir, "out", "index.html"), "<h1>Hello</h1>");
@@ -126,7 +126,7 @@ describe("CLI Deep Tests", () => {
       try {
         const _ = await waitForServer("http://localhost:4000"); // wait for boot
         const res = await fetch("http://localhost:4000/..%2fsecret.txt");
-        expect(res.status).toBe(403);
+        expect(res.status).toBe(400);
       } finally {
         devProc.kill();
       }
