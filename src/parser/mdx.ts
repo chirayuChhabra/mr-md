@@ -51,8 +51,8 @@ const LessonFrontmatterSchema = z
 
 // Helper to parse HTML attributes
 function parseAttributes(attrString: string): Record<string, string> {
-	const attrs: Record<string, string> = {};
-	const regex = /([a-zA-Z0-9_-]+)(?:=(?:(["'])(.*?)\2|([^\s"'=<>`]+)))?/gs;
+	const attrs: Record<string, string> = Object.create(null);
+	const regex = /([a-zA-Z0-9_:-]+)(?:=(?:(["'])(.*?)\2|([^\s"'=<>`]+)))?/gs;
 	for (const match of attrString.matchAll(regex)) {
 		const [, key, , quoted, unquoted] = match;
 		if (key) attrs[key] = quoted ?? unquoted ?? "true";
@@ -61,18 +61,267 @@ function parseAttributes(attrString: string): Record<string, string> {
 }
 
 const SUPPORTED_TAGS = ["columns"];
+const BUILTIN_BLOCK_NAMES = new Set([
+	"heading",
+	"markdown",
+	"section",
+	"important",
+	"warning",
+	"tip",
+	"note",
+	"caution",
+	"image",
+	"media",
+	"youtube",
+	"columns",
+	"quiz",
+	"simulation",
+	"world",
+	"animation",
+	"steps",
+]);
 
 function isExtensionTag(tag: string, options: BuildOptions): boolean {
 	if (SUPPORTED_TAGS.includes(tag)) return false;
 	return options.extensionRegistry
-		? options.extensionRegistry.hasBlock(tag)
-		: !STANDARD_HTML_TAGS.has(tag);
+		? options.extensionRegistry.hasSyntaxBlock(tag)
+		: !BUILTIN_BLOCK_NAMES.has(tag) && !STANDARD_HTML_TAGS.has(tag);
 }
 
 function isExtensionDirective(name: string, options: BuildOptions): boolean {
 	return options.extensionRegistry
-		? options.extensionRegistry.hasBlock(name)
-		: true;
+		? options.extensionRegistry.hasSyntaxBlock(name)
+		: !BUILTIN_BLOCK_NAMES.has(name);
+}
+
+interface ParsedOpeningTag {
+	tag: string;
+	attrString: string;
+	selfClosing: boolean;
+	endIndex: number;
+}
+
+/** Parse `<tag ...>` or `<tag .../>` while respecting `>` inside quoted attribute values. */
+function parseOpeningTag(text: string): ParsedOpeningTag | null {
+	const nameMatch = text.match(/^<([a-z][a-z0-9-]*)(?=[\s/>])/i);
+	if (!nameMatch) return null;
+	const tag = nameMatch[1].toLowerCase();
+	let i = nameMatch[0].length;
+	let quote: '"' | "'" | null = null;
+	while (i < text.length) {
+		const ch = text[i];
+		if (quote) {
+			if (ch === quote) quote = null;
+			i++;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+			i++;
+			continue;
+		}
+		if (ch === ">") {
+			let end = i;
+			let selfClosing = false;
+			let j = i - 1;
+			while (j >= nameMatch[0].length && /\s/.test(text[j])) j--;
+			if (text[j] === "/") {
+				selfClosing = true;
+				end = j;
+			}
+			return {
+				tag,
+				attrString: text.slice(nameMatch[0].length, end).trim(),
+				selfClosing,
+				endIndex: i + 1,
+			};
+		}
+		i++;
+	}
+	return null;
+}
+
+/** Match a single complete tag (`<tag .../>` or `<tag ...>...</tag>`) with nesting depth tracking. */
+function matchCompleteTag(
+	text: string,
+): { tag: string; attrString: string; body: string } | null {
+	const open = parseOpeningTag(text);
+	if (!open) return null;
+	if (open.selfClosing) {
+		return text.slice(open.endIndex).trim() === ""
+			? { tag: open.tag, attrString: open.attrString, body: "" }
+			: null;
+	}
+	const rest = text.slice(open.endIndex);
+	const step = updateTagDepth(rest, open.tag, 1);
+	if (step.depth !== 0 || step.closeStart === -1) return null;
+	if (rest.slice(step.closeEnd).trim() !== "") return null;
+	return {
+		tag: open.tag,
+		attrString: open.attrString,
+		body: rest.slice(0, step.closeStart),
+	};
+}
+
+function updateTagDepth(
+	raw: string,
+	tag: string,
+	initialDepth: number,
+): {
+	depth: number;
+	closeStart: number;
+	closeEnd: number;
+} {
+	let depth = initialDepth;
+	const lowerTag = tag.toLowerCase();
+	const closeTagRe = new RegExp(`^<\\/${lowerTag}\\s*>`, "i");
+	let pos = 0;
+	let atLineStart = true;
+	let fenceChar: string | null = null;
+	let fenceLen = 0;
+	while (pos < raw.length) {
+		if (atLineStart) {
+			const lineEnd = raw.indexOf("\n", pos);
+			const line = lineEnd === -1 ? raw.slice(pos) : raw.slice(pos, lineEnd);
+			const fenceMatch = line.match(/^ {0,3}(`{3,}[^`\n]*|~{3,}[^\n]*)$/);
+			if (fenceMatch) {
+				const rawMarker = fenceMatch[1].match(/^(`{3,}|~{3,})/)?.[1] ?? "";
+				if (!fenceChar && rawMarker) {
+					fenceChar = rawMarker[0];
+					fenceLen = rawMarker.length;
+					pos = lineEnd === -1 ? raw.length : lineEnd + 1;
+					atLineStart = true;
+					continue;
+				}
+				if (
+					fenceChar &&
+					rawMarker[0] === fenceChar &&
+					rawMarker.length >= fenceLen &&
+					line.trim() === rawMarker
+				) {
+					fenceChar = null;
+					fenceLen = 0;
+					pos = lineEnd === -1 ? raw.length : lineEnd + 1;
+					atLineStart = true;
+					continue;
+				}
+			}
+			if (fenceChar) {
+				pos = lineEnd === -1 ? raw.length : lineEnd + 1;
+				atLineStart = true;
+				continue;
+			}
+		}
+		if (raw[pos] === "\n") {
+			pos++;
+			atLineStart = true;
+			continue;
+		}
+		atLineStart = false;
+		if (raw.startsWith("<!--", pos)) {
+			const commentEnd = raw.indexOf("-->", pos + 4);
+			pos = commentEnd === -1 ? raw.length : commentEnd + 3;
+			continue;
+		}
+		if (raw[pos] === "`") {
+			let tickLen = 0;
+			while (raw[pos + tickLen] === "`") tickLen++;
+			const closer = "`".repeat(tickLen);
+			const endTick = raw.indexOf(closer, pos + tickLen);
+			pos = endTick === -1 ? pos + tickLen : endTick + tickLen;
+			continue;
+		}
+		if (raw[pos] !== "<") {
+			pos++;
+			continue;
+		}
+		const slice = raw.slice(pos);
+		const closeMatch = slice.match(closeTagRe);
+		if (closeMatch) {
+			depth--;
+			if (depth === 0) {
+				return {
+					depth: 0,
+					closeStart: pos,
+					closeEnd: pos + closeMatch[0].length,
+				};
+			}
+			pos += closeMatch[0].length;
+			continue;
+		}
+		const openMatch = parseOpeningTag(slice);
+		if (openMatch) {
+			if (openMatch.tag === lowerTag && !openMatch.selfClosing) {
+				depth++;
+			}
+			pos += openMatch.endIndex;
+			continue;
+		}
+		pos++;
+	}
+	return { depth, closeStart: -1, closeEnd: -1 };
+}
+
+function updateDirectiveDepth(
+	raw: string,
+	_name: string,
+	initialDepth: number,
+	fenceLenMin = 3,
+): { depth: number; closeStart: number; afterClose: string } {
+	const lines = raw.split("\n");
+	let depth = initialDepth;
+	let offset = 0;
+	let fenceChar: string | null = null;
+	let fenceLen = 0;
+	const openRe = /^(:{3,})[a-z][a-z0-9_-]*(?:[ \t]+[^\n]*)?$/i;
+	const closeRe = /^(:{3,})\s*$/;
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		if (/^(?: {4}|\t)/.test(line)) {
+			offset += line.length + 1;
+			continue;
+		}
+		const trimmed = line.trim();
+		const fenceMatch = line.match(/^ {0,3}(`{3,}[^`\n]*|~{3,}[^\n]*)$/);
+		if (fenceMatch) {
+			const rawMarker = fenceMatch[1].match(/^(`{3,}|~{3,})/)?.[1] ?? "";
+			if (!fenceChar && rawMarker) {
+				fenceChar = rawMarker[0];
+				fenceLen = rawMarker.length;
+				offset += line.length + 1;
+				continue;
+			}
+			if (
+				fenceChar &&
+				rawMarker[0] === fenceChar &&
+				rawMarker.length >= fenceLen &&
+				line.trim() === rawMarker
+			) {
+				fenceChar = null;
+				fenceLen = 0;
+				offset += line.length + 1;
+				continue;
+			}
+		}
+		if (!fenceChar) {
+			const openHit = trimmed.match(openRe);
+			const closeHit = trimmed.match(closeRe);
+			if (openHit) {
+				depth++;
+			} else if (closeHit && (depth > 1 || closeHit[1].length >= fenceLenMin)) {
+				depth--;
+				if (depth === 0) {
+					return {
+						depth: 0,
+						closeStart: offset,
+						afterClose: lines.slice(i + 1).join("\n"),
+					};
+				}
+			}
+		}
+		offset += line.length + 1;
+	}
+	return { depth, closeStart: -1, afterClose: "" };
 }
 const STANDARD_HTML_TAGS = new Set([
 	"a",
@@ -408,23 +657,18 @@ export function parseLesson(
 			let innerContent = "";
 			let attrs: Record<string, string> = {};
 
-			// Check for <columns> tag or custom extension tag (<my-widget ...> / <marimo ... />)
-			const tagMatch =
-				trimmedText.match(
-					/^<([a-z][a-z0-9-]*)(?:\s+([^>]*))?>(.*?)<\/\1>$/is,
-				) || trimmedText.match(/^<([a-z][a-z0-9-]*)(?:\s+([^>]*?))?\s*\/>$/is);
+			const completeTag = matchCompleteTag(trimmedText);
 
 			// Check for <div class="columns">
 			const divMatch = trimmedText.match(
 				/^<div\s+([^>]*class=["'](?:[^"']*\s+)?columns(?:\s+[^"']*)?["'][^>]*)>(.*?)<\/div>$/is,
 			);
 
-			if (tagMatch && SUPPORTED_TAGS.includes(tagMatch[1].toLowerCase())) {
-				const tag = tagMatch[1].toLowerCase();
-				if (tag === "columns") {
+			if (completeTag && SUPPORTED_TAGS.includes(completeTag.tag)) {
+				if (completeTag.tag === "columns") {
 					isColumns = true;
-					attrs = parseAttributes(tagMatch[2] || "");
-					innerContent = tagMatch[3] || "";
+					attrs = parseAttributes(completeTag.attrString);
+					innerContent = completeTag.body;
 				}
 			} else if (divMatch) {
 				isColumns = true;
@@ -466,16 +710,15 @@ export function parseLesson(
 			}
 
 			// Closed or self-closing extension tag: registered extension block, or custom non-HTML tag when no registry is supplied
-			if (tagMatch) {
-				const tag = tagMatch[1].toLowerCase();
-				if (isExtensionTag(tag, options)) {
+			if (completeTag) {
+				if (isExtensionTag(completeTag.tag, options)) {
 					flushMarkdown();
-					const extAttrs = parseAttributes(tagMatch[2] || "");
+					const extAttrs = parseAttributes(completeTag.attrString);
 					blocks.push({
 						type: "extension",
-						name: tag,
+						name: completeTag.tag,
 						props: extAttrs,
-						body: (tagMatch[3] || "").trim(),
+						body: completeTag.body.trim(),
 						...(extAttrs.src ? { src: extAttrs.src } : {}),
 					});
 					continue;
@@ -483,35 +726,69 @@ export function parseLesson(
 			}
 
 			// Multi-token extension tag separated by blank lines (<demo-card ...>\n\n...\n\n</demo-card>)
-			const openTagMatch = trimmedText.match(
-				/^<([a-z][a-z0-9-]*)(?:\s+([^>\n]*?))?(?<!\/)>(?:\n([\s\S]*))?$/is,
-			);
-			if (openTagMatch) {
-				const tag = openTagMatch[1].toLowerCase();
-				if (isExtensionTag(tag, options)) {
-					const closeRe = new RegExp(`^([\\s\\S]*?)<\\/${tag}\\s*>\\s*$`, "i");
+			const openTag = parseOpeningTag(trimmedText);
+			if (
+				openTag &&
+				!openTag.selfClosing &&
+				isExtensionTag(openTag.tag, options)
+			) {
+				const afterOpen = trimmedText.slice(openTag.endIndex);
+				const startDepth = updateTagDepth(afterOpen, openTag.tag, 1);
+				if (startDepth.depth === 0 && startDepth.closeStart !== -1) {
+					flushMarkdown();
+					const extAttrs = parseAttributes(openTag.attrString);
+					blocks.push({
+						type: "extension",
+						name: openTag.tag,
+						props: extAttrs,
+						body: afterOpen.slice(0, startDepth.closeStart).trim(),
+						...(extAttrs.src ? { src: extAttrs.src } : {}),
+					});
+					const trailing = afterOpen.slice(startDepth.closeEnd).trim();
+					if (trailing) {
+						const extraTokens = marked.lexer(trailing);
+						tokens.splice(tokenIdx + 1, 0, ...extraTokens);
+					}
+					continue;
+				}
+				if (startDepth.depth > 0) {
+					let depth = startDepth.depth;
 					let endIdx = -1;
-					let collected = openTagMatch[3] ? `${openTagMatch[3]}\n\n` : "";
+					let trailingAfterClose = "";
+					let collected = afterOpen
+						? `${afterOpen.replace(/^\n/, "")}\n\n`
+						: "";
 					for (let j = tokenIdx + 1; j < tokens.length; j++) {
-						const nextRaw = tokens[j].raw;
-						const closeMatch = nextRaw.match(closeRe);
-						if (closeMatch) {
-							collected += closeMatch[1];
+						const nextToken = tokens[j];
+						const nextRaw = nextToken.raw;
+						if (nextToken.type === "code") {
+							collected += nextRaw;
+							continue;
+						}
+						const step = updateTagDepth(nextRaw, openTag.tag, depth);
+						if (step.depth === 0 && step.closeStart !== -1) {
+							collected += nextRaw.slice(0, step.closeStart);
+							trailingAfterClose = nextRaw.slice(step.closeEnd).trim();
 							endIdx = j;
 							break;
 						}
+						depth = step.depth;
 						collected += nextRaw;
 					}
 					if (endIdx !== -1) {
 						flushMarkdown();
-						const extAttrs = parseAttributes(openTagMatch[2] || "");
+						const extAttrs = parseAttributes(openTag.attrString);
 						blocks.push({
 							type: "extension",
-							name: tag,
+							name: openTag.tag,
 							props: extAttrs,
 							body: collected.trim(),
 							...(extAttrs.src ? { src: extAttrs.src } : {}),
 						});
+						if (trailingAfterClose) {
+							const extraTokens = marked.lexer(trailingAfterClose);
+							tokens.splice(endIdx + 1, 0, ...extraTokens);
+						}
 						tokenIdx = endIdx;
 						continue;
 					}
@@ -522,45 +799,63 @@ export function parseLesson(
 		// Check for :::extension-name props\n...\n::: (single or multi-token) OR single-line <custom-tag ...>
 		if (token.type === "paragraph") {
 			const rawTrimmed = token.raw.trim();
-			const dirMatch = rawTrimmed.match(
-				/^:::([a-z][a-z0-9_-]*)(?:[ \t]+([^\n]*))?\n([\s\S]*?)\n:::$/i,
-			);
-			if (dirMatch) {
-				const extName = dirMatch[1].toLowerCase();
-				if (isExtensionDirective(extName, options)) {
-					flushMarkdown();
-					const extAttrs = parseAttributes(dirMatch[2] || "");
-					blocks.push({
-						type: "extension",
-						name: extName,
-						props: extAttrs,
-						body: dirMatch[3].trim(),
-						...(extAttrs.src ? { src: extAttrs.src } : {}),
-					});
-					continue;
-				}
-			}
 			const openDirMatch = rawTrimmed.match(
-				/^:::([a-z][a-z0-9_-]*)(?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/i,
+				/^(:{3,})([a-z][a-z0-9_-]*)(?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/i,
 			);
 			if (openDirMatch) {
-				const extName = openDirMatch[1].toLowerCase();
+				const fenceLenMin = openDirMatch[1].length;
+				const extName = openDirMatch[2].toLowerCase();
 				if (isExtensionDirective(extName, options)) {
+					const rest = openDirMatch[4] ?? "";
+					const inlineClose = rest
+						? updateDirectiveDepth(rest, extName, 1, fenceLenMin)
+						: { depth: 1, closeStart: -1, afterClose: "" };
+					if (inlineClose.depth === 0 && inlineClose.closeStart !== -1) {
+						flushMarkdown();
+						const extAttrs = parseAttributes(openDirMatch[3] || "");
+						blocks.push({
+							type: "extension",
+							name: extName,
+							props: extAttrs,
+							body: rest.slice(0, inlineClose.closeStart).trim(),
+							...(extAttrs.src ? { src: extAttrs.src } : {}),
+						});
+						const trailing = inlineClose.afterClose.trim();
+						if (trailing) {
+							const extraTokens = marked.lexer(trailing);
+							tokens.splice(tokenIdx + 1, 0, ...extraTokens);
+						}
+						continue;
+					}
+					let depth = inlineClose.depth;
 					let endIdx = -1;
-					let collected = openDirMatch[3] ? `${openDirMatch[3]}\n\n` : "";
+					let trailingAfterClose = "";
+					let collected = rest ? `${rest}\n\n` : "";
 					for (let j = tokenIdx + 1; j < tokens.length; j++) {
-						const nextRaw = tokens[j].raw;
-						const closeMatch = nextRaw.match(/^([\s\S]*?)\n?:::\s*$/);
-						if (closeMatch) {
-							collected += closeMatch[1];
+						const nextToken = tokens[j];
+						const nextRaw = nextToken.raw;
+						if (nextToken.type === "code") {
+							collected += nextRaw;
+							continue;
+						}
+						const step = updateDirectiveDepth(
+							nextRaw,
+							extName,
+							depth,
+							fenceLenMin,
+						);
+						if (step.depth === 0 && step.closeStart !== -1) {
+							collected += nextRaw.slice(0, step.closeStart);
+							trailingAfterClose = step.afterClose.trim();
 							endIdx = j;
 							break;
 						}
+						depth = step.depth;
 						collected += nextRaw;
 					}
 					if (endIdx !== -1) {
 						flushMarkdown();
-						const extAttrs = parseAttributes(openDirMatch[2] || "");
+						const extAttrs = parseAttributes(openDirMatch[3] || "");
 						blocks.push({
 							type: "extension",
 							name: extName,
@@ -568,27 +863,51 @@ export function parseLesson(
 							body: collected.trim(),
 							...(extAttrs.src ? { src: extAttrs.src } : {}),
 						});
+						if (trailingAfterClose) {
+							const extraTokens = marked.lexer(trailingAfterClose);
+							tokens.splice(endIdx + 1, 0, ...extraTokens);
+						}
 						tokenIdx = endIdx;
 						continue;
 					}
 				}
 			}
-			const inlineTagMatch =
-				rawTrimmed.match(
-					/^<([a-z][a-z0-9-]*)(?:\s+([^>]*))?>([\s\S]*?)<\/\1>$/i,
-				) || rawTrimmed.match(/^<([a-z][a-z0-9-]*)(?:\s+([^>]*?))?\s*\/>$/i);
-			if (inlineTagMatch) {
-				const tag = inlineTagMatch[1].toLowerCase();
-				if (isExtensionTag(tag, options)) {
+			const inlineCompleteTag = matchCompleteTag(rawTrimmed);
+			if (inlineCompleteTag && isExtensionTag(inlineCompleteTag.tag, options)) {
+				flushMarkdown();
+				const extAttrs = parseAttributes(inlineCompleteTag.attrString);
+				blocks.push({
+					type: "extension",
+					name: inlineCompleteTag.tag,
+					props: extAttrs,
+					body: inlineCompleteTag.body.trim(),
+					...(extAttrs.src ? { src: extAttrs.src } : {}),
+				});
+				continue;
+			}
+			const inlineOpenTag = parseOpeningTag(rawTrimmed);
+			if (
+				inlineOpenTag &&
+				!inlineOpenTag.selfClosing &&
+				isExtensionTag(inlineOpenTag.tag, options)
+			) {
+				const afterOpen = rawTrimmed.slice(inlineOpenTag.endIndex);
+				const startDepth = updateTagDepth(afterOpen, inlineOpenTag.tag, 1);
+				if (startDepth.depth === 0 && startDepth.closeStart !== -1) {
 					flushMarkdown();
-					const extAttrs = parseAttributes(inlineTagMatch[2] || "");
+					const extAttrs = parseAttributes(inlineOpenTag.attrString);
 					blocks.push({
 						type: "extension",
-						name: tag,
+						name: inlineOpenTag.tag,
 						props: extAttrs,
-						body: (inlineTagMatch[3] || "").trim(),
+						body: afterOpen.slice(0, startDepth.closeStart).trim(),
 						...(extAttrs.src ? { src: extAttrs.src } : {}),
 					});
+					const trailing = afterOpen.slice(startDepth.closeEnd).trim();
+					if (trailing) {
+						const extraTokens = marked.lexer(trailing);
+						tokens.splice(tokenIdx + 1, 0, ...extraTokens);
+					}
 					continue;
 				}
 			}
@@ -665,7 +984,11 @@ export function parseChapter(
 						fs.realpathSync(path.resolve(chapterRoot)),
 						fs.realpathSync(fullPath),
 					);
-					if (relLesson.startsWith("..") || path.isAbsolute(relLesson)) {
+					if (
+						relLesson === ".." ||
+						relLesson.startsWith(`..${path.sep}`) ||
+						path.isAbsolute(relLesson)
+					) {
 						continue;
 					}
 					const lessonContent = fs.readFileSync(fullPath, "utf-8");
@@ -701,6 +1024,126 @@ export function parseChapter(
 	extractLessonsFromTokens(tokens);
 
 	// Setup prev/next links
+	for (let i = 0; i < lessons.length; i++) {
+		if (i > 0 && !lessons[i].meta.prevSlug) {
+			lessons[i].meta.prevSlug = lessons[i - 1].meta.slug;
+			lessons[i].meta.prevTitle = lessons[i - 1].meta.title;
+		}
+		if (i < lessons.length - 1 && !lessons[i].meta.nextSlug) {
+			lessons[i].meta.nextSlug = lessons[i + 1].meta.slug;
+			lessons[i].meta.nextTitle = lessons[i + 1].meta.title;
+		}
+	}
+
+	return { meta, lessons };
+}
+
+export async function parseChapterAsync(
+	content: string,
+	options: BuildOptions = {},
+	callerDir: string = process.cwd(),
+): Promise<Chapter> {
+	const parsed = matter(content);
+	const validation = ChapterFrontmatterSchema.safeParse(parsed.data);
+
+	if (!validation.success) {
+		logger.error(`Chapter Frontmatter Validation Error:`);
+		validation.error.issues.forEach((err) => {
+			logger.error(`- ${err.path.join(".")}: ${err.message}`);
+		});
+		throw new Error("Invalid Frontmatter in Chapter");
+	}
+	const data = validation.data;
+
+	const meta: ChapterMeta = {
+		...data,
+		title: data.title || "Untitled Chapter",
+		slug:
+			data.slug ||
+			(data.title || "untitled")
+				.toLowerCase()
+				.replace(/[^a-z0-9]+/g, "-")
+				.replace(/(^-|-$)/g, "") ||
+			"untitled",
+	};
+
+	const tokens = marked.lexer(parsed.content);
+	const lessonRefs: Array<{ title: string; fullPath: string }> = [];
+
+	// biome-ignore lint/suspicious/noExplicitAny: token AST traversal
+	const collectLessons = (tokenList: any[]) => {
+		for (const token of tokenList) {
+			if (
+				token.type === "link" &&
+				typeof token.href === "string" &&
+				token.href.endsWith(".md")
+			) {
+				const chapterRoot = options.contentBase || callerDir;
+				const fullPath = path.resolve(chapterRoot, token.href);
+				if (fs.existsSync(fullPath)) {
+					const relLesson = path.relative(
+						fs.realpathSync(path.resolve(chapterRoot)),
+						fs.realpathSync(fullPath),
+					);
+					if (
+						relLesson === ".." ||
+						relLesson.startsWith(`..${path.sep}`) ||
+						path.isAbsolute(relLesson)
+					) {
+						continue;
+					}
+					lessonRefs.push({ title: token.text, fullPath });
+				} else {
+					logger.warn(`[Chapter] Warning: Lesson file not found: ${fullPath}`);
+				}
+			} else if (token.tokens) {
+				collectLessons(token.tokens);
+			} else if (token.type === "list" && token.items) {
+				for (const item of token.items) {
+					if (item.tokens) {
+						collectLessons(item.tokens);
+					}
+				}
+			}
+		}
+	};
+	collectLessons(tokens);
+
+	const registry = options.extensionRegistry;
+	const { preloadLanguagesFromMarkdown } = await import(
+		"../renderer/markdown/index.js"
+	);
+	const lessons: Lesson[] = [];
+	for (const { title, fullPath } of lessonRefs) {
+		const lessonOptions: BuildOptions = {
+			...options,
+			contentBase: path.dirname(fullPath),
+			contentRoot:
+				options.contentRoot ?? path.resolve(options.contentBase || callerDir),
+		};
+		const rawSource = fs.readFileSync(fullPath, "utf-8");
+		const lessonContent = registry
+			? await registry.beforeParse(rawSource, {
+					filePath: fullPath,
+					options: lessonOptions,
+				})
+			: rawSource;
+		await preloadLanguagesFromMarkdown(lessonContent);
+		let lesson = parseLesson(
+			lessonContent,
+			lessonOptions,
+			path.dirname(fullPath),
+			title,
+			path.basename(fullPath),
+		);
+		lesson.meta.parentSlug = lesson.meta.parentSlug || meta.slug;
+		lesson.meta.parentTitle = lesson.meta.parentTitle || meta.title;
+		if (registry) {
+			lesson = await registry.transformLesson(lesson, lessonOptions);
+		}
+		lessons.push(lesson);
+	}
+
 	for (let i = 0; i < lessons.length; i++) {
 		if (i > 0 && !lessons[i].meta.prevSlug) {
 			lessons[i].meta.prevSlug = lessons[i - 1].meta.slug;

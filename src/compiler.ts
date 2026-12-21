@@ -15,7 +15,7 @@ import type { ExtensionRegistry } from "./extensions/registry.js";
 import {
 	buildChapter,
 	buildLesson,
-	parseChapter,
+	parseChapterAsync,
 	parseLesson,
 } from "./parser/mdx.js";
 import {
@@ -24,7 +24,7 @@ import {
 } from "./renderer/markdown/index.js";
 import { phoneRouteFromHtml } from "./renderer/phone-app.js";
 import { defaultExtensions } from "./stdlib/index.js";
-import type { BuildOptions, Chapter } from "./types.js";
+import type { BuildOptions, Chapter, Lesson } from "./types.js";
 
 /** Versioned handoff from Markdown compilation to Blog Kit rendering. */
 export interface CompiledDocument {
@@ -105,7 +105,7 @@ export function compileProject(
 	// Keep published paths distinct on case-insensitive and Unicode-normalizing hosts.
 	const outputKey = (slug: string) =>
 		path.resolve(outputRoot, `${slug}.html`).normalize("NFC").toLowerCase();
-	const outputs = new Set([outputKey(chapter.meta.slug)]);
+	const outputs = new Set([outputKey("index"), outputKey(chapter.meta.slug)]);
 	for (const [index, lesson] of chapter.lessons.entries()) {
 		const filename = outputKey(lesson.meta.slug);
 		if (outputs.has(filename))
@@ -137,6 +137,24 @@ export interface CompiledProjectWithExtensions extends CompiledDocument {
 	registry: ExtensionRegistry;
 }
 
+function validateChapterSlugs(chapter: Chapter, outputRoot: string): void {
+	const outputKey = (slug: string) =>
+		path.resolve(outputRoot, `${slug}.html`).normalize("NFC").toLowerCase();
+	const outputs = new Set([outputKey("index"), outputKey(chapter.meta.slug)]);
+	for (const [index, lesson] of chapter.lessons.entries()) {
+		const filename = outputKey(lesson.meta.slug);
+		if (outputs.has(filename))
+			throw new Error(`Duplicate or reserved lesson slug: ${lesson.meta.slug}`);
+		outputs.add(filename);
+		const previous = chapter.lessons[index - 1];
+		const next = chapter.lessons[index + 1];
+		lesson.meta.prevSlug = previous?.meta.slug;
+		lesson.meta.prevTitle = previous?.meta.title;
+		lesson.meta.nextSlug = next?.meta.slug;
+		lesson.meta.nextTitle = next?.meta.title;
+	}
+}
+
 export async function compileProjectAsync(
 	directory: string,
 	options: BuildOptions = {},
@@ -160,33 +178,32 @@ export async function compileProjectAsync(
 			.replace(/[-_]/, " ")
 			.replace(/\b\w/g, (char) => char.toUpperCase());
 
-	const rawLessons = await Promise.all(
-		files.map(async (file) => {
-			const source = resolveLessonPath(root, file);
-			const parseOpts: BuildOptions = {
-				...options,
-				extensionRegistry: registry,
-				contentBase: path.dirname(source),
-			};
-			const rawSource = await registry.beforeParse(
-				readFileSync(source, "utf8"),
-				{ filePath: source, options: parseOpts },
-			);
-			await preloadLanguagesFromMarkdown(rawSource);
-			let lesson = parseLesson(
-				rawSource,
-				parseOpts,
-				path.dirname(source),
-				undefined,
-				path.basename(file),
-			);
-			Object.assign(lesson, lessonConfiguration(config, file));
-			lesson.meta.parentSlug = "index";
-			lesson.meta.parentTitle = title;
-			lesson = await registry.transformLesson(lesson, parseOpts);
-			return lesson;
-		}),
-	);
+	const rawLessons: Lesson[] = [];
+	for (const file of files) {
+		const source = resolveLessonPath(root, file);
+		const parseOpts: BuildOptions = {
+			...options,
+			extensionRegistry: registry,
+			contentBase: path.dirname(source),
+		};
+		const rawSource = await registry.beforeParse(readFileSync(source, "utf8"), {
+			filePath: source,
+			options: parseOpts,
+		});
+		await preloadLanguagesFromMarkdown(rawSource);
+		let lesson = parseLesson(
+			rawSource,
+			parseOpts,
+			path.dirname(source),
+			undefined,
+			path.basename(file),
+		);
+		Object.assign(lesson, lessonConfiguration(config, file));
+		lesson.meta.parentSlug = "index";
+		lesson.meta.parentTitle = title;
+		lesson = await registry.transformLesson(lesson, parseOpts);
+		rawLessons.push(lesson);
+	}
 
 	let chapter: Chapter = {
 		meta: { title, slug: "index", description: config.description },
@@ -200,21 +217,7 @@ export async function compileProjectAsync(
 	chapter = await registry.transformChapter(chapter, chapterOpts);
 
 	const outputRoot = path.resolve(options.outDir ?? path.join(root, "out"));
-	const outputKey = (slug: string) =>
-		path.resolve(outputRoot, `${slug}.html`).normalize("NFC").toLowerCase();
-	const outputs = new Set([outputKey(chapter.meta.slug)]);
-	for (const [index, lesson] of chapter.lessons.entries()) {
-		const filename = outputKey(lesson.meta.slug);
-		if (outputs.has(filename))
-			throw new Error(`Duplicate or reserved lesson slug: ${lesson.meta.slug}`);
-		outputs.add(filename);
-		const previous = chapter.lessons[index - 1];
-		const next = chapter.lessons[index + 1];
-		lesson.meta.prevSlug = previous?.meta.slug;
-		lesson.meta.prevTitle = previous?.meta.title;
-		lesson.meta.nextSlug = next?.meta.slug;
-		lesson.meta.nextTitle = next?.meta.title;
-	}
+	validateChapterSlugs(chapter, outputRoot);
 	return {
 		version: 1,
 		kind: "chapter",
@@ -269,6 +272,7 @@ async function applyChapterHtmlTransforms(
 	});
 	if (nextIndex !== indexHtml) writeFileSync(indexPath, nextIndex, "utf8");
 
+	let nextAliasHtml: string | undefined;
 	if (chapter.meta.slug && chapter.meta.slug !== "index") {
 		const aliasPath = path.join(outDir, `${chapter.meta.slug}.html`);
 		if (existsSync(aliasPath)) {
@@ -277,6 +281,7 @@ async function applyChapterHtmlTransforms(
 				chapter,
 				options: buildOpts,
 			});
+			nextAliasHtml = nextAlias;
 			if (nextAlias !== aliasHtml) writeFileSync(aliasPath, nextAlias, "utf8");
 		}
 	}
@@ -297,8 +302,11 @@ async function applyChapterHtmlTransforms(
 		}
 		const courseRoute = phoneRouteFromHtml(nextIndex, chapter.meta.title, true);
 		routes["index.html"] = courseRoute;
-		if (chapter.meta.slug) {
-			routes[`${chapter.meta.slug}.html`] = courseRoute;
+		if (chapter.meta.slug && chapter.meta.slug !== "index") {
+			routes[`${chapter.meta.slug}.html`] =
+				nextAliasHtml !== undefined
+					? phoneRouteFromHtml(nextAliasHtml, chapter.meta.title, true)
+					: courseRoute;
 		}
 		writeFileSync(
 			phoneAppPath,
@@ -374,7 +382,9 @@ export async function buildFileAsync(
 	const parsed = matter(content);
 	const isChapter =
 		parsed.data.chapter === true || parsed.data.type === "chapter";
-	const standalone = options.standalone !== false;
+	const standalone = isChapter
+		? options.standalone === true
+		: options.standalone !== false;
 	const extensionAssets = await emitExtensionAssets(registry, outDir, {
 		standalone,
 	});
@@ -385,13 +395,16 @@ export async function buildFileAsync(
 		presentation,
 		...(hasCustomLayout ? { engineNavigation: "document" as const } : {}),
 		...options,
+		standalone,
 		extensionRegistry: registry,
 		extensionAssets,
 	};
 
 	if (isChapter) {
-		let chapter = parseChapter(content, baseOpts, contentBase);
+		let chapter = await parseChapterAsync(content, baseOpts, contentBase);
 		chapter = await registry.transformChapter(chapter, baseOpts);
+		await preloadChapterLanguages(chapter.lessons);
+		validateChapterSlugs(chapter, outDir);
 		const outPath = buildChapter(chapter, baseOpts);
 		await applyChapterHtmlTransforms(
 			registry,
@@ -418,6 +431,7 @@ export async function buildFileAsync(
 	);
 	lesson = { ...lesson, engineSettings };
 	lesson = await registry.transformLesson(lesson, baseOpts);
+	await preloadChapterLanguages([lesson]);
 	const outPath = buildLesson(lesson, baseOpts);
 	if (hasExtensionHtmlTransform(registry)) {
 		const html = readFileSync(outPath, "utf8");
