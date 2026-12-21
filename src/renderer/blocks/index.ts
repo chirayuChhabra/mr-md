@@ -14,7 +14,7 @@ function getFallbackRegistry(): ExtensionRegistry {
 	if (!fallbackRegistry) {
 		fallbackRegistry = new ExtensionRegistry();
 		for (const ext of defaultExtensions) {
-			fallbackRegistry.register(ext);
+			fallbackRegistry.register(ext, undefined, { builtin: true });
 		}
 	}
 	return fallbackRegistry;
@@ -40,6 +40,23 @@ export function renderBlockInner(
 	return { html: "" };
 }
 
+function findOpeningTagEnd(html: string, startIndex: number): number {
+	let quote: '"' | "'" | null = null;
+	for (let i = startIndex; i < html.length; i++) {
+		const ch = html[i];
+		if (quote) {
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+			continue;
+		}
+		if (ch === ">") return i;
+	}
+	return -1;
+}
+
 export function renderBlock(
 	block: Block,
 	idx: number,
@@ -54,11 +71,18 @@ export function renderBlock(
 			"src" in block &&
 			typeof block.src === "string" &&
 			!block.src.includes("\n") &&
-			block.src.includes(".")
+			!/\s/.test(block.src.trim()) &&
+			block.src.includes(".") &&
+			!/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(block.src.trim())
 		) {
 			const trimmed = result.html.trimStart();
 			const tag = trimmed.match(/^<[a-z0-9-]+/i)?.[0];
-			if (tag && trimmed.indexOf(">", tag.length) !== -1) {
+			const tagEnd = tag ? findOpeningTagEnd(trimmed, tag.length) : -1;
+			if (
+				tag &&
+				tagEnd !== -1 &&
+				!/\bdata-bk-src\s*=/.test(trimmed.slice(tag.length, tagEnd))
+			) {
 				result.html = `${tag} data-bk-src="${escAttr(block.src)}"${trimmed.slice(tag.length)}`;
 			}
 		}

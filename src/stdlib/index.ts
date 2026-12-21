@@ -35,6 +35,8 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "markdown" }>,
 					ctx.index,
 					ctx.options,
+					undefined,
+					ctx.lesson,
 				),
 		},
 		section: {
@@ -51,6 +53,7 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "important" }>,
 					ctx.index,
 					ctx.options,
+					ctx.lesson,
 				),
 		},
 		warning: {
@@ -59,6 +62,7 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "warning" }>,
 					ctx.index,
 					ctx.options,
+					ctx.lesson,
 				),
 		},
 		tip: {
@@ -67,6 +71,7 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "tip" }>,
 					ctx.index,
 					ctx.options,
+					ctx.lesson,
 				),
 		},
 		note: {
@@ -75,6 +80,7 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "note" }>,
 					ctx.index,
 					ctx.options,
+					ctx.lesson,
 				),
 		},
 		caution: {
@@ -83,6 +89,7 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "caution" }>,
 					ctx.index,
 					ctx.options,
+					ctx.lesson,
 				),
 		},
 		image: {
@@ -115,6 +122,7 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "columns" }>,
 					ctx.index,
 					ctx.options,
+					ctx.lesson,
 				),
 		},
 	},

@@ -173,7 +173,7 @@ export function renderWorld(
     <div class="bk-world-frame-slot"></div>
   </div>
 
-  ${block.caption ? `<figcaption class="bk-caption">${mdInline(block.caption)}</figcaption>` : ""}
+  ${block.caption ? `<figcaption class="bk-caption">${mdInline(block.caption, options)}</figcaption>` : ""}
   <script type="application/json" class="bk-sim-telemetry-schema">${escapeScriptJson(block.telemetry ?? {})}</script>
   <script type="application/json" class="bk-measurements-config">${escapeScriptJson(block.measurements ?? {})}</script>
 

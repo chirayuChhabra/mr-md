@@ -594,30 +594,41 @@ export function renderCodeBlock(text: string, lang?: string): string {
 </div>`;
 }
 
-export function mdToHtml(
-	md: string,
-	options?: BuildOptions,
-	_callerDir?: string,
-): {
-	html: string;
+interface ActiveMarkdownRenderState {
 	title: string;
 	headings: { id: string; text: string; level: number }[];
-} {
-	let title = "";
+	headingIdCounter: { value: number };
+	options?: BuildOptions;
+}
 
-	const headings: { id: string; text: string; level: number }[] = [];
-	let headingIdCounter = 0;
+const activeMarkdownRenderStack = new WeakMap<
+	BuildOptions,
+	ActiveMarkdownRenderState[]
+>();
 
-	const rendererOverrides = {
+function currentRenderState(
+	options: BuildOptions,
+): ActiveMarkdownRenderState | undefined {
+	const stack = activeMarkdownRenderStack.get(options);
+	return stack?.[stack.length - 1];
+}
+
+function makeRendererOverrides(
+	getState: () => ActiveMarkdownRenderState | undefined,
+) {
+	return {
 		heading(
 			this: {
 				parser: { parseInline: (tokens: unknown[]) => string };
 			},
 			token: { depth: number; text: string; tokens: unknown[] },
 		) {
+			const state = getState();
 			const depth = token.depth;
 			const rawText = token.text;
-			if (!title && (depth === 1 || depth === 2)) title = rawText.trim();
+			if (state && !state.title && (depth === 1 || depth === 2)) {
+				state.title = rawText.trim();
+			}
 			const plainText = DOMPurify.sanitize(rawText.replace(/`/g, ""), {
 				ALLOWED_TAGS: [],
 			});
@@ -625,9 +636,9 @@ export function mdToHtml(
 				.toLowerCase()
 				.replace(/[^a-z0-9]+/g, "-")
 				.replace(/(^-|-$)/g, "");
-			const id = `bk-${slug}-${headingIdCounter++}`;
-			if (depth === 2 || depth === 3) {
-				headings.push({ id, text: plainText, level: depth });
+			const id = `bk-${slug}-${state ? state.headingIdCounter.value++ : 0}`;
+			if (state && (depth === 2 || depth === 3)) {
+				state.headings.push({ id, text: plainText, level: depth });
 			}
 			const parsedText = sanitizeHtml(this.parser.parseInline(token.tokens));
 			return `<h${depth} id="${id}" class="bk-heading-${depth}">${parsedText}</h${depth}>`;
@@ -636,8 +647,9 @@ export function mdToHtml(
 			return '<hr class="bk-divider">';
 		},
 		code({ text, lang }: { text: string; lang?: string }) {
-			return options?.codeRenderer
-				? options.codeRenderer({ code: text, language: lang ?? "", options })
+			const opts = getState()?.options;
+			return opts?.codeRenderer
+				? opts.codeRenderer({ code: text, language: lang ?? "", options: opts })
 				: renderCodeBlock(text, lang);
 		},
 		image({
@@ -650,9 +662,10 @@ export function mdToHtml(
 			text: string;
 		}) {
 			let resolvedHref = href;
-			if (options) {
+			const opts = getState()?.options;
+			if (opts) {
 				try {
-					resolvedHref = resolveAssetSrc(href, options);
+					resolvedHref = resolveAssetSrc(href, opts);
 				} catch (e) {
 					logger.error(
 						`resolveAssetSrc failed: ${e instanceof Error ? e.message : e}`,
@@ -661,6 +674,58 @@ export function mdToHtml(
 			}
 			return `<img src="${escAttr(resolvedHref)}" alt="${escAttr(text || "")}" title="${escAttr(imgTitle || "")}" loading="lazy" decoding="async">`;
 		},
+	};
+}
+
+function withExtensionParser(
+	options: BuildOptions,
+	state: ActiveMarkdownRenderState,
+	run: (parser: Marked) => string,
+): string {
+	const registry = options.extensionRegistry;
+	if (!registry) {
+		throw new Error("Expected extensionRegistry on BuildOptions");
+	}
+	const parser = registry.getOrCreateMarkdownParser(
+		options,
+		() => new Marked(),
+		(instance) => {
+			instance.use(mathMarkedExtension);
+			instance.use({
+				renderer: makeRendererOverrides(() =>
+					currentRenderState(options),
+				) as never,
+			});
+		},
+	);
+	let stack = activeMarkdownRenderStack.get(options);
+	if (!stack) {
+		stack = [];
+		activeMarkdownRenderStack.set(options, stack);
+	}
+	stack.push(state);
+	try {
+		return run(parser);
+	} finally {
+		stack.pop();
+	}
+}
+
+export function mdToHtml(
+	md: string,
+	options?: BuildOptions,
+	_callerDir?: string,
+	headingIdCounter: { value: number } = { value: 0 },
+): {
+	html: string;
+	title: string;
+	headings: { id: string; text: string; level: number }[];
+} {
+	const state: ActiveMarkdownRenderState = {
+		title: "",
+		headings: [],
+		headingIdCounter,
+		options,
 	};
 
 	const processedMd = md.replace(
@@ -677,27 +742,42 @@ export function mdToHtml(
 	const hasMdExts =
 		options?.extensionRegistry?.hasMarkdownExtensions() ?? false;
 	let htmlRaw: string;
-	if (hasMdExts) {
-		const parser = new Marked();
-		parser.use(mathMarkedExtension);
-		parser.use({ renderer: rendererOverrides as never });
-		const extList =
-			options?.extensionRegistry?.getMarkdownExtensions(parser, options) ?? [];
-		if (extList.length > 0) {
-			parser.use(...extList);
-		}
-		htmlRaw = parser.parse(processedMd) as string;
+	if (hasMdExts && options) {
+		htmlRaw = withExtensionParser(
+			options,
+			state,
+			(parser) => parser.parse(processedMd) as string,
+		);
 	} else {
 		const renderer = new marked.Renderer();
-		Object.assign(renderer, rendererOverrides);
+		Object.assign(
+			renderer,
+			makeRendererOverrides(() => state),
+		);
 		htmlRaw = marked.parse(processedMd, { renderer }) as string;
 	}
 	const html = sanitizeHtml(htmlRaw);
 
-	return { html, title, headings };
+	return { html, title: state.title, headings: state.headings };
 }
 
-export function mdInline(text: string): string {
+export function mdInline(text: string, options?: BuildOptions): string {
+	const hasMdExts =
+		options?.extensionRegistry?.hasMarkdownExtensions() ?? false;
+	if (hasMdExts && options) {
+		const state: ActiveMarkdownRenderState = {
+			title: "",
+			headings: [],
+			headingIdCounter: { value: 0 },
+			options,
+		};
+		const htmlRaw = withExtensionParser(
+			options,
+			state,
+			(parser) => parser.parseInline(text) as string,
+		);
+		return sanitizeHtml(htmlRaw);
+	}
 	const htmlRaw = marked.parseInline(text) as string;
 	return sanitizeHtml(htmlRaw);
 }

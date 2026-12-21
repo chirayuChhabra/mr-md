@@ -16,6 +16,10 @@ export function renderImage(
 			block.caption,
 			`<div class="bk-media bk-media--image"><img src="${escAttr(src)}" alt="${escAttr(block.caption ?? "")}" loading="lazy" decoding="async"></div>`,
 			"neutral",
+			true,
+			undefined,
+			undefined,
+			options,
 		),
 	};
 }

@@ -24,6 +24,10 @@ export function renderAnimation(
             </iframe>
           </div>`,
 			block.accent ?? "neutral",
+			true,
+			undefined,
+			undefined,
+			options,
 		),
 	};
 }

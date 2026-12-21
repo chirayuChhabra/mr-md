@@ -87,6 +87,8 @@ export function renderSimulation(
 		block.accent ?? "blue",
 		true,
 		id,
+		undefined,
+		options,
 	);
 	const openMode = "workspace";
 	const height = block.height;
