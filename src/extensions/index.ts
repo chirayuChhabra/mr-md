@@ -1,3 +1,4 @@
+export type { MarkedExtension } from "marked";
 export { emitExtensionAssets } from "./assets.js";
 export {
 	type ExtensionConfigEntry,
@@ -16,6 +17,8 @@ export {
 	type ExtensionDevServer,
 	type ExtensionHtmlContext,
 	type ExtensionLayoutContext,
+	type ExtensionMarkdownContext,
+	type ExtensionParseContext,
 	type ExtensionSetupContext,
 	type ExtensionSlotContext,
 	type ExtensionSlotName,

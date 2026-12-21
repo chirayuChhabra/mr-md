@@ -631,4 +631,223 @@ Hello
 			});
 		}
 	}, 25000);
+
+	test("supports beforeParse and markdown hooks for code fences, chaining, inline syntax, and math", async () => {
+		const projDir = path.join(tempRoot, "pipeline-hooks-proj");
+		mkdirSync(projDir, { recursive: true });
+
+		writeFileSync(
+			path.join(projDir, "ext-marimo.js"),
+			`export default {
+  name: "marimo-ext",
+  apiVersion: 1,
+  async beforeParse(source) {
+    return source.replaceAll("{{GREETING}}", "Hello from beforeParse");
+  },
+  markdown() {
+    return {
+      renderer: {
+        code(token) {
+          if (token.lang === "python marimo") {
+            return '<div class="marimo-cell" data-mrmd-ext="marimo">' + token.text.trim() + '</div>';
+          }
+          return false;
+        },
+      },
+    };
+  },
+};
+`,
+		);
+
+		writeFileSync(
+			path.join(projDir, "ext-wiki.js"),
+			`export default {
+  name: "wiki-ext",
+  apiVersion: 1,
+  markdown() {
+    return {
+      extensions: [{
+        name: "wikiLink",
+        level: "inline",
+        start(src) { return src.indexOf("[["); },
+        tokenizer(src) {
+          const match = /^\\[\\[([^\\]]+)\\]\\]/.exec(src);
+          if (!match) return undefined;
+          return { type: "wikiLink", raw: match[0], label: match[1].trim() };
+        },
+        renderer(token) {
+          return '<a class="wiki-link" href="#' + token.label.toLowerCase() + '">' + token.label + '</a>';
+        },
+      }],
+    };
+  },
+};
+`,
+		);
+
+		writeFileSync(
+			path.join(projDir, "mrmd.config.json"),
+			JSON.stringify({
+				title: "Hooks Course",
+				extensions: ["./ext-marimo.js", "./ext-wiki.js"],
+			}),
+		);
+
+		writeFileSync(
+			path.join(projDir, "01-hooks.md"),
+			`---
+title: Hooks Demo
+---
+
+{{GREETING}} with [[Graphs]] and math $x^2$.
+
+\`\`\`python marimo
+import marimo as mo
+mo.md("hi")
+\`\`\`
+
+\`\`\`js
+const regular = 1;
+\`\`\`
+
+- Nested fence:
+  \`\`\`python marimo
+  mo.md("nested")
+  \`\`\`
+`,
+		);
+
+		const indexPath = await buildProjectAsync(projDir);
+		const outDir = path.dirname(indexPath);
+		const html = readFileSync(path.join(outDir, "01-hooks.html"), "utf8");
+
+		// Stage 1: beforeParse ran
+		expect(html).toContain("Hello from beforeParse");
+		expect(html).not.toContain("{{GREETING}}");
+
+		// Stage 2: marimo code fence intercepted (top-level AND nested inside list)
+		expect(html).toContain(
+			'<div class="marimo-cell" data-mrmd-ext="marimo">import marimo as mo',
+		);
+		expect(html).toContain('mo.md("nested")</div>');
+
+		// Fallback via `return false` preserves Mr. Markdown's default Shiki code block
+		expect(html).toContain("bk-code-block");
+		expect(html).toContain("shiki");
+		expect(html).toContain("regular");
+
+		// Stage 2: second extension's custom inline tokenizer ran alongside KaTeX
+		expect(html).toContain('<a class="wiki-link" href="#graphs">Graphs</a>');
+		expect(html).toContain("katex");
+
+		// Also verify buildFileAsync runs beforeParse + markdown hooks
+		const soloPath = path.join(projDir, "solo.md");
+		writeFileSync(soloPath, "---\ntitle: Solo\n---\n\n{{GREETING}}\n\n```python marimo\nprint(1)\n```\n");
+		const soloRes = await buildFileAsync(soloPath);
+		const soloHtml = readFileSync(soloRes.outPath, "utf8");
+		expect(soloHtml).toContain("Hello from beforeParse");
+		expect(soloHtml).toContain('<div class="marimo-cell" data-mrmd-ext="marimo">print(1)</div>');
+	});
+
+	test("chains competing markdown code renderers, caches markdown() per options, and passes extensionRegistry to transformChapter", async () => {
+		const projDir = path.join(tempRoot, "chain-and-cache-proj");
+		mkdirSync(projDir, { recursive: true });
+
+		let sqlFactoryCalls = 0;
+		let chapterSawRegistry = false;
+
+		const extA = defineExtension({
+			name: "fence-a",
+			markdown() {
+				return {
+					renderer: {
+						code(token) {
+							if (token.lang === "python marimo") {
+								return `<div class="ext-a">${token.text.trim()}</div>`;
+							}
+							return false;
+						},
+					},
+				};
+			},
+		});
+
+		const extB = defineExtension({
+			name: "fence-b",
+			markdown() {
+				sqlFactoryCalls++;
+				return {
+					renderer: {
+						code(token) {
+							if (token.lang === "sql live") {
+								return `<div class="ext-b">${token.text.trim()}</div>`;
+							}
+							return false;
+						},
+					},
+				};
+			},
+		});
+
+		const chapterExt = defineExtension({
+			name: "chapter-inspector",
+			transformChapter(chapter, { options }) {
+				chapterSawRegistry = Boolean(options.extensionRegistry);
+				return chapter;
+			},
+		});
+
+		const { ExtensionRegistry } = await import(
+			"../src/extensions/registry.js"
+		);
+		const { defaultExtensions } = await import("../src/stdlib/index.js");
+		const registry = new ExtensionRegistry();
+		for (const ext of [...defaultExtensions, extA, extB, chapterExt]) {
+			registry.register(ext);
+		}
+
+		writeFileSync(
+			path.join(projDir, "01-chain.md"),
+			`---
+title: Chain Test
+---
+
+\`\`\`python marimo
+a = 1
+\`\`\`
+
+<div class="callout-wrap"></div>
+
+\`\`\`sql live
+SELECT 1;
+\`\`\`
+
+\`\`\`rust
+fn main() {}
+\`\`\`
+`,
+		);
+
+		const indexPath = await buildProjectAsync(projDir, {
+			extensionRegistry: registry,
+		});
+		const html = readFileSync(
+			path.join(path.dirname(indexPath), "01-chain.html"),
+			"utf8",
+		);
+
+		expect(chapterSawRegistry).toBe(true);
+		expect(html).toContain('<div class="ext-a">a = 1</div>');
+		expect(html).toContain('<div class="ext-b">SELECT 1;</div>');
+		expect(html).toContain("bk-code-block");
+		expect(html).toContain("shiki");
+		// Calling mdToHtml twice with the same options hits WeakMap cache
+		const { mdToHtml } = await import("../src/renderer/markdown/sanitize.js");
+		const sharedOpts = { extensionRegistry: registry };
+		const beforeCalls = sqlFactoryCalls;
+		mdToHtml("```sql live\nSELECT 2;\n```", sharedOpts);
+		mdToHtml("```sql live\nSELECT 3;\n```", sharedOpts);
+		expect(sqlFactoryCalls - beforeCalls).toBe(1);
+	});
 });

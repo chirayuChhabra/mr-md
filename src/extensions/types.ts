@@ -1,3 +1,4 @@
+import type { Marked, MarkedExtension } from "marked";
 import type { NavItem } from "../renderer/utils.js";
 import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
 
@@ -94,12 +95,37 @@ export interface ExtensionSetupContext {
 	settings: Record<string, unknown>;
 }
 
+export interface ExtensionParseContext {
+	filePath?: string;
+	options: BuildOptions;
+}
+
+export interface ExtensionMarkdownContext {
+	marked: Marked;
+	options: BuildOptions;
+}
+
 export interface MrmdExtension {
 	readonly name: string;
 	readonly apiVersion?: typeof MRMD_EXTENSION_API_VERSION;
 
 	/** Optional async initialization called once when the extension is loaded. */
 	setup?(ctx: ExtensionSetupContext): void | Promise<void>;
+
+	/** Transform raw Markdown source before frontmatter and block parsing. */
+	beforeParse?(
+		source: string,
+		ctx: ExtensionParseContext,
+	): string | undefined | Promise<string | undefined>;
+
+	/**
+	 * Register native `marked` extensions (tokenizers, renderers, hooks) for every
+	 * Markdown render, including blocks nested inside callouts, columns, and lists.
+	 * Returning `false` from a renderer delegates to the next extension or default renderer.
+	 */
+	markdown?(
+		ctx: ExtensionMarkdownContext,
+	): MarkedExtension | MarkedExtension[] | undefined;
 
 	/** Block renderers keyed by block type (e.g. "marimo", "quiz", "markdown"). */
 	blocks?: Record<string, ExtensionBlockHandler<Block>>;

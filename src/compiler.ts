@@ -168,8 +168,13 @@ export async function compileProjectAsync(
 				extensionRegistry: registry,
 				contentBase: path.dirname(source),
 			};
-			let lesson = parseLesson(
+			const rawSource = await registry.beforeParse(
 				readFileSync(source, "utf8"),
+				{ filePath: source, options: parseOpts },
+			);
+			await preloadLanguagesFromMarkdown(rawSource);
+			let lesson = parseLesson(
+				rawSource,
 				parseOpts,
 				path.dirname(source),
 				undefined,
@@ -188,7 +193,11 @@ export async function compileProjectAsync(
 		presentation: projectSettings(config),
 		lessons: rawLessons,
 	};
-	chapter = await registry.transformChapter(chapter, options);
+	const chapterOpts: BuildOptions = {
+		...options,
+		extensionRegistry: registry,
+	};
+	chapter = await registry.transformChapter(chapter, chapterOpts);
 
 	const outputRoot = path.resolve(options.outDir ?? path.join(root, "out"));
 	const outputKey = (slug: string) =>
@@ -356,7 +365,11 @@ export async function buildFileAsync(
 			config,
 			builtins: defaultExtensions,
 		}));
-	const content = readFileSync(resolvedFile, "utf8");
+	const rawFileContent = readFileSync(resolvedFile, "utf8");
+	const content = await registry.beforeParse(rawFileContent, {
+		filePath: resolvedFile,
+		options: { ...options, contentBase, extensionRegistry: registry },
+	});
 	await preloadLanguagesFromMarkdown(content);
 	const parsed = matter(content);
 	const isChapter =

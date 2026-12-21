@@ -1,10 +1,11 @@
 import matter from "@11ty/gray-matter";
 import DOMPurify from "isomorphic-dompurify";
+import { Marked } from "marked";
 import { logger } from "../../cli/logger.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { resolveAssetSrc } from "../utils.js";
 import { normalizeLanguage, shiki } from "./highlighter.js";
-import { marked } from "./math.js";
+import { marked, mathMarkedExtension } from "./math.js";
 import { highlightCode } from "./runner-highlighter.js";
 import { getLanguageDisplay, LANG_DISPLAY } from "./syntax-theme.js";
 
@@ -607,47 +608,59 @@ export function mdToHtml(
 	const headings: { id: string; text: string; level: number }[] = [];
 	let headingIdCounter = 0;
 
-	const renderer = new marked.Renderer();
-	renderer.heading = function (token) {
-		const depth = token.depth;
-		const rawText = token.text;
-		if (!title && (depth === 1 || depth === 2)) title = rawText.trim();
-		const plainText = DOMPurify.sanitize(rawText.replace(/`/g, ""), {
-			ALLOWED_TAGS: [],
-		});
-		const slug = plainText
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, "-")
-			.replace(/(^-|-$)/g, "");
-		const id = `bk-${slug}-${headingIdCounter++}`;
-		if (depth === 2 || depth === 3) {
-			headings.push({ id, text: plainText, level: depth });
-		}
-		const parsedText = sanitizeHtml(this.parser.parseInline(token.tokens));
-		return `<h${depth} id="${id}" class="bk-heading-${depth}">${parsedText}</h${depth}>`;
-	};
-
-	renderer.hr = () => {
-		return '<hr class="bk-divider">';
-	};
-
-	renderer.code = ({ text, lang }) =>
-		options?.codeRenderer
-			? options.codeRenderer({ code: text, language: lang ?? "", options })
-			: renderCodeBlock(text, lang);
-
-	renderer.image = ({ href, title, text }) => {
-		let resolvedHref = href;
-		if (options) {
-			try {
-				resolvedHref = resolveAssetSrc(href, options);
-			} catch (e) {
-				logger.error(
-					`resolveAssetSrc failed: ${e instanceof Error ? e.message : e}`,
-				);
+	const rendererOverrides = {
+		heading(
+			this: {
+				parser: { parseInline: (tokens: unknown[]) => string };
+			},
+			token: { depth: number; text: string; tokens: unknown[] },
+		) {
+			const depth = token.depth;
+			const rawText = token.text;
+			if (!title && (depth === 1 || depth === 2)) title = rawText.trim();
+			const plainText = DOMPurify.sanitize(rawText.replace(/`/g, ""), {
+				ALLOWED_TAGS: [],
+			});
+			const slug = plainText
+				.toLowerCase()
+				.replace(/[^a-z0-9]+/g, "-")
+				.replace(/(^-|-$)/g, "");
+			const id = `bk-${slug}-${headingIdCounter++}`;
+			if (depth === 2 || depth === 3) {
+				headings.push({ id, text: plainText, level: depth });
 			}
-		}
-		return `<img src="${escAttr(resolvedHref)}" alt="${escAttr(text || "")}" title="${escAttr(title || "")}" loading="lazy" decoding="async">`;
+			const parsedText = sanitizeHtml(this.parser.parseInline(token.tokens));
+			return `<h${depth} id="${id}" class="bk-heading-${depth}">${parsedText}</h${depth}>`;
+		},
+		hr() {
+			return '<hr class="bk-divider">';
+		},
+		code({ text, lang }: { text: string; lang?: string }) {
+			return options?.codeRenderer
+				? options.codeRenderer({ code: text, language: lang ?? "", options })
+				: renderCodeBlock(text, lang);
+		},
+		image({
+			href,
+			title: imgTitle,
+			text,
+		}: {
+			href: string;
+			title: string | null;
+			text: string;
+		}) {
+			let resolvedHref = href;
+			if (options) {
+				try {
+					resolvedHref = resolveAssetSrc(href, options);
+				} catch (e) {
+					logger.error(
+						`resolveAssetSrc failed: ${e instanceof Error ? e.message : e}`,
+					);
+				}
+			}
+			return `<img src="${escAttr(resolvedHref)}" alt="${escAttr(text || "")}" title="${escAttr(imgTitle || "")}" loading="lazy" decoding="async">`;
+		},
 	};
 
 	const processedMd = md.replace(
@@ -661,7 +674,24 @@ export function mdToHtml(
 		},
 	);
 
-	const htmlRaw = marked.parse(processedMd, { renderer }) as string;
+	const hasMdExts =
+		options?.extensionRegistry?.hasMarkdownExtensions() ?? false;
+	let htmlRaw: string;
+	if (hasMdExts) {
+		const parser = new Marked();
+		parser.use(mathMarkedExtension);
+		parser.use({ renderer: rendererOverrides as never });
+		const extList =
+			options?.extensionRegistry?.getMarkdownExtensions(parser, options) ?? [];
+		if (extList.length > 0) {
+			parser.use(...extList);
+		}
+		htmlRaw = parser.parse(processedMd) as string;
+	} else {
+		const renderer = new marked.Renderer();
+		Object.assign(renderer, rendererOverrides);
+		htmlRaw = marked.parse(processedMd, { renderer }) as string;
+	}
 	const html = sanitizeHtml(htmlRaw);
 
 	return { html, title, headings };

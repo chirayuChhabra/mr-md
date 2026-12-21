@@ -1,3 +1,4 @@
+import type { Marked, MarkedExtension } from "marked";
 import { renderMarkdown } from "../renderer/blocks/markdown.js";
 import type { NavItem } from "../renderer/utils.js";
 import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
@@ -7,6 +8,7 @@ import {
 	type ExtensionBuildContext,
 	type ExtensionDevServer,
 	type ExtensionHtmlContext,
+	type ExtensionParseContext,
 	type ExtensionSlotContext,
 	type ExtensionSlotName,
 	MRMD_EXTENSION_API_VERSION,
@@ -24,6 +26,10 @@ export class ExtensionRegistry {
 	private readonly blockHandlers = new Map<
 		string,
 		ExtensionBlockHandler<Block>
+	>();
+	private readonly markdownExtCache = new WeakMap<
+		BuildOptions,
+		MarkedExtension[]
 	>();
 
 	register(extension: MrmdExtension, baseDir?: string): void {
@@ -54,6 +60,47 @@ export class ExtensionRegistry {
 
 	hasBlock(name: string): boolean {
 		return this.blockHandlers.has(name);
+	}
+
+	hasMarkdownExtensions(): boolean {
+		return this.extensions.some(
+			({ extension }) => typeof extension.markdown === "function",
+		);
+	}
+
+	async beforeParse(
+		source: string,
+		ctx: ExtensionParseContext,
+	): Promise<string> {
+		let current = source;
+		for (const { extension } of this.extensions) {
+			if (extension.beforeParse) {
+				const next = await extension.beforeParse(current, ctx);
+				if (typeof next === "string") current = next;
+			}
+		}
+		return current;
+	}
+
+	getMarkdownExtensions(
+		markedInstance: Marked,
+		options: BuildOptions,
+	): MarkedExtension[] {
+		const cached = this.markdownExtCache.get(options);
+		if (cached) return cached;
+		const collected: MarkedExtension[] = [];
+		for (const { extension } of this.extensions) {
+			if (!extension.markdown) continue;
+			const result = extension.markdown({ marked: markedInstance, options });
+			if (!result) continue;
+			if (Array.isArray(result)) {
+				collected.push(...result);
+			} else {
+				collected.push(result);
+			}
+		}
+		this.markdownExtCache.set(options, collected);
+		return collected;
 	}
 
 	renderBlock(

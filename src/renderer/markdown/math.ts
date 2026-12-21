@@ -70,6 +70,9 @@ const inlineMathExtension = {
 	},
 };
 
-marked.use({ extensions: [blockMathExtension, inlineMathExtension] });
+export const mathMarkedExtension = {
+	extensions: [blockMathExtension, inlineMathExtension],
+};
+marked.use(mathMarkedExtension);
 
 export { marked };
