@@ -29,6 +29,8 @@ Build output goes into `out/` next to the input file. For a chapter, run `bunx m
 
 See [Blog Kit configuration and engine contracts](docs/blog-kit.md) for chapter defaults, lesson overrides, and replaceable rendering engines.
 
+See [Extensions](docs/extensions.md) for custom blocks, parser hooks, UI slots, the right-side extension bar (`activityBar`), dev-server routes, and the `extensionSecurity` permission model.
+
 ## CLI Commands
 
 | Command | Description |
@@ -62,6 +64,7 @@ See the [Agent Skills documentation](https://mrmarkdown.com/agent-skills) for de
 - **Theming** — light/dark modes, color palettes, and UI style variants
 - **Callouts** — GitHub-flavored alert blockquotes
 - **Columns** — responsive side-by-side layouts
+- **Extensions** — versioned extension API (`mr-md/extensions`) for custom blocks, parser hooks, UI slots, right-side activity bar buttons, layouts, and dev-server routes
 - **Hot Reloading** — instant feedback during development
 
 Python runners load Skulpt from a CDN. Other languages such as C++ and Rust use Wandbox and send code and input to that service; those runners require network access. JavaScript and TypeScript run in a browser worker. Quizzes provide client-side practice and include their answers in the page.
