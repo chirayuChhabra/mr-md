@@ -477,9 +477,27 @@ window.MrMarkdown?.registerExtension("tutor-ext", {
 
 			// Navigate via SPA: bar button and active state persist
 			await page.click('a.bk-end-link--next[href="02-second.html"]');
-			await page.waitForFunction(() => document.title.includes("Second"), {
-				timeout: 5000,
-			});
+			await page.waitForFunction(
+				(sel: string) => {
+					if (
+						!document.title.includes("Second") ||
+						!window.location.pathname.endsWith("02-second.html")
+					) {
+						return false;
+					}
+					const btn = document.querySelector(sel);
+					if (!btn) return false;
+					const rect = btn.getBoundingClientRect();
+					if (rect.width === 0 || rect.height === 0) return false;
+					const hit = document.elementFromPoint(
+						rect.left + rect.width / 2,
+						rect.top + rect.height / 2,
+					);
+					return Boolean(hit && btn.contains(hit));
+				},
+				{ timeout: 5000 },
+				btnSelector,
+			);
 			const afterNavState = await page.$eval(btnSelector, (el) => ({
 				pressed: el.getAttribute("aria-pressed"),
 				active: el.getAttribute("data-active"),
@@ -488,6 +506,12 @@ window.MrMarkdown?.registerExtension("tutor-ext", {
 
 			// Toggle off on second click
 			await page.click(btnSelector);
+			await page.waitForFunction(
+				(sel: string) =>
+					document.querySelector(sel)?.getAttribute("aria-pressed") === "false",
+				{ timeout: 5000 },
+				btnSelector,
+			);
 			const finalState = await page.$eval(btnSelector, (el) => ({
 				pressed: el.getAttribute("aria-pressed"),
 				active: el.getAttribute("data-active"),

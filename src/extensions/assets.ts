@@ -14,7 +14,12 @@ import { assertPermission } from "./security.js";
 import type { ExtensionAsset } from "./types.js";
 
 function sanitizeExtId(name: string, usedIds: Set<string>): string {
-	const raw = name.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+	let raw = name.replace(/[^a-zA-Z0-9._-]+/g, "-");
+	let start = 0;
+	let end = raw.length;
+	while (start < end && raw[start] === "-") start++;
+	while (end > start && raw[end - 1] === "-") end--;
+	raw = raw.slice(start, end);
 	const base =
 		!raw || raw === "." || raw === ".." || /^[.-]+$/.test(raw) ? "ext" : raw;
 	const lowerBase = base.toLowerCase();
@@ -176,11 +181,12 @@ export async function emitExtensionAssets(
 			if (typeof bunRuntime?.build === "function") {
 				const realBase = realpathSync(baseDir);
 				let escapeError: Error | undefined;
-				const rejectEscape = (importPath: string) => {
-					escapeError = new Error(
-						`Extension "${extension.name}" clientEntry import escapes extension directory: ${importPath}`,
-					);
-					throw escapeError;
+				const recordEscape = (importPath: string) => {
+					if (!escapeError) {
+						escapeError = new Error(
+							`Extension "${extension.name}" clientEntry import escapes extension directory: ${importPath}`,
+						);
+					}
 				};
 				const confineImportsPlugin = {
 					name: "mrmd-confine-ext-imports",
@@ -196,7 +202,8 @@ export async function emitExtensionAssets(
 					}) {
 						build.onResolve({ filter: /.*/ }, (args) => {
 							if (args.path.toLowerCase().startsWith("file:")) {
-								rejectEscape(args.path);
+								recordEscape(args.path);
+								return { path: "mrmd-escape-blocked", external: true };
 							}
 							if (!args.path.startsWith(".") && !path.isAbsolute(args.path)) {
 								return undefined;
@@ -208,7 +215,8 @@ export async function emitExtensionAssets(
 								rawRel.startsWith(`..${path.sep}`) ||
 								path.isAbsolute(rawRel)
 							) {
-								rejectEscape(args.path);
+								recordEscape(args.path);
+								return { path: "mrmd-escape-blocked", external: true };
 							}
 							const probePaths = [
 								candidate,
@@ -238,7 +246,8 @@ export async function emitExtensionAssets(
 									rel.startsWith(`..${path.sep}`) ||
 									path.isAbsolute(rel)
 								) {
-									rejectEscape(args.path);
+									recordEscape(args.path);
+									return { path: "mrmd-escape-blocked", external: true };
 								}
 							}
 							return undefined;
@@ -252,7 +261,9 @@ export async function emitExtensionAssets(
 								rel.startsWith(`..${path.sep}`) ||
 								path.isAbsolute(rel)
 							) {
-								rejectEscape(args.path);
+								// Avoid throwing inside onLoad: Bun 1.3 on Windows panics formatting backslash paths.
+								recordEscape(args.path);
+								return { contents: "", loader: "js" };
 							}
 							return undefined;
 						});
