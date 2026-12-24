@@ -1,4 +1,5 @@
-import type { BuildOptions } from "../../types.js";
+import { sanitizeExtensionIcon } from "../../extensions/security.js";
+import type { BuildOptions, Chapter, Lesson } from "../../types.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { escapeScriptJson } from "../markdown/chrome.js";
 import {
@@ -68,6 +69,23 @@ function renderThemePanelContent(
 	`;
 }
 
+function renderExtensionBar(opts: BuildOptions): string {
+	const items = opts.extensionRegistry?.getActivityBarItems() ?? [];
+	if (items.length === 0) return "";
+	const buttons = items
+		.map((item) => {
+			const safeExt = escAttr(item.extensionName);
+			const safeId = escAttr(item.id);
+			const safeLabel = escAttr(item.label);
+			const safeIcon = sanitizeExtensionIcon(item.icon, item.label);
+			return `<button type="button" class="bk-ext-bar-btn" data-mrmd-ext-action="${safeExt}" data-mrmd-action-id="${safeId}" data-active="false" aria-pressed="false" aria-label="${safeLabel}" title="${safeLabel}"><span class="bk-ext-bar-icon" aria-hidden="true">${safeIcon}</span></button>`;
+		})
+		.join("\n      ");
+	return `<aside class="bk-ext-bar" id="bk-ext-bar" aria-label="Extensions">
+      ${buttons}
+    </aside>`;
+}
+
 export function renderLayout(
 	title: string,
 	description: string | undefined,
@@ -81,7 +99,9 @@ export function renderLayout(
 	sidebarTitle?: string,
 	docTelemetryButtonHtml: string = "",
 	docTelemetryPanelHtml: string = "",
+	slotSubject: { lesson?: Lesson; chapter?: Chapter } = {},
 ): string {
+	const slotCtx = { ...slotSubject, options: opts };
 	const theme = opts.theme ?? "light";
 	const schemeAttr = `data-theme="${escAttr(theme)}"`;
 	const preset = opts.preset ?? {};
@@ -136,6 +156,7 @@ ${opts.documentBase ? `<base data-bk-course-root href="${escAttr(opts.documentBa
 })();
 </script>
 <meta charset="UTF-8">
+${opts.engineNavigation === "document" ? '<meta name="bk-engine-navigation" content="document">' : ""}
 ${opts.phoneApp ? `<meta name="bk-phone-app" content="${escAttr(opts.phoneApp)}">` : ""}
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${escHtml(title)}</title>
@@ -144,6 +165,15 @@ ${description ? `<meta name="description" content="${escHtml(description)}">` : 
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,650;9..144,760&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Syne:wght@600;700;800&family=Playfair+Display:ital,wght@0,400..700;1,400..700&family=Lora:ital,wght@0,400..700;1,400..700&display=swap" rel="stylesheet">
 
 ${opts.head ?? ""}
+${opts.extensionRegistry?.renderSlot("head", slotCtx) ?? ""}
+${(opts.extensionAssets ?? [])
+	.filter((a) => a.kind === "style")
+	.map((a) =>
+		opts.standalone !== false && a.inlineContent !== undefined
+			? `<style>\n${a.inlineContent.replace(/<\/style/gi, "<\\/style")}\n</style>`
+			: `<link rel="stylesheet" href="${escAttr(a.href)}">`,
+	)
+	.join("\n")}
 ${safeFont && opts.standalone === false ? `<style>:root { --font-sans: ${safeFont}, sans-serif; }</style>` : ""}
 ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=${assetVersion("styles")}">` : `<style>\n${safeFont ? `:root { --font-sans: ${safeFont}, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }` : ""}\n${pageCSS()}\n</style>`}
 
@@ -189,6 +219,7 @@ ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=$
         <span class="bk-sr-only">Exit Simulation</span>
       </button>
       ${docTelemetryButtonHtml}
+      ${opts.extensionRegistry?.renderSlot("topBar", slotCtx) ?? ""}
       ${!opts.phoneApp ? appearanceButtonHtml : ""}
     </div>
     ${
@@ -221,7 +252,9 @@ ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=$
           <div class="bk-sidebar-title">${escHtml(sidebarTitle ?? title)}</div>
           ${extraSidebar}
         </div>
+        ${opts.extensionRegistry?.renderSlot("sidebarTop", slotCtx) ?? ""}
         <nav class="bk-nav">${navHtml}</nav>
+        ${opts.extensionRegistry?.renderSlot("sidebarBottom", slotCtx) ?? ""}
         <div class="bk-sidebar-footer">
           <button class="bk-icon-btn bk-theme-toggle" id="bk-theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle dark/light mode">
             <svg class="bk-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
@@ -245,10 +278,20 @@ ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=$
       </button>
       ${contentHtml}
     </main>
+    ${renderExtensionBar(opts)}
   </div>
 </div>
 ${contentHtml.includes("bk-code-runner") ? (opts.standalone === false ? `<script defer src="assets/cm-editor.bundle.js?v=${assetVersion("cm")}"></script>` : `<script>\n${cmEditorScript()}\n</script>`) : ""}
 ${opts.standalone === false ? `<script type="module" src="assets/app.bundle.js?v=${assetVersion("client")}"></script>` : `<script type="module">\n${clientScript()}\n</script>`}
+${(opts.extensionAssets ?? [])
+	.filter((a) => a.kind === "script")
+	.map((a) =>
+		opts.standalone !== false && a.inlineContent !== undefined
+			? `<script type="module">\n${a.inlineContent.replace(/<\/script/gi, "<\\/script")}\n</script>`
+			: `<script type="module" src="${escAttr(a.href)}"></script>`,
+	)
+	.join("\n")}
+${opts.extensionRegistry?.renderSlot("bodyEnd", slotCtx) ?? ""}
 </body>
 </html>`;
 }

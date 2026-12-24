@@ -1,3 +1,4 @@
+import { unmountClientExtensions } from "./extensions.js";
 import { lessonHistory } from "./lesson-history.js";
 import { bkUnmountSteps } from "./steps/lifecycle.js";
 import type { StepsCardElement } from "./steps/state.js";
@@ -35,12 +36,14 @@ export function applyLessonDocument(
 	)) {
 		bkUnmountSteps(card);
 	}
-
 	// An expanded lab moves the top bar. Resolve the live shell after cleanup.
 	for (const [index, selector] of shellParts.entries()) {
 		const source = incoming[index];
 		const target = document.querySelector(selector);
-		if (source && target) target.innerHTML = source.innerHTML;
+		if (source && target) {
+			unmountClientExtensions(target);
+			target.innerHTML = source.innerHTML;
+		}
 	}
 	const shell = document.querySelector(".bk-shell");
 	shell?.removeAttribute("data-mobile-open");

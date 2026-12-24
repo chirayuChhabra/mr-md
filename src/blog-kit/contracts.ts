@@ -18,11 +18,13 @@ export interface BlockRenderContext {
 	block: Block;
 	index: number;
 	options: BuildOptions;
+	lesson?: Lesson;
 }
 
 export interface BlockRenderResult {
 	html: string;
 	navItems?: NavItem[];
+	head?: string;
 }
 
 export interface BlockEngine extends BlogKitEngine {

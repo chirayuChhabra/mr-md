@@ -27,6 +27,17 @@ import type {
 	Lesson,
 	LessonMeta,
 } from "../types.js";
+import {
+	buildExtensionBlock,
+	isExtensionDirective,
+	isExtensionTag,
+	matchCompleteTag,
+	parseAttributes,
+	parseOpeningTag,
+	SUPPORTED_TAGS,
+	updateDirectiveDepth,
+	updateTagDepth,
+} from "./extension-syntax.js";
 
 const LessonFrontmatterSchema = z
 	.object({
@@ -48,19 +59,6 @@ const LessonFrontmatterSchema = z
 		type: z.string().optional(),
 	})
 	.catchall(z.unknown());
-
-// Helper to parse HTML attributes
-function parseAttributes(attrString: string): Record<string, string> {
-	const attrs: Record<string, string> = {};
-	const regex = /([a-zA-Z0-9_-]+)(?:=(["'])(.*?)\2)?/gs;
-	for (const match of attrString.matchAll(regex)) {
-		const [, key, , value] = match;
-		if (key) attrs[key] = value || "true";
-	}
-	return attrs;
-}
-
-const SUPPORTED_TAGS = ["columns"];
 
 export function parseLesson(
 	content: string,
@@ -120,7 +118,8 @@ export function parseLesson(
 	};
 
 	let strippedTitle = false;
-	for (const token of tokens) {
+	for (let tokenIdx = 0; tokenIdx < tokens.length; tokenIdx++) {
+		const token = tokens[tokenIdx];
 		if (
 			token.type === "heading" &&
 			token.depth === 1 &&
@@ -288,22 +287,18 @@ export function parseLesson(
 			let innerContent = "";
 			let attrs: Record<string, string> = {};
 
-			// Check for <columns> tag
-			const tagMatch =
-				trimmedText.match(/^<([a-z]+)(?:\s+([^>]*))?>(.*?)<\/\1>$/is) ||
-				trimmedText.match(/^<([a-z]+)\s*(.*?)\/?>$/i);
+			const completeTag = matchCompleteTag(trimmedText);
 
 			// Check for <div class="columns">
 			const divMatch = trimmedText.match(
 				/^<div\s+([^>]*class=["'](?:[^"']*\s+)?columns(?:\s+[^"']*)?["'][^>]*)>(.*?)<\/div>$/is,
 			);
 
-			if (tagMatch && SUPPORTED_TAGS.includes(tagMatch[1].toLowerCase())) {
-				const tag = tagMatch[1].toLowerCase();
-				if (tag === "columns") {
+			if (completeTag && SUPPORTED_TAGS.includes(completeTag.tag)) {
+				if (completeTag.tag === "columns") {
 					isColumns = true;
-					attrs = parseAttributes(tagMatch[2] || "");
-					innerContent = tagMatch[3] || "";
+					attrs = parseAttributes(completeTag.attrString);
+					innerContent = completeTag.body;
 				}
 			} else if (divMatch) {
 				isColumns = true;
@@ -342,6 +337,194 @@ export function parseLesson(
 					caption: attrs.caption,
 				});
 				continue;
+			}
+
+			// Closed or self-closing extension tag: registered extension block, or custom non-HTML tag when no registry is supplied
+			if (completeTag) {
+				if (isExtensionTag(completeTag.tag, options)) {
+					flushMarkdown();
+					blocks.push(
+						buildExtensionBlock(
+							completeTag.tag,
+							completeTag.attrString,
+							completeTag.body,
+						),
+					);
+					continue;
+				}
+			}
+
+			// Multi-token extension tag separated by blank lines (<demo-card ...>\n\n...\n\n</demo-card>)
+			const openTag = parseOpeningTag(trimmedText);
+			if (
+				openTag &&
+				!openTag.selfClosing &&
+				isExtensionTag(openTag.tag, options)
+			) {
+				const afterOpen = trimmedText.slice(openTag.endIndex);
+				const startDepth = updateTagDepth(afterOpen, openTag.tag, 1);
+				if (startDepth.depth === 0 && startDepth.closeStart !== -1) {
+					flushMarkdown();
+					blocks.push(
+						buildExtensionBlock(
+							openTag.tag,
+							openTag.attrString,
+							afterOpen.slice(0, startDepth.closeStart),
+						),
+					);
+					const trailing = afterOpen.slice(startDepth.closeEnd).trim();
+					if (trailing) {
+						const extraTokens = marked.lexer(trailing);
+						tokens.splice(tokenIdx + 1, 0, ...extraTokens);
+					}
+					continue;
+				}
+				if (startDepth.depth > 0) {
+					let depth = startDepth.depth;
+					let endIdx = -1;
+					let trailingAfterClose = "";
+					let collected = afterOpen
+						? `${afterOpen.replace(/^\n/, "")}\n\n`
+						: "";
+					for (let j = tokenIdx + 1; j < tokens.length; j++) {
+						const nextToken = tokens[j];
+						const nextRaw = nextToken.raw;
+						if (nextToken.type === "code") {
+							collected += nextRaw;
+							continue;
+						}
+						const step = updateTagDepth(nextRaw, openTag.tag, depth);
+						if (step.depth === 0 && step.closeStart !== -1) {
+							collected += nextRaw.slice(0, step.closeStart);
+							trailingAfterClose = nextRaw.slice(step.closeEnd).trim();
+							endIdx = j;
+							break;
+						}
+						depth = step.depth;
+						collected += nextRaw;
+					}
+					if (endIdx !== -1) {
+						flushMarkdown();
+						blocks.push(
+							buildExtensionBlock(openTag.tag, openTag.attrString, collected),
+						);
+						if (trailingAfterClose) {
+							const extraTokens = marked.lexer(trailingAfterClose);
+							tokens.splice(endIdx + 1, 0, ...extraTokens);
+						}
+						tokenIdx = endIdx;
+						continue;
+					}
+				}
+			}
+		}
+
+		// Check for :::extension-name props\n...\n::: (single or multi-token) OR single-line <custom-tag ...>
+		if (token.type === "paragraph") {
+			const rawTrimmed = token.raw.trim();
+			const openDirMatch = rawTrimmed.match(
+				/^(:{3,})([a-z][a-z0-9_-]*)(?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/i,
+			);
+			if (openDirMatch) {
+				const fenceLenMin = openDirMatch[1].length;
+				const extName = openDirMatch[2].toLowerCase();
+				if (isExtensionDirective(extName, options)) {
+					const rest = openDirMatch[4] ?? "";
+					const inlineClose = rest
+						? updateDirectiveDepth(rest, extName, 1, fenceLenMin)
+						: { depth: 1, closeStart: -1, afterClose: "" };
+					if (inlineClose.depth === 0 && inlineClose.closeStart !== -1) {
+						flushMarkdown();
+						blocks.push(
+							buildExtensionBlock(
+								extName,
+								openDirMatch[3] || "",
+								rest.slice(0, inlineClose.closeStart),
+							),
+						);
+						const trailing = inlineClose.afterClose.trim();
+						if (trailing) {
+							const extraTokens = marked.lexer(trailing);
+							tokens.splice(tokenIdx + 1, 0, ...extraTokens);
+						}
+						continue;
+					}
+					let depth = inlineClose.depth;
+					let endIdx = -1;
+					let trailingAfterClose = "";
+					let collected = rest ? `${rest}\n\n` : "";
+					for (let j = tokenIdx + 1; j < tokens.length; j++) {
+						const nextToken = tokens[j];
+						const nextRaw = nextToken.raw;
+						if (nextToken.type === "code") {
+							collected += nextRaw;
+							continue;
+						}
+						const step = updateDirectiveDepth(
+							nextRaw,
+							extName,
+							depth,
+							fenceLenMin,
+						);
+						if (step.depth === 0 && step.closeStart !== -1) {
+							collected += nextRaw.slice(0, step.closeStart);
+							trailingAfterClose = step.afterClose.trim();
+							endIdx = j;
+							break;
+						}
+						depth = step.depth;
+						collected += nextRaw;
+					}
+					if (endIdx !== -1) {
+						flushMarkdown();
+						blocks.push(
+							buildExtensionBlock(extName, openDirMatch[3] || "", collected),
+						);
+						if (trailingAfterClose) {
+							const extraTokens = marked.lexer(trailingAfterClose);
+							tokens.splice(endIdx + 1, 0, ...extraTokens);
+						}
+						tokenIdx = endIdx;
+						continue;
+					}
+				}
+			}
+			const inlineCompleteTag = matchCompleteTag(rawTrimmed);
+			if (inlineCompleteTag && isExtensionTag(inlineCompleteTag.tag, options)) {
+				flushMarkdown();
+				blocks.push(
+					buildExtensionBlock(
+						inlineCompleteTag.tag,
+						inlineCompleteTag.attrString,
+						inlineCompleteTag.body,
+					),
+				);
+				continue;
+			}
+			const inlineOpenTag = parseOpeningTag(rawTrimmed);
+			if (
+				inlineOpenTag &&
+				!inlineOpenTag.selfClosing &&
+				isExtensionTag(inlineOpenTag.tag, options)
+			) {
+				const afterOpen = rawTrimmed.slice(inlineOpenTag.endIndex);
+				const startDepth = updateTagDepth(afterOpen, inlineOpenTag.tag, 1);
+				if (startDepth.depth === 0 && startDepth.closeStart !== -1) {
+					flushMarkdown();
+					blocks.push(
+						buildExtensionBlock(
+							inlineOpenTag.tag,
+							inlineOpenTag.attrString,
+							afterOpen.slice(0, startDepth.closeStart),
+						),
+					);
+					const trailing = afterOpen.slice(startDepth.closeEnd).trim();
+					if (trailing) {
+						const extraTokens = marked.lexer(trailing);
+						tokens.splice(tokenIdx + 1, 0, ...extraTokens);
+					}
+					continue;
+				}
 			}
 		}
 
@@ -416,7 +599,11 @@ export function parseChapter(
 						fs.realpathSync(path.resolve(chapterRoot)),
 						fs.realpathSync(fullPath),
 					);
-					if (relLesson.startsWith("..") || path.isAbsolute(relLesson)) {
+					if (
+						relLesson === ".." ||
+						relLesson.startsWith(`..${path.sep}`) ||
+						path.isAbsolute(relLesson)
+					) {
 						continue;
 					}
 					const lessonContent = fs.readFileSync(fullPath, "utf-8");
@@ -452,6 +639,126 @@ export function parseChapter(
 	extractLessonsFromTokens(tokens);
 
 	// Setup prev/next links
+	for (let i = 0; i < lessons.length; i++) {
+		if (i > 0 && !lessons[i].meta.prevSlug) {
+			lessons[i].meta.prevSlug = lessons[i - 1].meta.slug;
+			lessons[i].meta.prevTitle = lessons[i - 1].meta.title;
+		}
+		if (i < lessons.length - 1 && !lessons[i].meta.nextSlug) {
+			lessons[i].meta.nextSlug = lessons[i + 1].meta.slug;
+			lessons[i].meta.nextTitle = lessons[i + 1].meta.title;
+		}
+	}
+
+	return { meta, lessons };
+}
+
+export async function parseChapterAsync(
+	content: string,
+	options: BuildOptions = {},
+	callerDir: string = process.cwd(),
+): Promise<Chapter> {
+	const parsed = matter(content);
+	const validation = ChapterFrontmatterSchema.safeParse(parsed.data);
+
+	if (!validation.success) {
+		logger.error(`Chapter Frontmatter Validation Error:`);
+		validation.error.issues.forEach((err) => {
+			logger.error(`- ${err.path.join(".")}: ${err.message}`);
+		});
+		throw new Error("Invalid Frontmatter in Chapter");
+	}
+	const data = validation.data;
+
+	const meta: ChapterMeta = {
+		...data,
+		title: data.title || "Untitled Chapter",
+		slug:
+			data.slug ||
+			(data.title || "untitled")
+				.toLowerCase()
+				.replace(/[^a-z0-9]+/g, "-")
+				.replace(/(^-|-$)/g, "") ||
+			"untitled",
+	};
+
+	const tokens = marked.lexer(parsed.content);
+	const lessonRefs: Array<{ title: string; fullPath: string }> = [];
+
+	// biome-ignore lint/suspicious/noExplicitAny: token AST traversal
+	const collectLessons = (tokenList: any[]) => {
+		for (const token of tokenList) {
+			if (
+				token.type === "link" &&
+				typeof token.href === "string" &&
+				token.href.endsWith(".md")
+			) {
+				const chapterRoot = options.contentBase || callerDir;
+				const fullPath = path.resolve(chapterRoot, token.href);
+				if (fs.existsSync(fullPath)) {
+					const relLesson = path.relative(
+						fs.realpathSync(path.resolve(chapterRoot)),
+						fs.realpathSync(fullPath),
+					);
+					if (
+						relLesson === ".." ||
+						relLesson.startsWith(`..${path.sep}`) ||
+						path.isAbsolute(relLesson)
+					) {
+						continue;
+					}
+					lessonRefs.push({ title: token.text, fullPath });
+				} else {
+					logger.warn(`[Chapter] Warning: Lesson file not found: ${fullPath}`);
+				}
+			} else if (token.tokens) {
+				collectLessons(token.tokens);
+			} else if (token.type === "list" && token.items) {
+				for (const item of token.items) {
+					if (item.tokens) {
+						collectLessons(item.tokens);
+					}
+				}
+			}
+		}
+	};
+	collectLessons(tokens);
+
+	const registry = options.extensionRegistry;
+	const { preloadLanguagesFromMarkdown } = await import(
+		"../renderer/markdown/index.js"
+	);
+	const lessons: Lesson[] = [];
+	for (const { title, fullPath } of lessonRefs) {
+		const lessonOptions: BuildOptions = {
+			...options,
+			contentBase: path.dirname(fullPath),
+			contentRoot:
+				options.contentRoot ?? path.resolve(options.contentBase || callerDir),
+		};
+		const rawSource = fs.readFileSync(fullPath, "utf-8");
+		const lessonContent = registry
+			? await registry.beforeParse(rawSource, {
+					filePath: fullPath,
+					options: lessonOptions,
+				})
+			: rawSource;
+		await preloadLanguagesFromMarkdown(lessonContent);
+		let lesson = parseLesson(
+			lessonContent,
+			lessonOptions,
+			path.dirname(fullPath),
+			title,
+			path.basename(fullPath),
+		);
+		lesson.meta.parentSlug = lesson.meta.parentSlug || meta.slug;
+		lesson.meta.parentTitle = lesson.meta.parentTitle || meta.title;
+		if (registry) {
+			lesson = await registry.transformLesson(lesson, lessonOptions);
+		}
+		lessons.push(lesson);
+	}
+
 	for (let i = 0; i < lessons.length; i++) {
 		if (i > 0 && !lessons[i].meta.prevSlug) {
 			lessons[i].meta.prevSlug = lessons[i - 1].meta.slug;

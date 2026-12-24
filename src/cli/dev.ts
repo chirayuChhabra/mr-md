@@ -12,7 +12,7 @@ import { getOriginalCwd, openBrowser } from "./utils.js";
 
 interface BunServer {
 	port: number;
-	stop: () => void;
+	stop: (closeActiveConnections?: boolean) => void;
 	publish: (topic: string, data: string) => void;
 	requestIP: (req: Request) => { address: string } | null;
 	upgrade: (req: Request) => boolean;
@@ -31,6 +31,8 @@ export async function runDev(args: string[]) {
 	process.env.NODE_ENV = "development";
 	const isVerbose = args.includes("--verbose") || args.includes("-v");
 	const shouldOpen = args.includes("--open");
+	const allowHost = args.includes("--host");
+	const devHostname = process.env.HOST || (allowHost ? "0.0.0.0" : "127.0.0.1");
 	const isDetached = args.includes("-d") || args.includes("--detach");
 	const isDetachedWorker = process.env.__MR_MD_DETACHED_WORKER === "1";
 	const target = args.find((arg) => !arg.startsWith("-"));
@@ -51,8 +53,13 @@ export async function runDev(args: string[]) {
 	if (fs.statSync(targetPath).isDirectory()) {
 		isDirectory = true;
 		try {
-			const { compileProject } = require("../compiler.js");
-			compileProject(targetPath);
+			const { loadMrmdConfig } = require("../config.js");
+			const { discoverLessons } = require("../compiler.js");
+			const config = loadMrmdConfig(targetPath);
+			const files = discoverLessons(targetPath, config);
+			if (!files.length) {
+				throw new Error(`No Markdown lessons found in ${targetPath}`);
+			}
 		} catch (err: unknown) {
 			logger.error(err instanceof Error ? err.message : String(err));
 			process.exit(1);
@@ -195,65 +202,117 @@ export async function runDev(args: string[]) {
 	let server: BunServer | undefined;
 	let singleFileSlug = "";
 	let previousFileSlug = "";
+	const projectRoot = isDirectory ? targetPath : contentBase;
+	type ExtRoute = {
+		prefix: string;
+		handler: (req: Request) => Response | Promise<Response>;
+	};
+	type ExtCleanup = () => void | Promise<void>;
+	let extRoutes: ExtRoute[] = [];
+	let extCleanups: ExtCleanup[] = [];
+
+	const runExtCleanups = async () => {
+		const pending = extCleanups;
+		extCleanups = [];
+		for (const cleanup of pending) {
+			try {
+				await cleanup();
+			} catch (err: unknown) {
+				const msg = err instanceof Error ? err.message : String(err);
+				logger.warn(`Extension server cleanup failed: ${msg}`);
+			}
+		}
+	};
+
+	const configureExtensionRoutes = async (
+		registry: import("../extensions/registry.js").ExtensionRegistry,
+		root: string,
+	): Promise<{ routes: ExtRoute[]; cleanups: ExtCleanup[] }> => {
+		const routes: ExtRoute[] = [];
+		const cleanups: ExtCleanup[] = [];
+		try {
+			await registry.configureServer({
+				projectRoot: root,
+				use(
+					prefix: string,
+					handler: (req: Request) => Response | Promise<Response>,
+				) {
+					const {
+						normalizeExtensionRoutePrefix,
+					} = require("../extensions/security.js");
+					const normalized = normalizeExtensionRoutePrefix(prefix);
+					routes.push({ prefix: normalized, handler });
+				},
+				onClose(cleanup: ExtCleanup) {
+					cleanups.push(cleanup);
+				},
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			logger.warn(`Extension server setup failed: ${msg}`);
+			for (const cleanup of cleanups) {
+				try {
+					await cleanup();
+				} catch (cleanupErr: unknown) {
+					const cleanupMsg =
+						cleanupErr instanceof Error
+							? cleanupErr.message
+							: String(cleanupErr);
+					logger.warn(`Extension server cleanup failed: ${cleanupMsg}`);
+				}
+			}
+			return { routes: [], cleanups: [] };
+		}
+		routes.sort((a, b) => b.prefix.length - a.prefix.length);
+		return { routes, cleanups };
+	};
+
+	const extraWatchers = new Map<string, fs.FSWatcher>();
+	let syncExtensionWatchers: (
+		registry: import("../extensions/registry.js").ExtensionRegistry,
+	) => void = () => {};
 
 	const runRebuild = async (reloadPage = false) => {
 		logger.startSpinner("Rebuilding...");
 		try {
-			const {
-				parseChapter,
-				parseLesson,
-				buildChapter,
-				buildLesson,
-			} = require("../parser/mdx.js");
-			const {
-				preloadChapterLanguages,
-				preloadLanguagesFromMarkdown,
-			} = require("../renderer/markdown/index.js");
+			const { loadMrmdConfig } = require("../config.js");
+			const { loadExtensionRegistry } = require("../extensions/loader.js");
+			const { defaultExtensions } = require("../stdlib/index.js");
+			const { buildFileAsync, buildProjectAsync } = require("../compiler.js");
+
+			const registry = await loadExtensionRegistry({
+				projectRoot,
+				config: loadMrmdConfig(projectRoot),
+				builtins: defaultExtensions,
+				bustCache: true,
+			});
 
 			if (isDirectory) {
-				const { compileProject } = require("../compiler.js");
-				const document = compileProject(targetPath);
-				await preloadChapterLanguages(document.chapter.lessons);
-				buildChapter(document.chapter, { outDir, contentBase });
+				await buildProjectAsync(targetPath, {
+					outDir,
+					extensionRegistry: registry,
+				});
 			} else {
-				const { loadMrmdConfig, lessonConfiguration } = require("../config.js");
-				const { presentation, engineSettings } = lessonConfiguration(
-					loadMrmdConfig(contentBase),
-					path.basename(filePath),
-				);
-				const content = fs.readFileSync(filePath, "utf-8");
-				await preloadLanguagesFromMarkdown(content);
-				const parsed = require("@11ty/gray-matter")(content);
-				const isChapter =
-					parsed.data.chapter === true || parsed.data.type === "chapter";
-
-				if (isChapter) {
-					const chapter = parseChapter(
-						content,
-						{ outDir, contentBase },
-						contentBase,
-					);
-					buildChapter(chapter, { outDir, contentBase, presentation });
-				} else {
-					const lesson = parseLesson(
-						content,
-						{ outDir, contentBase },
-						contentBase,
-						undefined,
-						path.basename(filePath),
-					);
-					const newSlug = lesson.meta.slug;
-					buildLesson(
-						{ ...lesson, engineSettings },
-						{ outDir, contentBase, presentation },
-					);
-					if (previousFileSlug && previousFileSlug !== newSlug) {
+				const result = await buildFileAsync(filePath, {
+					outDir,
+					extensionRegistry: registry,
+				});
+				if (result.slug) {
+					if (previousFileSlug && previousFileSlug !== result.slug) {
 						const staleFile = path.join(outDir, `${previousFileSlug}.html`);
 						if (fs.existsSync(staleFile)) fs.unlinkSync(staleFile);
 					}
-					singleFileSlug = newSlug;
+					singleFileSlug = result.slug;
 				}
 			}
+			// Clean up previous server routes/resources before configuring the new instance
+			// so port-binding or lock-holding extensions do not collide with themselves.
+			extRoutes = [];
+			await runExtCleanups();
+			const configured = await configureExtensionRoutes(registry, projectRoot);
+			extRoutes = configured.routes;
+			extCleanups = configured.cleanups;
+			syncExtensionWatchers(registry);
 			logger.succeedSpinner(
 				`Build successful for ${path.relative(process.cwd(), targetPath) || path.basename(targetPath)}.`,
 			);
@@ -292,22 +351,80 @@ export async function runDev(args: string[]) {
 		return rebuildInFlight;
 	};
 
-	await rebuild();
-
 	let timeout: NodeJS.Timeout;
 	let debouncedReloadPage = false;
 	const watchRoot = fs.realpathSync(contentBase);
 	const watchOutput = path.join(watchRoot, "out");
+	const scheduleRebuild = (filename: string, shouldReload: boolean) => {
+		debouncedReloadPage = debouncedReloadPage || shouldReload;
+		clearTimeout(timeout);
+		timeout = setTimeout(() => {
+			const fullReload = debouncedReloadPage;
+			debouncedReloadPage = false;
+			logger.watch(`File changed: ${filename}`);
+			void rebuild(fullReload);
+		}, 200);
+	};
+
+	const isExtAssetFile = (filename: string) =>
+		/\.(md|mdx|[cm]?[jt]sx?|json|css|png|jpg|jpeg|gif|svg|webp|ico)$/i.test(
+			filename,
+		);
+
+	const shouldIgnoreWatchedPath = (baseDir: string, changedPath: string) => {
+		const relativeToBase = path.relative(baseDir, changedPath);
+		const segments = relativeToBase.split(path.sep);
+		return (
+			segments.includes("out") ||
+			segments.includes("node_modules") ||
+			segments.includes(".git")
+		);
+	};
+
+	syncExtensionWatchers = (registry) => {
+		const desired = new Set<string>();
+		for (const { baseDir } of registry.getLoaded()) {
+			if (!baseDir) continue;
+			if (baseDir.includes(`${path.sep}node_modules${path.sep}`)) continue;
+			const realBase = fs.existsSync(baseDir)
+				? fs.realpathSync(baseDir)
+				: baseDir;
+			const relToRoot = path.relative(watchRoot, realBase);
+			const insideRoot =
+				relToRoot === "" ||
+				(relToRoot !== ".." &&
+					!relToRoot.startsWith(`..${path.sep}`) &&
+					!path.isAbsolute(relToRoot));
+			if (!insideRoot) desired.add(realBase);
+		}
+		for (const [dir, w] of extraWatchers.entries()) {
+			if (!desired.has(dir)) {
+				w.close();
+				extraWatchers.delete(dir);
+			}
+		}
+		for (const dir of desired) {
+			if (extraWatchers.has(dir)) continue;
+			try {
+				const w = fs.watch(dir, { recursive: true }, (_eventType, filename) => {
+					if (!filename || !isExtAssetFile(filename)) return;
+					if (shouldIgnoreWatchedPath(dir, path.resolve(dir, filename))) return;
+					scheduleRebuild(filename, /\.(?:[cm]?[jt]sx?|json)$/.test(filename));
+				});
+				extraWatchers.set(dir, w);
+			} catch {
+				// Ignore unreadable external extension directories
+			}
+		}
+	};
+
+	await rebuild();
+
 	const watcher = fs.watch(
 		watchRoot,
 		{ recursive: true },
 		(_eventType, filename) => {
-			if (
-				!filename ||
-				!/\.(md|mdx|[cm]?js|ts|jsx|tsx|json|css|png|jpg|jpeg|gif|svg|webp|ico)$/i.test(
-					filename,
-				)
-			) {
+			if (!filename || !isExtAssetFile(filename)) {
 				return;
 			}
 
@@ -329,15 +446,9 @@ export async function runDev(args: string[]) {
 
 			const shouldReload =
 				relativeToRoot === "mrmd.config.json" ||
-				/\.(?:[cm]?js|ts)$/.test(relativeToRoot);
-			debouncedReloadPage = debouncedReloadPage || shouldReload;
-			clearTimeout(timeout);
-			timeout = setTimeout(() => {
-				const fullReload = debouncedReloadPage;
-				debouncedReloadPage = false;
-				logger.watch(`File changed: ${filename}`);
-				void rebuild(fullReload);
-			}, 200);
+				relativeToRoot === "package.json" ||
+				/\.(?:[cm]?[jt]sx?)$/.test(relativeToRoot);
+			scheduleRebuild(filename, shouldReload);
 		},
 	);
 	logger.watch(
@@ -365,11 +476,38 @@ export async function runDev(args: string[]) {
 		} catch {
 			return new Response("Bad Request", { status: 400 });
 		}
+		if (
+			decodedPath.includes("\0") ||
+			decodedPath.includes("\\") ||
+			decodedPath.split("/").some((seg) => seg === "..")
+		) {
+			return new Response("Bad Request", { status: 400 });
+		}
 
-		const isUpgrade = srv.upgrade(req);
+		const matchedExtRoute = extRoutes.find(
+			(route) =>
+				route.prefix === "/" ||
+				decodedPath === route.prefix ||
+				decodedPath.startsWith(`${route.prefix}/`),
+		);
+		const isUpgrade = matchedExtRoute ? false : srv.upgrade(req);
 
 		const handle = async () => {
 			if (isUpgrade) return null;
+
+			if (matchedExtRoute) {
+				try {
+					return await matchedExtRoute.handler(req);
+				} catch (err: unknown) {
+					const msg = err instanceof Error ? err.message : String(err);
+					logger.error(
+						`Extension route error (${matchedExtRoute.prefix}): ${msg}`,
+					);
+					return new Response(`Extension route error: ${msg}`, {
+						status: 500,
+					});
+				}
+			}
 
 			if (
 				!isDirectory &&
@@ -402,7 +540,11 @@ export async function runDev(args: string[]) {
 				const realOutDir = fs.realpathSync(outDir);
 				const realOutFile = fs.realpathSync(outFilePath);
 				const realRel = path.relative(realOutDir, realOutFile);
-				if (realRel.startsWith("..") || path.isAbsolute(realRel)) {
+				if (
+					realRel === ".." ||
+					realRel.startsWith(`..${path.sep}`) ||
+					path.isAbsolute(realRel)
+				) {
 					return new Response("Forbidden", { status: 403 });
 				}
 				if (outFilePath.endsWith(".html")) {
@@ -410,7 +552,8 @@ export async function runDev(args: string[]) {
 					let text = await file.text();
 
 					const script = `<script>
-						const ws = new WebSocket(\`ws://\${location.host}/\`);
+						const wsProtocol = location.protocol === "https:" ? "wss" : "ws";
+						const ws = new WebSocket(\`\${wsProtocol}://\${location.host}/\`);
 							let reloadVersion = 0;
 						ws.onmessage = async (e) => { 
 								const version = ++reloadVersion;
@@ -526,8 +669,12 @@ export async function runDev(args: string[]) {
 		!isDirectory && singleFileSlug ? `/${singleFileSlug}.html` : "";
 	const getLocalUrl = () =>
 		`http://localhost:${server?.port ?? port}${getUrlSuffix()}`;
+	const isLoopbackHost =
+		devHostname === "127.0.0.1" ||
+		devHostname === "::1" ||
+		devHostname === "localhost";
 	const getNetworkUrl = () =>
-		networkHost
+		!isLoopbackHost && networkHost
 			? `http://${networkHost}:${server?.port ?? port}${getUrlSuffix()}`
 			: null;
 
@@ -563,12 +710,22 @@ export async function runDev(args: string[]) {
 		});
 
 		if (server) {
-			server.stop();
+			server.stop(true);
 		}
 		watcher.close();
-		logStream?.end();
+		for (const w of extraWatchers.values()) w.close();
+		extraWatchers.clear();
 		clearTimeout(timeout);
-		setTimeout(() => process.exit(0), 3000).unref();
+		const exitTimer = setTimeout(() => process.exit(0), 3000);
+		exitTimer.unref();
+		void runExtCleanups().finally(() => {
+			clearTimeout(exitTimer);
+			if (logStream) {
+				logStream.end(() => process.exit(0));
+			} else {
+				process.exit(0);
+			}
+		});
 	};
 
 	process.on("SIGINT", shutdown);
@@ -578,6 +735,7 @@ export async function runDev(args: string[]) {
 		try {
 			server = Bun.serve({
 				port,
+				hostname: devHostname,
 				fetch: fetchHandler,
 				websocket: wsHandler,
 			});
@@ -666,6 +824,9 @@ export async function runDev(args: string[]) {
 				port++;
 			} else {
 				watcher.close();
+				for (const w of extraWatchers.values()) w.close();
+				extraWatchers.clear();
+				await runExtCleanups();
 				logStream?.end();
 				throw err;
 			}
@@ -674,6 +835,9 @@ export async function runDev(args: string[]) {
 
 	if (!server) {
 		watcher.close();
+		for (const w of extraWatchers.values()) w.close();
+		extraWatchers.clear();
+		await runExtCleanups();
 		logStream?.end();
 		logger.error(
 			`Could not find an open port between ${basePort} and ${maxPort}.`,

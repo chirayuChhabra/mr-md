@@ -21,6 +21,16 @@
     "./blog-kit": {
       "types": "./dist/blog-kit/engine.d.ts",
       "import": "./dist/blog-kit/engine.js"
+    },
+    "./extensions": {
+      "types": "./dist/extensions/index.d.ts",
+      "import": "./dist/extensions/index.js",
+      "default": "./dist/extensions/index.js"
+    },
+    "./stdlib": {
+      "types": "./dist/stdlib/index.d.ts",
+      "import": "./dist/stdlib/index.js",
+      "default": "./dist/stdlib/index.js"
     }
   },
   "bin": {

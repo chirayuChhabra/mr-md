@@ -1,4 +1,11 @@
 import { bkIsPhone, bkWatchDevice } from "./device.js";
+import {
+	mountClientExtensions,
+	registerClientExtension,
+	setExtensionActivityActive,
+	unmountClientExtensions,
+	wireExtensionBar,
+} from "./extensions.js";
 import { bkInitInspectors } from "./inspector.js";
 import {
 	bkInitInteractiveFrames,
@@ -52,6 +59,7 @@ function wireOnce(): void {
 	bkWireQuizzes();
 	bkWireWorldPortals();
 	bkWireSteps();
+	wireExtensionBar();
 
 	const onDeviceChange = () => {
 		if (
@@ -89,7 +97,15 @@ function initOnPageLoad(): void {
 	bkWireScrollProgress();
 	bkWireLastLessonTracking();
 	bkBroadcastTheme();
+	mountClientExtensions();
 }
+
+window.MrMarkdown = {
+	registerExtension: registerClientExtension,
+	mountExtensions: mountClientExtensions,
+	unmountExtensions: unmountClientExtensions,
+	setActivityActive: setExtensionActivityActive,
+};
 
 window.addEventListener("bk-dev-reload", (event) => {
 	const request = (

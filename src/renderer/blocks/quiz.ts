@@ -21,7 +21,7 @@ function renderQuestion(
 		.map(
 			(opt, oi) => `
     <button class="bk-opt" data-opt-idx="${oi}">
-      <span class="bk-opt-dot"></span><span class="bk-opt-text">${mdInline(opt)}</span>
+      <span class="bk-opt-dot"></span><span class="bk-opt-text">${mdInline(opt, options)}</span>
     </button>`,
 		)
 		.join("");
@@ -95,7 +95,7 @@ export function renderQuiz(
 		html: `<div class="bk-quiz" id="quiz-${idx}" data-bk-explanations="${options.presentation?.learning?.explanations !== false}">
           <div class="bk-quiz-head">
             <span>${escHtml(block.label ?? "Check your understanding")}</span>
-            ${block.caption ? `<small>${mdInline(block.caption)}</small>` : ""}
+            ${block.caption ? `<small>${mdInline(block.caption, options)}</small>` : ""}
           </div>
           <div class="bk-quiz-body">
             ${quiz.questions.map((q, qi) => renderQuestion(q, `quiz-${idx}`, qi, options)).join("\n")}

@@ -20,7 +20,7 @@ export function renderMedia(
 		return {
 			html: `<div class="bk-audio-box">
 				<audio src="${escAttr(src)}" ${block.controls !== false ? "controls" : ""}></audio>
-				${caption ? `<div class="bk-audio-caption">${mdInline(caption)}</div>` : ""}
+				${caption ? `<div class="bk-audio-caption">${mdInline(caption, options)}</div>` : ""}
 			</div>`,
 		};
 	}
@@ -36,6 +36,10 @@ export function renderMedia(
 				.join(" "),
 			`<div class="bk-media bk-media--${block.kind}">${media}</div>`,
 			"neutral",
+			true,
+			undefined,
+			undefined,
+			options,
 		),
 	};
 }

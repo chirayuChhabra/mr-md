@@ -1,3 +1,4 @@
+import type { BuildOptions } from "../../types.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { mdInline } from "./sanitize.js";
 
@@ -10,6 +11,7 @@ export function blockChrome(
 	allowMaximize = true,
 	id?: string,
 	headerActions?: string,
+	options?: BuildOptions,
 ): string {
 	const isLab = body.includes('class="bk-sim-workspace"');
 	const actions = [
@@ -32,7 +34,7 @@ export function blockChrome(
       ${actions ? `<div class="bk-object-actions">${actions}</div>` : ""}
     </div>
     ${body}
-    ${caption ? `<figcaption class="bk-caption">${mdInline(caption)}</figcaption>` : ""}
+    ${caption ? `<figcaption class="bk-caption">${mdInline(caption, options)}</figcaption>` : ""}
   </figure>`;
 }
 
