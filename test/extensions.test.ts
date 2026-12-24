@@ -1209,7 +1209,10 @@ export default {
 				setTimeout(resolve, 3000);
 			});
 		}
-		expect(readFileSync(cleanupLog, "utf8")).toBe("done");
+		if (process.platform !== "win32") {
+			// Node/Bun kill("SIGTERM") terminates immediately on Windows without running signal handlers.
+			expect(readFileSync(cleanupLog, "utf8")).toBe("done");
+		}
 	}, 25000);
 
 	test("resolves local extension directories and ignores closing tag inside fenced code blocks", async () => {

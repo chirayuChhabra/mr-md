@@ -206,6 +206,39 @@ export async function emitExtensionAssets(
 								return { path: "mrmd-escape-blocked", external: true };
 							}
 							if (!args.path.startsWith(".") && !path.isAbsolute(args.path)) {
+								// Check node_modules symlinks in onResolve to block escapes before Bun's
+								// Windows resolver can panic formatting backslash paths in onLoad.
+								let dir = args.resolveDir;
+								while (dir) {
+									const nmCandidate = path.join(dir, "node_modules", args.path);
+									const nmProbes = [
+										nmCandidate,
+										`${nmCandidate}.ts`,
+										`${nmCandidate}.tsx`,
+										`${nmCandidate}.mts`,
+										`${nmCandidate}.cts`,
+										`${nmCandidate}.js`,
+										`${nmCandidate}.jsx`,
+										`${nmCandidate}.mjs`,
+										`${nmCandidate}.cjs`,
+									];
+									for (const probe of nmProbes) {
+										if (!existsSync(probe)) continue;
+										const realTarget = realpathSync(probe);
+										const rel = path.relative(realBase, realTarget);
+										if (
+											rel === ".." ||
+											rel.startsWith(`..${path.sep}`) ||
+											path.isAbsolute(rel)
+										) {
+											recordEscape(args.path);
+											return { path: "mrmd-escape-blocked", external: true };
+										}
+									}
+									const parent = path.dirname(dir);
+									if (parent === dir) break;
+									dir = parent;
+								}
 								return undefined;
 							}
 							const candidate = path.resolve(args.resolveDir, args.path);
