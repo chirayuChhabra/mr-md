@@ -148,7 +148,7 @@ export const pixelGatewayTransition: WorldTransition = {
 		slot.style.opacity = "0";
 
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
-		flightCanvas.style.top = `${TOPBAR_H}px`;
+		flightCanvas.style.top = "0px";
 		flightCanvas.style.height = `${screenH}px`;
 		flightCanvas.width = screenW * dpr;
 		flightCanvas.height = screenH * dpr;
@@ -231,7 +231,7 @@ export const pixelGatewayTransition: WorldTransition = {
 		const screenH = window.innerHeight - TOPBAR_H;
 		slot.style.pointerEvents = "none";
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
-		flightCanvas.style.top = `${TOPBAR_H}px`;
+		flightCanvas.style.top = "0px";
 		flightCanvas.style.height = `${screenH}px`;
 		flightCanvas.width = screenW * dpr;
 		flightCanvas.height = screenH * dpr;

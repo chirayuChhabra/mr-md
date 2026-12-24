@@ -558,7 +558,7 @@ export const defaultWormholeTransition: WorldTransition = {
 		slot.style.transformOrigin = "center center";
 
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
-		flightCanvas.style.top = `${TOPBAR_H}px`;
+		flightCanvas.style.top = "0px";
 		flightCanvas.style.height = `${screenH}px`;
 		flightCanvas.width = screenW * dpr;
 		flightCanvas.height = screenH * dpr;
