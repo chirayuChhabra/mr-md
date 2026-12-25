@@ -21,6 +21,13 @@ export interface EngineSettingsSchema {
 export interface SectionEngine<Context extends EngineContext> {
 	/** A Zod schema can validate settings and describe controls for a studio. */
 	schema?: EngineSettingsSchema;
+	/** Opt in to SPA and phone-app navigation when the client runtime re-initializes on `bk-page-loaded`. */
+	spaCompatible?: boolean;
+	/** Optional chapter-wide assets to include on SPA-navigated pages before a matching block is rendered. */
+	assets?(settings: Readonly<Record<string, unknown>>): {
+		css?: string;
+		js?: string;
+	};
 	render(context: Context): EngineOutput;
 }
 

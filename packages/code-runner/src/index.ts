@@ -91,6 +91,19 @@ export function createCodeRunner(
 ) {
 	return {
 		schema: codeRunnerSettingsSchema,
+		spaCompatible: true,
+		assets(settings?: Readonly<Record<string, unknown>>) {
+			const merged: CodeRunnerSettingsInput = {
+				...defaultSettings,
+				...(settings as CodeRunnerSettingsInput | undefined),
+			};
+			const resolvedRemote = resolveRemoteConfig(merged.remote);
+			const { css } = getClientAssets();
+			return {
+				css,
+				js: buildClientScript(merged, resolvedRemote),
+			};
+		},
 		render(context: CodeEngineContext) {
 			const merged: CodeRunnerSettingsInput = {
 				...defaultSettings,
