@@ -50,12 +50,27 @@ test("custom code HTML uses the existing sanitization boundary", () => {
 	expect(html).not.toContain("<script>");
 });
 
-test("core theme.css keeps .bk-object base styles independent of code-runner", async () => {
-	const themeCss = await Bun.file("src/styles/theme.css").text();
+test("core theme styles keep .bk-object base styles independent of code-runner", async () => {
+	const themeObjectCss = await Bun.file(
+		"src/styles/theme/03-code-runner.css",
+	).text();
 	const runnerCss = await Bun.file(
 		"packages/code-runner/src/styles/runner.css",
 	).text();
-	expect(themeCss).toContain(".bk-object {");
-	expect(themeCss).toContain(".bk-object--maximized {");
+	expect(themeObjectCss).toContain(".bk-object {");
+	expect(themeObjectCss).toContain(".bk-object--maximized {");
+	expect(themeObjectCss).not.toContain(".bk-code-runner {");
 	expect(runnerCss).not.toContain(".bk-object {");
+});
+
+test("code replacement receives raw single-fence variant block intact", () => {
+	const calls: { code: string; language: string }[] = [];
+	const body = "--- npm\nnpm i mr-md\n--- bun\nbun add mr-md";
+	mdToHtml(`\`\`\`bash\n${body}\n\`\`\``, {
+		codeRenderer: ({ code, language }) => {
+			calls.push({ code, language });
+			return `<pre>${code}</pre>`;
+		},
+	});
+	expect(calls).toEqual([{ code: body, language: "bash" }]);
 });

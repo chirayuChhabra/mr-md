@@ -1,15 +1,25 @@
-// @ts-nocheck
-
 import { bkIsPhone } from "./device.js";
+import { applyLessonDocument } from "./lesson-document.js";
+import { lessonHistory } from "./lesson-history.js";
 import { bkInitPhoneApp } from "./phone-app.js";
-import { bkCollapseLab } from "./workspace.js";
-import { bkExitWorld } from "./world.js";
-export function bkInitRouter() {
+
+interface RouterWindow extends Window {
+	__bk_router_initialized?: boolean;
+}
+
+interface NetworkInfo {
+	saveData?: boolean;
+	effectiveType?: string;
+}
+
+export function bkInitRouter(): void {
+	const win = window as RouterWindow;
 	if (document.querySelector('meta[name="bk-engine-navigation"]')) return;
-	if (window.__bk_router_initialized) return;
-	window.__bk_router_initialized = true;
+	if (win.__bk_router_initialized) return;
+	win.__bk_router_initialized = true;
 	if (bkInitPhoneApp()) return;
 
+	const lessonEntries = lessonHistory();
 	let currentPathname = window.location.pathname;
 	let navigationId = 0;
 	const pages = new Map<string, Promise<Document>>();
@@ -21,7 +31,7 @@ export function bkInitRouter() {
 		Promise.resolve(document.cloneNode(true) as Document),
 	);
 	let pressed: HTMLElement | null = null;
-	function clearPress() {
+	function clearPress(): void {
 		pressed?.classList.remove("bk-touch-pressed");
 		pressed = null;
 	}
@@ -62,18 +72,21 @@ export function bkInitRouter() {
 				throw error;
 			});
 		pages.set(key, request);
-		if (pages.size > 8) pages.delete(pages.keys().next().value);
+		if (pages.size > 8) {
+			const oldest = pages.keys().next().value;
+			if (oldest) pages.delete(oldest);
+		}
 		return request;
 	}
 
-	function handleNavigation(url, addToHistory = true) {
+	function handleNavigation(url: string, addToHistory = true): boolean {
 		const targetUrl = new URL(url, window.location.origin);
 		if (targetUrl.origin !== window.location.origin) return false;
 
-		const pendingWorldHistory = window.__bk_pending_world_popstate;
-		if (pendingWorldHistory) {
+		const pendingTraversal = lessonEntries.waitForTraversal();
+		if (pendingTraversal) {
 			const waitingId = ++navigationId;
-			pendingWorldHistory.then(() => {
+			pendingTraversal.then(() => {
 				if (waitingId === navigationId)
 					handleNavigation(targetUrl.href, addToHistory);
 			});
@@ -92,116 +105,90 @@ export function bkInitRouter() {
 			.then((html) => {
 				if (requestId !== navigationId) return;
 				const doc = html;
-
-				const newMain = doc.querySelector(".bk-main");
-				const newNav = doc.querySelector(".bk-nav");
-				const newHeader = doc.querySelector(".bk-sidebar-header");
-				const newTopBar = doc.querySelector(".bk-topbar");
-				const newTitle = doc.title;
-
-				if (newMain && newNav && newHeader) {
-					const updateDOM = () => {
-						if (requestId !== navigationId) return;
-						bkCollapseLab(true);
-						bkExitWorld(undefined, { fromPopstate: true, immediate: true });
-						const mainEl = document.querySelector(".bk-main");
-						const navEl = document.querySelector(".bk-nav");
-						const headerEl = document.querySelector(".bk-sidebar-header");
-						const topbarEl = document.querySelector(".bk-topbar");
-
-						if (mainEl) mainEl.innerHTML = newMain.innerHTML;
-						if (navEl) navEl.innerHTML = newNav.innerHTML;
-						if (headerEl) headerEl.innerHTML = newHeader.innerHTML;
-						if (topbarEl && newTopBar) topbarEl.innerHTML = newTopBar.innerHTML;
-
-						const shell = document.querySelector(".bk-shell");
-						if (shell) {
-							shell.removeAttribute("data-mobile-open");
-							const newShell = doc.querySelector(".bk-shell");
-							if (newShell?.hasAttribute("data-is-chapter")) {
-								shell.setAttribute("data-is-chapter", "true");
+				const updateDOM = () => {
+					if (requestId !== navigationId) return;
+					const applied = applyLessonDocument(doc, {
+						reason: "navigation",
+						commit(mainEl, replacedTransient) {
+							currentPathname = targetUrl.pathname;
+							if (addToHistory) {
+								if (replacedTransient)
+									window.history.replaceState({}, "", targetUrl.href);
+								else window.history.pushState({}, "", targetUrl.href);
+							}
+							const hash = targetUrl.hash;
+							if (hash) {
+								setTimeout(() => {
+									const targetEl = document.getElementById(hash.slice(1));
+									if (targetEl) {
+										targetEl.scrollIntoView();
+										window.dispatchEvent(
+											new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
+										);
+									} else {
+										window.scrollTo(0, 0);
+										if (mainEl) mainEl.scrollTop = 0;
+										const sidebarEl = document.querySelector(".bk-sidebar");
+										if (sidebarEl) sidebarEl.scrollTop = 0;
+									}
+								}, 0);
 							} else {
-								shell.removeAttribute("data-is-chapter");
+								window.scrollTo(0, 0);
+								if (mainEl) mainEl.scrollTop = 0;
+								const sidebarEl = document.querySelector(".bk-sidebar");
+								if (sidebarEl) sidebarEl.scrollTop = 0;
 							}
-						}
 
-						document.title = newTitle;
-						currentPathname = targetUrl.pathname;
-
-						if (addToHistory) {
-							window.history.pushState({}, "", targetUrl.href);
-						}
-
-						// Reset scroll to top or scroll to hash
-						const hash = targetUrl.hash;
-						if (hash) {
-							// Small delay to ensure DOM is fully updated and rendered
-							setTimeout(() => {
-								const targetEl = document.getElementById(hash.slice(1));
-								if (targetEl) {
-									targetEl.scrollIntoView();
-									window.dispatchEvent(
-										new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
-									);
-								} else {
-									window.scrollTo(0, 0);
-									if (mainEl) mainEl.scrollTop = 0;
-									const sidebarEl = document.querySelector(".bk-sidebar");
-									if (sidebarEl) sidebarEl.scrollTop = 0;
+							if (bkIsPhone()) {
+								if (
+									!targetUrl.hash &&
+									(!addToHistory ||
+										doc.querySelector(".bk-shell[data-is-chapter]"))
+								) {
+									if (mainEl)
+										mainEl.scrollTop =
+											scrollPositions.get(targetUrl.pathname) || 0;
 								}
-							}, 0);
-						} else {
-							window.scrollTo(0, 0);
-							if (mainEl) mainEl.scrollTop = 0;
-							const sidebarEl = document.querySelector(".bk-sidebar");
-							if (sidebarEl) sidebarEl.scrollTop = 0;
-						}
+								if (
+									!window.matchMedia("(prefers-reduced-motion: reduce)").matches
+								) {
+									const content = mainEl?.querySelector(
+										".bk-phone-catalogue, .bk-content",
+									);
+									content?.animate(
+										[
+											{
+												opacity: 0.65,
+												transform: `translateX(${addToHistory && !doc.querySelector(".bk-shell[data-is-chapter]") ? 12 : -12}px)`,
+											},
+											{ opacity: 1, transform: "translateX(0)" },
+										],
+										{ duration: 140, easing: "ease-out" },
+									);
+								}
+							}
+						},
+					});
+					if (applied === "full-document")
+						window.location.href = targetUrl.href;
+				};
 
-						window.dispatchEvent(new Event("bk-page-loaded"));
-						if (bkIsPhone()) {
-							if (
-								!targetUrl.hash &&
-								(!addToHistory ||
-									doc.querySelector(".bk-shell[data-is-chapter]"))
-							) {
-								if (mainEl)
-									mainEl.scrollTop =
-										scrollPositions.get(targetUrl.pathname) || 0;
-							}
-							if (
-								!window.matchMedia("(prefers-reduced-motion: reduce)").matches
-							) {
-								const content = mainEl?.querySelector(
-									".bk-phone-catalogue, .bk-content",
-								);
-								content?.animate(
-									[
-										{
-											opacity: 0.65,
-											transform: `translateX(${addToHistory && !doc.querySelector(".bk-shell[data-is-chapter]") ? 12 : -12}px)`,
-										},
-										{ opacity: 1, transform: "translateX(0)" },
-									],
-									{ duration: 140, easing: "ease-out" },
-								);
-							}
-						}
+				const docWithTransition = document as Document & {
+					startViewTransition?: (cb: () => void) => {
+						updateCallbackDone?: Promise<void>;
 					};
-
-					if (
-						document.startViewTransition &&
-						!bkIsPhone() &&
-						!window.matchMedia(
-							"(pointer: coarse), (prefers-reduced-motion: reduce)",
-						).matches
-					) {
-						document.startViewTransition(() => updateDOM());
-					} else {
-						updateDOM();
-					}
-				} else {
-					window.location.href = targetUrl.href;
+				};
+				if (
+					docWithTransition.startViewTransition &&
+					!bkIsPhone() &&
+					!window.matchMedia(
+						"(pointer: coarse), (prefers-reduced-motion: reduce)",
+					).matches
+				) {
+					const vt = docWithTransition.startViewTransition(updateDOM);
+					return vt.updateCallbackDone?.catch(() => {});
 				}
+				updateDOM();
 			})
 			.catch((err) => {
 				if (requestId !== navigationId) return;
@@ -226,8 +213,8 @@ export function bkInitRouter() {
 		return true;
 	}
 
-	const prefetchLink = (e) => {
-		const a = e.target.closest("a");
+	const prefetchLink = (e: Event) => {
+		const a = (e.target as Element | null)?.closest("a");
 		if (!a?.href || a.hasAttribute("download") || a.target === "_blank") return;
 		const rawHref = a.getAttribute("href") || "";
 		const url = rawHref.startsWith("#")
@@ -240,24 +227,27 @@ export function bkInitRouter() {
 			url.origin !== location.origin ||
 			!html ||
 			(url.pathname === location.pathname && url.search === location.search)
-		)
+		) {
 			return;
-		// The page cache deduplicates in-flight requests and permits retry after eviction.
+		}
 		loadPage(url.href).catch(() => {});
 	};
 	let nearbyLinks: IntersectionObserver | undefined;
 	let prefetchGeneration = 0;
-	function prepareNearbyPages() {
+	function prepareNearbyPages(): void {
 		nearbyLinks?.disconnect();
 		const generation = ++prefetchGeneration;
+		const conn = (navigator as Navigator & { connection?: NetworkInfo })
+			.connection;
 		if (
 			!bkIsPhone() ||
-			navigator.connection?.saveData ||
-			/(^|-)2g$/.test(navigator.connection?.effectiveType || "")
-		)
+			conn?.saveData ||
+			/(^|-)2g$/.test(conn?.effectiveType || "")
+		) {
 			return;
+		}
 		const schedule =
-			window.requestIdleCallback || ((task) => setTimeout(task, 200));
+			win.requestIdleCallback || ((task: () => void) => setTimeout(task, 200));
 		schedule(() => {
 			if (generation !== prefetchGeneration) return;
 			const queue: string[] = [];
@@ -267,7 +257,8 @@ export function bkInitRouter() {
 				running = true;
 				while (queue.length && generation === prefetchGeneration) {
 					if (document.body.classList.contains("bk-is-navigating")) break;
-					await loadPage(queue.shift()!).catch(() => {});
+					const next = queue.shift();
+					if (next) await loadPage(next).catch(() => {});
 				}
 				running = false;
 			}
@@ -285,8 +276,9 @@ export function bkInitRouter() {
 			);
 			for (const link of document.querySelectorAll(
 				".bk-phone-catalogue li a, .bk-end-link[href]",
-			))
+			)) {
 				nearbyLinks.observe(link);
+			}
 		});
 	}
 	prepareNearbyPages();
@@ -295,14 +287,15 @@ export function bkInitRouter() {
 	document.addEventListener("touchstart", prefetchLink, { passive: true });
 
 	document.addEventListener("click", (e) => {
-		const a = e.target.closest("a");
+		const a = (e.target as Element | null)?.closest("a");
 		if (
 			!a?.href ||
 			a.hasAttribute("download") ||
 			a.href.startsWith("blob:") ||
 			a.href.startsWith("data:")
-		)
+		) {
 			return;
+		}
 		if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
 		if (a.target === "_blank") return;
 
@@ -319,29 +312,38 @@ export function bkInitRouter() {
 				targetUrl.pathname === window.location.pathname &&
 				targetUrl.search === window.location.search
 			) {
-				const leavingLab = !!document.querySelector(".bk-object--maximized");
-				if (leavingLab) {
-					bkCollapseLab(true);
-					window.history.replaceState({}, "", targetUrl.href);
-				}
-				const hash = targetUrl.hash;
-				if (hash && hash !== "#" && hash !== "#top") {
-					e.preventDefault();
-					const targetEl = document.getElementById(hash.slice(1));
-					if (targetEl) {
-						targetEl.scrollIntoView({ behavior: "smooth" });
-						if (!leavingLab && window.history.pushState) {
-							window.history.pushState({}, "", targetUrl.href);
-						}
-						window.dispatchEvent(
-							new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
-						);
+				e.preventDefault();
+				const updateHash = () => {
+					const leavingTransient = lessonEntries.closeForNavigation();
+					if (leavingTransient) {
+						window.history.replaceState({}, "", targetUrl.href);
 					}
+					const hash = targetUrl.hash;
+					if (hash && hash !== "#" && hash !== "#top") {
+						const targetEl = document.getElementById(hash.slice(1));
+						if (targetEl) {
+							targetEl.scrollIntoView({ behavior: "smooth" });
+							if (!leavingTransient && window.history.pushState) {
+								window.history.pushState({}, "", targetUrl.href);
+							}
+							window.dispatchEvent(
+								new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
+							);
+						}
+					} else {
+						const mainEl = document.querySelector(".bk-main");
+						if (mainEl) mainEl.scrollTo({ top: 0, behavior: "smooth" });
+						else window.scrollTo({ top: 0, behavior: "smooth" });
+					}
+				};
+				const traversal = lessonEntries.waitForTraversal();
+				const request = navigationId;
+				if (traversal) {
+					void traversal.then(() => {
+						if (request === navigationId) updateHash();
+					});
 				} else {
-					e.preventDefault();
-					const mainEl = document.querySelector(".bk-main");
-					if (mainEl) mainEl.scrollTo({ top: 0, behavior: "smooth" });
-					else window.scrollTo({ top: 0, behavior: "smooth" });
+					updateHash();
 				}
 				return;
 			}
@@ -358,27 +360,7 @@ export function bkInitRouter() {
 		}
 	});
 
-	window.addEventListener("popstate", () => {
-		if (typeof window !== "undefined" && window.__bk_suppress_router_popstate) {
-			window.__bk_suppress_router_popstate = false;
-			return;
-		}
-		if (
-			document.querySelector(".bk-object--maximized") &&
-			new URL(window.location.href).pathname === currentPathname
-		) {
-			bkCollapseLab(true);
-			return;
-		}
-		if (
-			document.body.classList.contains("bk-world-immersive") ||
-			document.querySelector(
-				".bk-world-fullscreen.bk-world--active, .bk-world-fullscreen.bk-world--flying, .bk-world-fullscreen.bk-world--exiting",
-			)
-		) {
-			return;
-		}
-		bkCollapseLab(true);
+	lessonEntries.onRoutePop(() => {
 		const targetUrl = new URL(window.location.href);
 		if (targetUrl.pathname === currentPathname) {
 			const hash = targetUrl.hash;
@@ -401,7 +383,6 @@ export function bkInitRouter() {
 		handleNavigation(window.location.href, false);
 	});
 
-	// Handle initial URL hash on first page load
 	if (window.location.hash) {
 		setTimeout(() => {
 			const initialEl = document.getElementById(window.location.hash.slice(1));

@@ -35,7 +35,7 @@ export interface InstalledSkill {
 }
 
 export function buildSkillsCliArgs(
-	action: ManagedAction,
+	_action: ManagedAction,
 	extraArgs: string[] = [],
 ): string[] {
 	return [

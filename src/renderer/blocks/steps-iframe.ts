@@ -1,10 +1,6 @@
 import { canvasFramingRuntime } from "./canvas-framing.js";
-import {
-	pausedInteractionRuntime,
-	simulationAuthoringRuntime,
-	workspaceKeyboardBridge,
-} from "./simulation-runtime.js";
-import { snapshotRuntimeCode } from "./snapshot-runtime.js";
+import { minifyInlineJs, sharedIframePreamble } from "./iframe-shared.js";
+import { canvasPlaybackRuntime } from "./simulation-runtime.js";
 import { escAttr } from "./utils.js";
 
 export function stepsIframeDoc(
@@ -47,11 +43,8 @@ ${scriptTags}
 window.__simProps = JSON.parse(document.getElementById("bk-sim-props").textContent || "{}");
 window.__loop = false;
 window.bkSetupCalled = false;
-${simulationAuthoringRuntime}
-${snapshotRuntimeCode}
-${pausedInteractionRuntime}
-${workspaceKeyboardBridge}
-window.__bkTheme = { colors: {}, theme: "light", palette: "ink", ui: "standard" };
+${sharedIframePreamble(true)}
+${minifyInlineJs(`
 window.__bkStepCallbacks = [];
 window.__bkResetCallbacks = [];
 window.__currentStepIndex = typeof window.__simProps.step === "number" ? window.__simProps.step : 0;
@@ -87,65 +80,10 @@ window.addEventListener("unhandledrejection", function(e) {
   document.body.appendChild(errDiv);
 });
 
-window.bkThemeMode = function() {
-  const rootTheme = window.__bkTheme.theme;
-  if (rootTheme === "auto") {
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? "dark" : "light";
-  }
-  return rootTheme || "light";
-};
-
-window.bkColor = function(name) {
-  if (window.__bkTheme.colors && window.__bkTheme.colors[name]) {
-    return window.__bkTheme.colors[name];
-  }
-  const isDark = window.bkThemeMode() === "dark";
-  switch (name) {
-    case "bg": return isDark ? "#080c14" : "#f8fafc";
-    case "paper": return isDark ? "#0f172a" : "#ffffff";
-    case "line": return isDark ? "#1e293b" : "#e2e8f0";
-    case "line-strong": return isDark ? "#334155" : "#cbd5e1";
-    case "text": return isDark ? "#f8fafc" : "#0f172a";
-    case "text-light": return isDark ? "#94a3b8" : "#64748b";
-    case "accent": return isDark ? "#38bdf8" : "#0284c7";
-    case "accent-soft": return isDark ? "rgba(56, 189, 248, 0.15)" : "rgba(2, 132, 199, 0.1)";
-    default: return isDark ? "#ffffff" : "#000000";
-  }
-};
-
-window.bkUi = function() {
-  return window.__bkTheme.ui || "standard";
-};
-
-function bkSyncBackground() {
-  const bg = window.bkColor("bg");
-  if (bg) {
-    document.documentElement.style.backgroundColor = bg;
-    document.body.style.backgroundColor = bg;
-  }
-}
-bkSyncBackground();
-
-window.bkTelemetry = function(data) {
-  if (!data || typeof data !== "object") return;
-  if (window.parent && window.parent !== window) {
-    try {
-      window.parent.postMessage({ type: "bk:telemetry", data: data }, "*");
-    } catch (_) {}
-  }
-};
-
 window.addEventListener("message", function(e) {
   if (e.source !== window.parent || !e.data) return;
   if (e.data.type === "bk:theme-sync") {
-    window.__bkTheme = e.data.state;
-    const bg = window.bkColor("bg");
-    document.documentElement.style.backgroundColor = bg;
-    document.body.style.backgroundColor = bg;
-    window.dispatchEvent(new CustomEvent("bk:theme-changed", { detail: window.__bkTheme }));
-    if (!window.__loop && typeof window.__renderFrame === "function") {
-      window.__renderFrame();
-    }
+    __bkRedrawPausedFrame();
   } else if (e.data.type === "bk:steps-set-step") {
     if (typeof window.__stopLoop === "function") {
       window.__stopLoop();
@@ -160,9 +98,7 @@ window.addEventListener("message", function(e) {
     window.__bkStepCallbacks.forEach(function(fn) {
       try { fn(window.__currentStepIndex, window.__currentStepData, window.__simProps); } catch(err) { console.error(err); }
     });
-    if (typeof window.__renderFrame === "function") {
-      window.__renderFrame();
-    }
+    __bkRedrawFrame();
   } else if (e.data.type === "bk:steps-reset-step") {
     if (typeof window.__stopLoop === "function") {
       window.__stopLoop();
@@ -176,22 +112,18 @@ window.addEventListener("message", function(e) {
     window.__bkResetCallbacks.forEach(function(fn) {
       try { fn(window.__currentStepIndex, window.__currentStepData); } catch(err) { console.error(err); }
     });
-    if (typeof window.__renderFrame === "function") {
-      window.__renderFrame();
-    }
+    __bkRedrawFrame();
   } else if (e.data.type === "bk:set-props") {
     window.__simProps = { ...window.__simProps, ...e.data.props };
     window.dispatchEvent(new CustomEvent("bk:props", { detail: window.__simProps }));
     if (window.__loop && typeof window.__startLoop === "function") {
       window.__startLoop();
-    } else if (typeof window.__renderFrame === "function") {
-      window.__renderFrame();
+    } else {
+      __bkRedrawFrame();
     }
   } else if (e.data.type === "bk:action") {
     window.dispatchEvent(new CustomEvent("bk:action", { detail: { action: e.data.action } }));
-    if (!window.__loop && typeof window.__renderFrame === "function") {
-      window.__renderFrame();
-    }
+    __bkRedrawPausedFrame();
   } else if (e.data.type === "bk:sim-play-state") {
     if (e.data.playing) {
       if (typeof window.__startLoop === "function") window.__startLoop();
@@ -219,6 +151,7 @@ if (window.parent && window.parent !== window) {
 }
 
 ${canvasFramingRuntime(450)}
+${canvasPlaybackRuntime}
 window.bkOnStep = function(callback) {
   window.__bkStepCallbacks.push(callback);
   if (window.__currentStepData !== null) {
@@ -243,97 +176,20 @@ window.bkSetup = function(requestedW, requestedH, loopFnOrOpts, maybeLoopFn) {
   const options = setup.options;
   if (typeof loopFn !== "function") return;
 
-  let loopId = null;
-  let cachedFit = window.bkFitCanvas(canvas, requestedW || 800, requestedH || 450, options);
+  const fitCanvas = () => window.bkFitCanvas(canvas, requestedW, requestedH, options);
 
   function renderFrame() {
-    if (window.innerWidth >= 32 && window.innerHeight >= 32) {
-      cachedFit = window.bkFitCanvas(canvas, requestedW || 800, requestedH || 450, options);
-      ctx.save();
-      if (cachedFit.framing !== "contain") {
-        ctx.scale(cachedFit.scale, cachedFit.scale);
-
-        const bg = window.bkColor("bg");
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, cachedFit.windowWidth, cachedFit.windowHeight);
-
-        ctx.save();
-        ctx.translate(cachedFit.offsetX, cachedFit.offsetY);
-        ctx.scale(cachedFit.fitScale, cachedFit.fitScale);
-
-        const frameInfo = {
-          width: cachedFit.width,
-          height: cachedFit.height,
-          scale: cachedFit.fitScale,
-          offsetX: cachedFit.offsetX,
-          offsetY: cachedFit.offsetY,
-          viewportWidth: cachedFit.viewportWidth,
-          viewportHeight: cachedFit.viewportHeight,
-          originX: cachedFit.originX,
-          originY: cachedFit.originY,
-          windowWidth: cachedFit.windowWidth,
-          windowHeight: cachedFit.windowHeight,
-          framing: cachedFit.framing
-        };
-
-        loopFn(ctx, cachedFit.width, cachedFit.height, frameInfo);
-        ctx.restore();
-      } else {
-        ctx.scale(cachedFit.scale, cachedFit.scale);
-        loopFn(ctx, cachedFit.width, cachedFit.height);
-      }
-      ctx.restore();
-    }
-  }
-  window.__renderFrame = renderFrame;
-
-  function loop() {
-    renderFrame();
-    if (window.__loop) {
-      loopId = requestAnimationFrame(loop);
-    } else {
-      loopId = null;
-    }
+    if (__bkCanDrawCanvas()) __bkDrawCanvasFrame(ctx, fitCanvas(), loopFn);
   }
 
-  window.__startLoop = function() {
-    window.__loop = true;
-    if (!loopId) {
-      loop();
-    }
-  };
+  fitCanvas();
+  __bkInstallCanvasPlayback(renderFrame, fitCanvas, true);
 
-  window.__stopLoop = function() {
-    window.__loop = false;
-    if (loopId) {
-      cancelAnimationFrame(loopId);
-      loopId = null;
-    }
-  };
-
-  function initDraw() {
-    if (window.innerWidth >= 32 && window.innerHeight >= 32) {
-      cachedFit = window.bkFitCanvas(canvas, requestedW || 800, requestedH || 450, options);
-      loop();
-    } else {
-      requestAnimationFrame(initDraw);
-    }
-  }
-  initDraw();
-
-  function handleResize() {
-    cachedFit = window.bkFitCanvas(canvas, requestedW || 800, requestedH || 450, options);
-    if (!window.__loop) {
-      renderFrame();
-    }
-  }
-
-  window.addEventListener("resize", handleResize);
-  window.addEventListener("bk:theme-changed", () => {
-    if (!window.__loop) {
-      renderFrame();
-    }
+  window.addEventListener("resize", function() {
+    fitCanvas();
+    __bkRedrawPausedFrame(renderFrame);
   });
+  window.addEventListener("bk:theme-changed", () => __bkRedrawPausedFrame(renderFrame));
 };
 
 window.bkCompleteStep = function(stepIndexOrMsg, feedbackMsg) {
@@ -360,6 +216,7 @@ window.bkCompleteStep = function(stepIndexOrMsg, feedbackMsg) {
     }, "*");
   }
 };
+`)}
 </script>
 <script src="data:text/javascript;charset=utf-8;base64,${simJsBase64}"></script>
 </body></html>`;

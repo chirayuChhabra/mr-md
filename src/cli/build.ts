@@ -2,59 +2,18 @@ import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
 
-import matter from "@11ty/gray-matter";
-import * as fs from "fs";
-import * as path from "path";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { logger } from "./logger.js";
 import { getOriginalCwd } from "./utils.js";
 
 async function buildFile(filePath: string) {
 	logger.startSpinner(`Building file: ${filePath}`);
 	const outDir = path.resolve(getOriginalCwd(), path.dirname(filePath), "out");
-	const contentBase = path.dirname(filePath);
-	const { loadMrmdConfig, lessonConfiguration } = require("../config.js");
-	const { presentation, engineSettings } = lessonConfiguration(
-		loadMrmdConfig(contentBase),
-		path.basename(filePath),
-	);
 
 	try {
-		const {
-			parseChapter,
-			parseLesson,
-			buildChapter,
-			buildLesson,
-		} = require("../parser/mdx.js");
-		const {
-			preloadLanguagesFromMarkdown,
-		} = require("../renderer/markdown/index.js");
-		const content = fs.readFileSync(filePath, "utf-8");
-		await preloadLanguagesFromMarkdown(content);
-		const parsed = matter(content);
-
-		const isChapter =
-			parsed.data.chapter === true || parsed.data.type === "chapter";
-
-		if (isChapter) {
-			const chapter = parseChapter(
-				content,
-				{ outDir, contentBase },
-				contentBase,
-			);
-			buildChapter(chapter, { outDir, contentBase, presentation });
-		} else {
-			const lesson = parseLesson(
-				content,
-				{ outDir, contentBase },
-				contentBase,
-				undefined,
-				path.basename(filePath),
-			);
-			buildLesson(
-				{ ...lesson, engineSettings },
-				{ outDir, contentBase, presentation },
-			);
-		}
+		const { buildFileAsync } = require("../compiler.js");
+		await buildFileAsync(filePath, { outDir });
 		logger.succeedSpinner(
 			`Build successful for ${path.relative(process.cwd(), filePath) || path.basename(filePath)}.`,
 		);
@@ -68,10 +27,7 @@ async function buildFile(filePath: string) {
 }
 
 export async function runBuild(args: string[]) {
-	const {
-		initHighlighter,
-		preloadLanguagesFromMarkdown,
-	} = require("../renderer/markdown/index.js");
+	const { initHighlighter } = require("../renderer/markdown/index.js");
 	await initHighlighter();
 	process.env.NODE_ENV = "production";
 	const target = args[0];
@@ -90,18 +46,10 @@ export async function runBuild(args: string[]) {
 
 	if (fs.statSync(targetPath).isDirectory()) {
 		try {
-			const { compileProject } = require("../compiler.js");
-			const { buildChapter } = require("../parser/mdx.js");
+			const { buildProjectAsync } = require("../compiler.js");
 			const outDir = path.join(targetPath, "out");
 			logger.startSpinner(`Building chapter from directory: ${targetPath}`);
-			const document = compileProject(targetPath);
-			for (const lesson of document.chapter.lessons) {
-				for (const block of lesson.blocks) {
-					if (block.type === "markdown")
-						await preloadLanguagesFromMarkdown(block.src);
-				}
-			}
-			buildChapter(document.chapter, { outDir, contentBase: targetPath });
+			await buildProjectAsync(targetPath, { outDir });
 
 			logger.succeedSpinner(
 				`Build successful for directory ${path.relative(process.cwd(), targetPath) || path.basename(targetPath)}.`,

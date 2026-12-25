@@ -30,8 +30,17 @@ export type {
 	TestingEngine,
 	ThemeEngine,
 } from "./blog-kit/sections.js";
-export type { CompiledDocument } from "./compiler.js";
-export { buildProject, compileProject } from "./compiler.js";
+export type {
+	CompiledDocument,
+	CompiledProjectWithExtensions,
+} from "./compiler.js";
+export {
+	buildFileAsync,
+	buildProject,
+	buildProjectAsync,
+	compileProject,
+	compileProjectAsync,
+} from "./compiler.js";
 export type {
 	BlogKitSettings,
 	ConfigIssue,

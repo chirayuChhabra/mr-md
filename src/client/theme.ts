@@ -1,7 +1,24 @@
-// @ts-nocheck
 import { normalIcons, proIcons, proPalettes } from "./icons.js";
 
-export function bkThemeColors(styles) {
+export interface ThemeStyleReader {
+	getPropertyValue(name: string): string;
+}
+
+function readThemeStorage(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+
+function writeThemeStorage(key: string, value: string): void {
+	try {
+		localStorage.setItem(key, value);
+	} catch {}
+}
+
+export function bkThemeColors(styles: ThemeStyleReader) {
 	return {
 		bg: styles.getPropertyValue("--bg").trim(),
 		paper: styles.getPropertyValue("--paper").trim(),
@@ -14,7 +31,7 @@ export function bkThemeColors(styles) {
 	};
 }
 
-export function bkBroadcastTheme(targetWindow) {
+export function bkBroadcastTheme(targetWindow?: Window | null): void {
 	const root = document.documentElement;
 	const styles = getComputedStyle(root);
 	const state = {
@@ -27,7 +44,9 @@ export function bkBroadcastTheme(targetWindow) {
 		targetWindow.postMessage({ type: "bk:theme-sync", state }, "*");
 	} else {
 		document
-			.querySelectorAll(".bk-embed-interactive iframe, .bk-steps-frame iframe")
+			.querySelectorAll<HTMLIFrameElement>(
+				".bk-embed-interactive iframe, .bk-steps-frame iframe, .bk-world-fullscreen iframe",
+			)
 			.forEach((iframe) => {
 				if (iframe.contentWindow)
 					iframe.contentWindow.postMessage(
@@ -38,28 +57,30 @@ export function bkBroadcastTheme(targetWindow) {
 	}
 }
 
-export function bkWireThemeControls() {
+export function bkWireThemeControls(): void {
 	const root = document.documentElement;
-	const themeBtns = document.querySelectorAll(
+	const themeBtns = document.querySelectorAll<HTMLElement>(
 		".bk-theme-panel button[data-theme]",
 	);
-	const paletteBtns = document.querySelectorAll(
+	const paletteBtns = document.querySelectorAll<HTMLElement>(
 		".bk-theme-panel button[data-palette]",
 	);
-	const uiBtns = document.querySelectorAll(".bk-theme-panel button[data-ui]");
-	let savedTheme = localStorage.getItem("bk-theme");
+	const uiBtns = document.querySelectorAll<HTMLElement>(
+		".bk-theme-panel button[data-ui]",
+	);
+	let savedTheme = readThemeStorage("bk-theme");
 	if (!savedTheme) savedTheme = root.dataset.bkThemeDefault || "auto";
-	const savedPalette = localStorage.getItem("bk-palette");
-	const savedUi = localStorage.getItem("bk-ui");
+	const savedPalette = readThemeStorage("bk-palette");
+	const savedUi = readThemeStorage("bk-ui");
 
-	function updateThemeBtn(val) {
+	function updateThemeBtn(val: string): void {
 		themeBtns.forEach((b) => {
 			if (b.dataset.theme === val) b.classList.add("active");
 			else b.classList.remove("active");
 		});
 	}
 
-	function applyThemeSetting(val) {
+	function applyThemeSetting(val: string): void {
 		let resolved = val;
 		if (val === "auto") {
 			resolved = window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -71,25 +92,25 @@ export function bkWireThemeControls() {
 		if (shell) shell.setAttribute("data-theme", resolved);
 	}
 
-	function updatePaletteBtn(val) {
+	function updatePaletteBtn(val: string): void {
 		paletteBtns.forEach((b) => {
-			const basePalette = b.dataset.palette;
+			const basePalette = b.dataset.palette || "";
 
 			if (val === proPalettes[basePalette]) {
-				b.innerHTML = proIcons[val];
+				b.innerHTML = proIcons[val] || "";
 				b.classList.add("active", "pro-active");
 			} else if (val === basePalette) {
-				b.innerHTML = normalIcons[basePalette];
+				b.innerHTML = normalIcons[basePalette] || "";
 				b.classList.add("active");
 				b.classList.remove("pro-active");
 			} else {
-				b.innerHTML = normalIcons[basePalette];
+				b.innerHTML = normalIcons[basePalette] || "";
 				b.classList.remove("active", "pro-active");
 			}
 		});
 	}
 
-	function updateUiBtn(val) {
+	function updateUiBtn(val: string): void {
 		uiBtns.forEach((b) => {
 			if (b.dataset.ui === val) b.classList.add("active");
 			else b.classList.remove("active");
@@ -114,14 +135,14 @@ export function bkWireThemeControls() {
 	}
 
 	document.addEventListener("click", (event) => {
-		const target = event.target as HTMLElement;
-		if (target.closest("#bk-phone-appearance")) return;
+		const target = event.target as HTMLElement | null;
+		if (!target || target.closest("#bk-phone-appearance")) return;
 		const themeToggle = target.closest<HTMLElement>("#bk-theme-toggle");
 		if (themeToggle) {
 			event.stopPropagation();
 			const current = root.getAttribute("data-theme") || "light";
 			const next = current === "dark" ? "light" : "dark";
-			localStorage.setItem("bk-theme", next);
+			writeThemeStorage("bk-theme", next);
 			updateThemeBtn(next);
 			applyThemeSetting(next);
 			bkBroadcastTheme();
@@ -159,7 +180,7 @@ export function bkWireThemeControls() {
 			event.stopPropagation();
 			const val = tBtn.dataset.theme;
 			if (val) {
-				localStorage.setItem("bk-theme", val);
+				writeThemeStorage("bk-theme", val);
 				updateThemeBtn(val);
 				applyThemeSetting(val);
 				bkBroadcastTheme();
@@ -174,24 +195,19 @@ export function bkWireThemeControls() {
 			event.stopPropagation();
 			const baseVal = pBtn.dataset.palette;
 			if (baseVal) {
+				const proVal = proPalettes[baseVal] || baseVal;
 				const currentVal = root.getAttribute("data-palette") || "ink";
 				let newVal = baseVal;
 				if (event.detail === 2) {
-					newVal =
-						currentVal === proPalettes[baseVal]
-							? baseVal
-							: proPalettes[baseVal];
+					newVal = currentVal === proVal ? baseVal : proVal;
 				} else {
-					newVal =
-						currentVal === proPalettes[baseVal]
-							? proPalettes[baseVal]
-							: baseVal;
+					newVal = currentVal === proVal ? proVal : baseVal;
 				}
-				localStorage.setItem("bk-palette", newVal);
+				writeThemeStorage("bk-palette", newVal);
 				updatePaletteBtn(newVal);
 				root.setAttribute("data-palette", newVal);
-				const shell = document.querySelector(".bk-shell");
-				if (shell) shell.setAttribute("data-palette", newVal);
+				const shellEl = document.querySelector(".bk-shell");
+				if (shellEl) shellEl.setAttribute("data-palette", newVal);
 				bkBroadcastTheme();
 			}
 			return;
@@ -202,11 +218,11 @@ export function bkWireThemeControls() {
 			event.stopPropagation();
 			const val = uBtn.dataset.ui;
 			if (val) {
-				localStorage.setItem("bk-ui", val);
+				writeThemeStorage("bk-ui", val);
 				updateUiBtn(val);
 				root.setAttribute("data-ui", val);
-				const shell = document.querySelector(".bk-shell");
-				if (shell) shell.setAttribute("data-ui", val);
+				const shellEl = document.querySelector(".bk-shell");
+				if (shellEl) shellEl.setAttribute("data-ui", val);
 				bkBroadcastTheme();
 			}
 			return;
@@ -250,25 +266,20 @@ export function bkWireThemeControls() {
 	});
 
 	window.addEventListener("bk-page-loaded", () => {
+		const rawPalette =
+			readThemeStorage("bk-palette") || root.dataset.bkPaletteDefault || "ink";
 		updateThemeBtn(
-			localStorage.getItem("bk-theme") || root.dataset.bkThemeDefault || "auto",
+			readThemeStorage("bk-theme") || root.dataset.bkThemeDefault || "auto",
 		);
-		updatePaletteBtn(
-			localStorage.getItem("bk-palette") ||
-				root.dataset.bkPaletteDefault ||
-				"ink",
-		);
+		updatePaletteBtn(rawPalette === "green" ? "field" : rawPalette);
 		updateUiBtn(
-			localStorage.getItem("bk-ui") || root.dataset.bkUiDefault || "standard",
+			readThemeStorage("bk-ui") || root.dataset.bkUiDefault || "standard",
 		);
 	});
 
-	// Broadcast the initial theme to any iframes already present
-	// We use requestAnimationFrame to ensure CSS variables are fully computed
 	requestAnimationFrame(() => bkBroadcastTheme());
 }
 
-// Global listeners for theme sync
 if (typeof window !== "undefined") {
 	window.addEventListener("message", (e) => {
 		const isValidSource = Array.from(document.querySelectorAll("iframe")).some(
@@ -277,17 +288,15 @@ if (typeof window !== "undefined") {
 		if (!isValidSource) return;
 
 		if (e.data && e.data.type === "bk:request-theme") {
-			// Small delay to ensure CSS has applied if this happens right on load
-			requestAnimationFrame(() => bkBroadcastTheme(e.source));
+			requestAnimationFrame(() => bkBroadcastTheme(e.source as Window | null));
 		}
 	});
 
-	// Watch for OS theme changes if on auto
 	window
 		.matchMedia("(prefers-color-scheme: dark)")
 		.addEventListener("change", () => {
 			const currentSetting =
-				localStorage.getItem("bk-theme") ||
+				readThemeStorage("bk-theme") ||
 				document.documentElement.dataset.bkThemeDefault ||
 				"auto";
 			if (currentSetting === "auto") {
@@ -296,8 +305,8 @@ if (typeof window !== "undefined") {
 					? "dark"
 					: "light";
 				document.documentElement.setAttribute("data-theme", resolved);
-				const shell = document.querySelector(".bk-shell");
-				if (shell) shell.setAttribute("data-theme", resolved);
+				const shellEl = document.querySelector(".bk-shell");
+				if (shellEl) shellEl.setAttribute("data-theme", resolved);
 				bkBroadcastTheme();
 			}
 		});

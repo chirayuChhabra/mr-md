@@ -117,7 +117,7 @@ export function renderPage(
     <article class="bk-content">
       <header class="bk-hero">
         ${eyebrowRowHtml}
-        <h1 style="view-transition-name: title-${lesson.meta.slug}">${escHtml(lesson.meta.title)}</h1>
+        <h1 style="view-transition-name: title-${escAttr(lesson.meta.slug)}">${escHtml(lesson.meta.title)}</h1>
         ${lesson.meta.description ? `<p class="bk-deck">${escHtml(lesson.meta.description)}</p>` : ""}
         ${
 					authorName
@@ -128,7 +128,9 @@ export function renderPage(
 						: ""
 				}
       </header>
+      ${opts.extensionRegistry?.renderSlot("lessonHeader", { lesson, options: opts }) ?? ""}
       ${bodyHtml}
+      ${opts.extensionRegistry?.renderSlot("lessonFooter", { lesson, options: opts }) ?? ""}
       ${endNavHtml}
     </article>
 	`;
@@ -159,18 +161,32 @@ export function renderPage(
 	);
 	const docTelemetryPanelHtml = renderDocTelemetryPanel(telemetrySims);
 
-	return renderLayout(
-		lesson.meta.title,
-		lesson.meta.description,
-		navHtml,
-		contentHtml,
-		opts,
-		"",
-		topBarHtml,
-		breadcrumbsHtml,
-		false,
-		sidebarTitle,
-		docTelemetryButtonHtml,
-		docTelemetryPanelHtml,
-	);
+	const defaultRender = () =>
+		renderLayout(
+			lesson.meta.title,
+			lesson.meta.description,
+			navHtml,
+			contentHtml,
+			opts,
+			"",
+			topBarHtml,
+			breadcrumbsHtml,
+			false,
+			sidebarTitle,
+			docTelemetryButtonHtml,
+			docTelemetryPanelHtml,
+			{ lesson },
+		);
+
+	if (opts.extensionRegistry) {
+		return opts.extensionRegistry.renderLayout(
+			lesson,
+			navItems,
+			bodyHtml,
+			opts,
+			defaultRender,
+		);
+	}
+
+	return defaultRender();
 }

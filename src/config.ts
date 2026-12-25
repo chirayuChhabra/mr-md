@@ -104,6 +104,35 @@ const defaultThemeSettingsSchema = blogKitSettingsSchema.shape.theme
 		density: blogKitSettingsSchema.shape.density,
 		tone: blogKitSettingsSchema.shape.tone,
 	});
+export const extensionConfigEntrySchema = z.union([
+	z.string().trim().min(1),
+	z.tuple([z.string().trim().min(1), z.record(z.string(), z.unknown())]),
+]);
+
+export const extensionPermissionSchema = z.enum([
+	"parse",
+	"blocks",
+	"ast",
+	"slots",
+	"layout",
+	"html",
+	"assets",
+	"scripts",
+	"build",
+	"server",
+	"rawHtml",
+]);
+
+export const extensionSecurityPolicySchema = z
+	.object({
+		mode: z.enum(["trusted", "restricted", "strict"]).optional(),
+		allow: z
+			.record(z.string().min(1), z.array(extensionPermissionSchema))
+			.optional(),
+		allowRawHtml: z.boolean().optional(),
+	})
+	.strict();
+
 export const mrmdConfigSchema = blogKitSettingsSchema
 	.extend({
 		$schema: z.string().optional(),
@@ -118,6 +147,9 @@ export const mrmdConfigSchema = blogKitSettingsSchema
 		title: z.string().min(1).optional(),
 		description: z.string().optional(),
 		lessons: z.array(lessonEntrySchema).min(1).optional(),
+		extensions: z.array(extensionConfigEntrySchema).optional(),
+		autoDiscoverExtensions: z.boolean().optional(),
+		extensionSecurity: extensionSecurityPolicySchema.optional(),
 	})
 	.superRefine((config, context) => {
 		for (const section of ["content", "code", "simulation"] as const) {
@@ -297,7 +329,7 @@ export function projectSettings(config: MrmdConfig): BlogKitSettings {
 					message: issue.message,
 				})),
 			);
-		settings.learning = result.data;
+		settings.learning = { ...settings.learning, ...result.data };
 	}
 	return settings;
 }

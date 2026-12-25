@@ -37,20 +37,49 @@ function resolveContent(
 		src.startsWith("./") ||
 		src.startsWith("../");
 
+	const rootBoundary = options.contentRoot ?? options.contentBase;
+
+	const isPathAllowed = (candidatePath: string): boolean => {
+		if (!rootBoundary) return true;
+		try {
+			const realRoot = fs.realpathSync(path.resolve(rootBoundary));
+			const realCandidate = fs.realpathSync(candidatePath);
+			const rel = path.relative(realRoot, realCandidate);
+			return !rel.startsWith("..") && !path.isAbsolute(rel);
+		} catch {
+			return false;
+		}
+	};
+
 	let filePath = path.isAbsolute(src)
 		? src
 		: path.resolve(options.contentBase ?? ".", src);
 
 	// Graceful fallback: If it starts with "/" but doesn't exist at the root,
 	// the user likely meant it relative to the lesson folder (contentBase).
-	if (src.startsWith("/") && !fs.existsSync(filePath)) {
+	if (
+		src.startsWith("/") &&
+		(!fs.existsSync(filePath) || !isPathAllowed(filePath))
+	) {
 		const fallbackPath = path.resolve(options.contentBase ?? ".", src.slice(1));
 		if (fs.existsSync(fallbackPath)) {
 			filePath = fallbackPath;
 		}
 	}
 
-	if (fs.existsSync(filePath)) {
+	if (
+		rootBoundary &&
+		isLikelyFilePath &&
+		fs.existsSync(filePath) &&
+		!isPathAllowed(filePath)
+	) {
+		if (options.strict !== false) {
+			throw new Error(`Path resolves outside content directory: ${src}`);
+		}
+		return src;
+	}
+
+	if (fs.existsSync(filePath) && isPathAllowed(filePath)) {
 		const stat = fs.statSync(filePath);
 		if (stat.isFile()) {
 			if (
@@ -72,12 +101,15 @@ function resolveContent(
 					]);
 					if (out.status === 0) {
 						return out.stdout.toString("utf-8");
-					} else {
-						logger.warn(
-							`\n  ⚠ Bun build failed for ${filePath}:\n${out.stderr.toString("utf-8")}`,
-						);
-						// fallback to reading raw
 					}
+					const errDetail =
+						out.stderr?.toString("utf-8") ??
+						out.error?.message ??
+						`Exit status ${out.status}`;
+					if (options.strict !== false) {
+						throw new Error(`Failed to compile ${filePath}:\n${errDetail}`);
+					}
+					logger.warn(`\n  ⚠ Bun build failed for ${filePath}:\n${errDetail}`);
 				} else {
 					logger.warn(
 						`\n  ⚠ Bun is required to build JS/TS simulation files. Falling back to raw file for ${filePath}.`,
@@ -115,11 +147,25 @@ function resolveAssetSrc(src: string, options: BuildOptions): string {
 		suffix = src.substring(breakIndex);
 	}
 
-	let isWebAbsolute = cleanSrc.startsWith("/") && !fs.existsSync(cleanSrc);
+	const rootBoundary = options.contentRoot ?? options.contentBase;
+	const isPathAllowed = (candidatePath: string): boolean => {
+		if (!rootBoundary) return true;
+		try {
+			const realRoot = fs.realpathSync(path.resolve(rootBoundary));
+			const realCandidate = fs.realpathSync(candidatePath);
+			const rel = path.relative(realRoot, realCandidate);
+			return !rel.startsWith("..") && !path.isAbsolute(rel);
+		} catch {
+			return false;
+		}
+	};
 
 	let filePath = path.isAbsolute(cleanSrc)
 		? cleanSrc
 		: path.resolve(options.contentBase ?? ".", cleanSrc);
+	let isWebAbsolute =
+		cleanSrc.startsWith("/") &&
+		(!fs.existsSync(filePath) || !isPathAllowed(filePath));
 
 	if (cleanSrc.startsWith("/") && !fs.existsSync(filePath)) {
 		const fallbackPath = path.resolve(
@@ -136,6 +182,19 @@ function resolveAssetSrc(src: string, options: BuildOptions): string {
 	if (!fs.existsSync(filePath)) {
 		if (options.strict !== false)
 			throw new Error(`Missing media asset: ${filePath}`);
+		return src;
+	}
+	if (!isPathAllowed(filePath)) {
+		if (options.strict !== false) {
+			throw new Error(`Asset resolves outside content directory: ${src}`);
+		}
+		return src;
+	}
+	const srcStat = fs.statSync(filePath);
+	if (!srcStat.isFile()) {
+		if (options.strict !== false) {
+			throw new Error(`Media asset is not a file: ${filePath}`);
+		}
 		return src;
 	}
 
@@ -161,7 +220,13 @@ function resolveAssetSrc(src: string, options: BuildOptions): string {
 	const filename = `${path.basename(filePath, ext)}-${hash}${ext}`;
 	const outPath = path.join(assetsDir, filename);
 
-	if (!fs.existsSync(outPath)) {
+	let shouldCopy = !fs.existsSync(outPath);
+	if (!shouldCopy) {
+		const dstStat = fs.statSync(outPath);
+		shouldCopy =
+			srcStat.size !== dstStat.size || srcStat.mtimeMs > dstStat.mtimeMs;
+	}
+	if (shouldCopy) {
 		fs.copyFileSync(filePath, outPath);
 	}
 

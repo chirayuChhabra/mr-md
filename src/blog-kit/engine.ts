@@ -32,8 +32,8 @@ function blockEngine(
 		name,
 		apiVersion: BLOG_KIT_API_VERSION,
 		blockTypes,
-		render: ({ block, index, options }) =>
-			renderBlockInner(block, index, options),
+		render: ({ block, index, options, lesson }) =>
+			renderBlockInner(block, index, options, lesson),
 	};
 }
 
@@ -59,6 +59,7 @@ export const defaultBlogKitEngines: Readonly<BlogKitEngines> = {
 		"note",
 		"caution",
 		"columns",
+		"extension",
 	]),
 	simulation: blockEngine("blog-kit/simulation", [
 		"simulation",
@@ -107,12 +108,14 @@ export function createBlogKit(
 		renderLesson(lesson, buildOptions = {}) {
 			buildOptions = presentationOptions(buildOptions, lesson.presentation);
 			const navItems: NavItem[] = [];
+			const headParts: string[] = [];
+			const seenHeads = new Set<string>();
 			const body = lesson.blocks.map((block, index) => {
 				const result = renderBlock(
 					block,
 					index,
 					buildOptions,
-					(value, idx, opts) => {
+					(value, idx, opts, lessonCtx) => {
 						const engine = owners.get(value.type);
 						if (!engine) {
 							throw new BlogKitEngineError({
@@ -120,17 +123,35 @@ export function createBlogKit(
 								blockType: value.type,
 							});
 						}
-						return engine.render({ block: value, index: idx, options: opts });
+						return engine.render({
+							block: value,
+							index: idx,
+							options: opts,
+							lesson: lessonCtx,
+						});
 					},
+					lesson,
 				);
 				if (result.navItems) navItems.push(...result.navItems);
+				if (result.head) {
+					const trimmedHead = result.head.trim();
+					if (trimmedHead && !seenHeads.has(trimmedHead)) {
+						seenHeads.add(trimmedHead);
+						headParts.push(trimmedHead);
+					}
+				}
 				return result.html;
 			});
+			const combinedHead = [buildOptions.head, ...headParts]
+				.filter(Boolean)
+				.join("\n");
 			return engines.layout.render({
 				lesson,
 				navItems,
 				bodyHtml: body.join("\n"),
-				options: buildOptions,
+				options: combinedHead
+					? { ...buildOptions, head: combinedHead }
+					: buildOptions,
 			});
 		},
 		renderChapter(chapter, buildOptions = {}) {

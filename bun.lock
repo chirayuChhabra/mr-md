@@ -8,6 +8,7 @@
         "@11ty/gray-matter": "^3.0.0",
         "boxen": "^9.0.0",
         "consola": "^3.4.2",
+        "dompurify": "^3.4.17",
         "isomorphic-dompurify": "^4.6.0",
         "katex": "^0.19.1",
         "marked": "^18.1.2",
@@ -32,7 +33,7 @@
     },
     "packages/code-runner": {
       "name": "@mr-md/code-runner",
-      "version": "1.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@11ty/gray-matter": "^3.0.0",
         "@codemirror/autocomplete": "^6.20.4",

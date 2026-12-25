@@ -28,16 +28,115 @@ window.addEventListener("keydown", function(event) {
 }, true);
 `;
 
-export const pausedInteractionRuntime = `
+export const frameRedrawRuntime = `
+function __bkRedrawFrame() {
+  if (typeof window.__renderFrame === "function") window.__renderFrame();
+}
+
+function __bkRedrawPausedFrame(draw = __bkRedrawFrame) {
+  if (!window.__loop && !window.__bkRestoring) draw();
+}
+
 let pausedInteractionFrame = null;
 function redrawPausedInteraction() {
   if (window.__loop || pausedInteractionFrame !== null) return;
   pausedInteractionFrame = requestAnimationFrame(function() {
     pausedInteractionFrame = null;
-    if (!window.__loop && !window.__bkRestoring) window.__renderFrame?.();
+    __bkRedrawPausedFrame();
   });
 }
 for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "keydown", "keyup"]) {
   window.addEventListener(type, redrawPausedInteraction, { capture: true, passive: true });
+}
+`;
+
+export const canvasPlaybackRuntime = `
+function __bkCanDrawCanvas() {
+  return window.innerWidth >= 32 && window.innerHeight >= 32;
+}
+
+function __bkInstallCanvasPlayback(draw, fitCanvas, startImmediately) {
+  let frameId = null;
+  let drawing = false;
+
+  function scheduleFrame() {
+    if (frameId !== null) return;
+    frameId = requestAnimationFrame(function() {
+      frameId = null;
+      drawAndSchedule();
+    });
+  }
+
+  function drawAndSchedule() {
+    drawing = true;
+    try {
+      draw();
+    } finally {
+      drawing = false;
+    }
+    if (window.__loop) scheduleFrame();
+  }
+
+  window.__renderFrame = draw;
+  function start() {
+    window.__loop = true;
+    if (frameId !== null || drawing) return;
+    if (startImmediately) drawAndSchedule();
+    else scheduleFrame();
+  }
+  window.__startLoop = start;
+  window.__stopLoop = function() {
+    window.__loop = false;
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = null;
+  };
+
+  function initDraw() {
+    if (!__bkCanDrawCanvas()) {
+      requestAnimationFrame(initDraw);
+      return;
+    }
+    fitCanvas();
+    if (frameId === null) drawAndSchedule();
+  }
+  initDraw();
+
+  return {
+    start,
+    redrawWhenIdle() {
+      if (frameId === null) __bkRedrawPausedFrame(draw);
+    }
+  };
+}
+
+function __bkDrawCanvasFrame(ctx, fit, draw) {
+  ctx.save();
+  ctx.scale(fit.scale, fit.scale);
+  if (fit.framing === "contain") {
+    draw(ctx, fit.width, fit.height);
+  } else {
+    ctx.fillStyle = window.bkColor("bg");
+    ctx.fillRect(0, 0, fit.windowWidth, fit.windowHeight);
+
+    ctx.save();
+    ctx.translate(fit.offsetX, fit.offsetY);
+    ctx.scale(fit.fitScale, fit.fitScale);
+    draw(ctx, fit.width, fit.height, {
+      width: fit.width,
+      height: fit.height,
+      scale: fit.fitScale,
+      offsetX: fit.offsetX,
+      offsetY: fit.offsetY,
+      viewportWidth: fit.viewportWidth,
+      viewportHeight: fit.viewportHeight,
+      originX: fit.originX,
+      originY: fit.originY,
+      windowWidth: fit.windowWidth,
+      windowHeight: fit.windowHeight,
+      framing: fit.framing
+    });
+    ctx.restore();
+  }
+  ctx.restore();
 }
 `;

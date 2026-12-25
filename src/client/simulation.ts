@@ -1,8 +1,19 @@
-// @ts-nocheck
 import { bkIsPhone } from "./device.js";
+import type { SimulationFigureElement } from "./shared/contracts.js";
 import { bkResumeSimulationIfPaused } from "./workspace.js";
 
-function parseTypedVal(rawAttr, fallback) {
+type ControlElement = HTMLInputElement | HTMLSelectElement;
+
+function escapeCssAttr(value: string): string {
+	return typeof CSS !== "undefined" && typeof CSS.escape === "function"
+		? CSS.escape(value)
+		: value.replace(/["\\]/g, "\\$&");
+}
+
+function parseTypedVal(
+	rawAttr: string | undefined | null,
+	fallback: unknown,
+): unknown {
 	if (rawAttr !== undefined && rawAttr !== null) {
 		try {
 			return JSON.parse(rawAttr);
@@ -13,26 +24,28 @@ function parseTypedVal(rawAttr, fallback) {
 	return fallback;
 }
 
-export function bkReadSimProps(figure) {
-	const props = {};
-	figure.querySelectorAll("[data-bk-prop]").forEach((el) => {
-		const propKey = el.dataset.bkProp;
+export function bkReadSimProps(figure: Element): Record<string, unknown> {
+	const props: Record<string, unknown> = {};
+	figure.querySelectorAll<ControlElement>("[data-bk-prop]").forEach((el) => {
+		const propKey = el.dataset.bkProp || "";
+		if (!propKey) return;
 		if (el.tagName === "SELECT") {
-			const select = el;
+			const select = el as HTMLSelectElement;
 			const opt =
 				select.selectedOptions?.[0] || select.options[select.selectedIndex];
 			if (opt) {
 				props[propKey] = parseTypedVal(opt.dataset.bkVal, opt.value);
 			}
 		} else if (el.type === "radio") {
-			if (el.checked) {
+			if ((el as HTMLInputElement).checked) {
 				props[propKey] = parseTypedVal(el.dataset.bkVal, el.value);
 			}
 		} else if (el.type === "checkbox") {
-			props[propKey] = el.checked;
+			props[propKey] = (el as HTMLInputElement).checked;
 		} else if (el.type === "range" || el.type === "number") {
-			const num = Number(el.value);
-			props[propKey] = Number.isNaN(num) ? el.value : num;
+			const trimmed = el.value.trim();
+			const num = trimmed === "" ? Number.NaN : Number(trimmed);
+			props[propKey] = Number.isFinite(num) ? num : el.value;
 		} else {
 			props[propKey] = el.value;
 		}
@@ -40,22 +53,31 @@ export function bkReadSimProps(figure) {
 	return props;
 }
 
-export function updateSliderTrack(input) {
+export function updateSliderTrack(input: HTMLInputElement): void {
 	if (input.type !== "range") return;
-	const min = parseFloat(input.min) || 0;
-	const max = parseFloat(input.max) || 100;
-	const val = parseFloat(input.value) || 0;
-	const percent = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
+	const parsedMin = Number.parseFloat(input.min);
+	const parsedMax = Number.parseFloat(input.max);
+	const parsedVal = Number.parseFloat(input.value);
+	const min = Number.isFinite(parsedMin) ? parsedMin : 0;
+	const max = Number.isFinite(parsedMax) ? parsedMax : 100;
+	const val = Number.isFinite(parsedVal) ? parsedVal : min;
+	const percent =
+		max <= min
+			? 0
+			: Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
 	input.style.setProperty("--bk-track-fill", `${percent}%`);
 }
 
-export function bkApplyPropsToControls(figure, props) {
+export function bkApplyPropsToControls(
+	figure: Element,
+	props: Record<string, unknown>,
+): void {
 	if (!props || typeof props !== "object") return;
 	for (const [key, val] of Object.entries(props)) {
-		figure.querySelectorAll("[data-bk-prop]").forEach((el) => {
+		figure.querySelectorAll<ControlElement>("[data-bk-prop]").forEach((el) => {
 			if (el.dataset.bkProp !== key) return;
 			if (el.tagName === "SELECT") {
-				const select = el;
+				const select = el as HTMLSelectElement;
 				for (let i = 0; i < select.options.length; i++) {
 					const opt = select.options[i];
 					const optVal = parseTypedVal(opt.dataset.bkVal, opt.value);
@@ -66,17 +88,18 @@ export function bkApplyPropsToControls(figure, props) {
 				}
 			} else if (el.type === "radio") {
 				const radioVal = parseTypedVal(el.dataset.bkVal, el.value);
-				el.checked = radioVal === val;
+				(el as HTMLInputElement).checked = radioVal === val;
 			} else if (el.type === "checkbox") {
-				el.checked = Boolean(val);
+				(el as HTMLInputElement).checked = Boolean(val);
 			} else if (el.type === "range" || el.type === "number") {
 				el.value = String(val);
 				if (el.type === "range") {
-					updateSliderTrack(el);
+					updateSliderTrack(el as HTMLInputElement);
 				}
+				const safeKey = escapeCssAttr(key);
 				const sync =
-					el.parentElement?.querySelector("[data-bk-sync]") ||
-					figure.querySelector(`[data-bk-sync="${key}"]`);
+					el.parentElement?.querySelector<HTMLInputElement>("[data-bk-sync]") ||
+					figure.querySelector<HTMLInputElement>(`[data-bk-sync="${safeKey}"]`);
 				if (sync) {
 					sync.value = String(val);
 				}
@@ -87,13 +110,18 @@ export function bkApplyPropsToControls(figure, props) {
 	}
 }
 
-export function bkGetCurrentProps(figure) {
+export function bkGetCurrentProps(
+	figure: SimulationFigureElement,
+): Record<string, unknown> {
 	if (!figure.__bkCurrentProps) {
-		const controlsEl = figure.querySelector(".bk-sim-controls");
-		let defaults = {};
-		if (controlsEl && controlsEl.dataset.bkDefaultProps) {
+		const controlsEl = figure.querySelector<HTMLElement>(".bk-sim-controls");
+		let defaults: Record<string, unknown> = {};
+		if (controlsEl?.dataset.bkDefaultProps) {
 			try {
-				defaults = JSON.parse(controlsEl.dataset.bkDefaultProps);
+				defaults = JSON.parse(controlsEl.dataset.bkDefaultProps) as Record<
+					string,
+					unknown
+				>;
 			} catch {}
 		}
 		const visible = bkReadSimProps(figure);
@@ -102,10 +130,12 @@ export function bkGetCurrentProps(figure) {
 	return figure.__bkCurrentProps;
 }
 
-export function bkMountSimulation(figure) {
+export function bkMountSimulation(figure: SimulationFigureElement): void {
 	if (bkIsPhone()) return;
 	const slot = figure.querySelector(".bk-sim-frame-slot");
-	const template = figure.querySelector(".bk-sim-frame-template");
+	const template = figure.querySelector<HTMLTemplateElement>(
+		".bk-sim-frame-template",
+	);
 	if (slot && template && !slot.querySelector("iframe")) {
 		const clone = template.content.cloneNode(true);
 		slot.appendChild(clone);
@@ -126,23 +156,25 @@ export function bkMountSimulation(figure) {
 	}
 }
 
-export function bkUnmountSimulation(figure) {
+export function bkUnmountSimulation(figure: Element): void {
 	const slot = figure.querySelector(".bk-sim-frame-slot");
 	if (slot) {
 		const iframe = slot.querySelector("iframe");
 		if (iframe?.contentWindow) {
 			try {
 				iframe.contentWindow.postMessage({ type: "bk:pause" }, "*");
-			} catch (_) {}
+			} catch {}
 		}
 		slot.replaceChildren();
 	}
 }
 
-export function bkSyncAllSimulations() {
+export function bkSyncAllSimulations(): void {
 	const isPhone = bkIsPhone();
 	document
-		.querySelectorAll(".bk-object:not(.bk-steps-object):not(.bk-object--world)")
+		.querySelectorAll<SimulationFigureElement>(
+			".bk-object:not(.bk-steps-object):not(.bk-object--world)",
+		)
 		.forEach((fig) => {
 			if (isPhone) {
 				bkUnmountSimulation(fig);
@@ -152,22 +184,25 @@ export function bkSyncAllSimulations() {
 		});
 }
 
-export function bkInitSimControls() {
-	// Initialize all slider tracks
+export function bkInitSimControls(): void {
 	document
-		.querySelectorAll('input[type="range"][data-bk-prop]')
+		.querySelectorAll<HTMLInputElement>('input[type="range"][data-bk-prop]')
 		.forEach(updateSliderTrack);
 
 	bkSyncAllSimulations();
 }
 
-export function bkWireSimControls() {
+export function bkWireSimControls(): void {
 	bkSyncAllSimulations();
-	const handler = (e) => {
-		const target = e.target;
-		const presetSelect = target.closest?.("select[data-bk-preset-select]");
+	const handler = (e: Event) => {
+		const target = e.target as HTMLElement | null;
+		if (!target) return;
+		const presetSelect = target.closest?.<HTMLSelectElement>(
+			"select[data-bk-preset-select]",
+		);
 		if (presetSelect && e.type === "change") {
-			const figure = presetSelect.closest(".bk-object");
+			const figure =
+				presetSelect.closest<SimulationFigureElement>(".bk-object");
 			if (!figure) return;
 			const opt =
 				presetSelect.selectedOptions?.[0] ||
@@ -175,10 +210,13 @@ export function bkWireSimControls() {
 			const presetKey = opt?.value;
 			if (!presetKey) return;
 
-			let presetProps = {};
+			let presetProps: Record<string, unknown> = {};
 			if (opt?.dataset.bkPresetProps) {
 				try {
-					presetProps = JSON.parse(opt.dataset.bkPresetProps);
+					presetProps = JSON.parse(opt.dataset.bkPresetProps) as Record<
+						string,
+						unknown
+					>;
 				} catch {}
 			}
 			const current = bkGetCurrentProps(figure);
@@ -189,13 +227,15 @@ export function bkWireSimControls() {
 
 			presetSelect.value = presetKey;
 
-			figure.querySelectorAll("[data-bk-preset]").forEach((btn) => {
-				if (btn.dataset.bkPreset === presetKey) {
-					btn.classList.add("is-active");
-				} else {
-					btn.classList.remove("is-active");
-				}
-			});
+			figure
+				.querySelectorAll<HTMLElement>("[data-bk-preset]")
+				.forEach((btn) => {
+					if (btn.dataset.bkPreset === presetKey) {
+						btn.classList.add("is-active");
+					} else {
+						btn.classList.remove("is-active");
+					}
+				});
 
 			const iframe = figure.querySelector("iframe");
 			iframe?.contentWindow?.postMessage(
@@ -206,31 +246,43 @@ export function bkWireSimControls() {
 			return;
 		}
 
-		let propInput = target.closest?.("[data-bk-prop]");
-		let syncInput = target.closest?.("[data-bk-sync]");
+		let propInput = target.closest?.<HTMLInputElement>("[data-bk-prop]");
+		let syncInput = target.closest?.<HTMLInputElement>("[data-bk-sync]");
 
 		if (syncInput && !propInput) {
-			const propName = syncInput.dataset.bkSync;
-			propInput = syncInput.parentElement?.querySelector(
-				`[data-bk-prop="${propName}"]`,
-			);
+			const propName = syncInput.dataset.bkSync || "";
+			const safeName = escapeCssAttr(propName);
+			propInput =
+				syncInput.parentElement?.querySelector<HTMLInputElement>(
+					`[data-bk-prop="${safeName}"]`,
+				) ?? null;
 			if (propInput) {
-				let val = parseFloat(syncInput.value);
-				if (!Number.isNaN(val) && e.type === "change") {
-					const min = parseFloat(syncInput.min);
-					const max = parseFloat(syncInput.max);
-					if (!Number.isNaN(min) && val < min) val = min;
-					if (!Number.isNaN(max) && val > max) val = max;
-					syncInput.value = val;
+				const raw = syncInput.value.trim();
+				let val = raw === "" ? Number.NaN : Number.parseFloat(raw);
+				if (e.type === "change") {
+					if (!Number.isFinite(val)) {
+						val = Number.parseFloat(propInput.value);
+						if (!Number.isFinite(val))
+							val = Number.parseFloat(syncInput.min) || 0;
+					}
+					const min = Number.parseFloat(syncInput.min);
+					const max = Number.parseFloat(syncInput.max);
+					if (Number.isFinite(min) && val < min) val = min;
+					if (Number.isFinite(max) && val > max) val = max;
+					syncInput.value = String(val);
+				} else if (!Number.isFinite(val)) {
+					return;
 				}
-				propInput.value = syncInput.value;
+				propInput.value = String(val);
 				updateSliderTrack(propInput);
 			}
 		} else if (propInput) {
-			const propName = propInput.dataset.bkProp;
-			syncInput = propInput.parentElement?.querySelector(
-				`[data-bk-sync="${propName}"]`,
-			);
+			const propName = propInput.dataset.bkProp || "";
+			const safeName = escapeCssAttr(propName);
+			syncInput =
+				propInput.parentElement?.querySelector<HTMLInputElement>(
+					`[data-bk-sync="${safeName}"]`,
+				) ?? null;
 			if (syncInput && e.target !== syncInput) {
 				syncInput.value = propInput.value;
 			}
@@ -238,7 +290,7 @@ export function bkWireSimControls() {
 		}
 
 		if (!propInput) return;
-		const figure = propInput.closest(".bk-object");
+		const figure = propInput.closest<SimulationFigureElement>(".bk-object");
 		if (!figure) return;
 		const iframe = figure.querySelector("iframe");
 		if (!iframe) return;
@@ -251,9 +303,11 @@ export function bkWireSimControls() {
 		figure.querySelectorAll("[data-bk-preset].is-active").forEach((btn) => {
 			btn.classList.remove("is-active");
 		});
-		figure.querySelectorAll("select[data-bk-preset-select]").forEach((sel) => {
-			sel.value = "";
-		});
+		figure
+			.querySelectorAll<HTMLSelectElement>("select[data-bk-preset-select]")
+			.forEach((sel) => {
+				sel.value = "";
+			});
 
 		iframe.contentWindow?.postMessage(
 			{ type: "bk:set-props", props: merged },
@@ -262,11 +316,12 @@ export function bkWireSimControls() {
 		bkResumeSimulationIfPaused(figure);
 	};
 
-	const clickHandler = (e) => {
-		const target = e.target;
-		const actionBtn = target.closest?.("[data-bk-action]");
+	const clickHandler = (e: Event) => {
+		const target = e.target as HTMLElement | null;
+		if (!target) return;
+		const actionBtn = target.closest?.<HTMLElement>("[data-bk-action]");
 		if (actionBtn) {
-			const figure = actionBtn.closest(".bk-object");
+			const figure = actionBtn.closest<SimulationFigureElement>(".bk-object");
 			if (!figure) return;
 			const actionKey = actionBtn.dataset.bkAction;
 			const iframe = figure.querySelector("iframe");
@@ -278,14 +333,17 @@ export function bkWireSimControls() {
 			return;
 		}
 
-		const presetBtn = target.closest?.("[data-bk-preset]");
+		const presetBtn = target.closest?.<HTMLElement>("[data-bk-preset]");
 		if (presetBtn) {
-			const figure = presetBtn.closest(".bk-object");
+			const figure = presetBtn.closest<SimulationFigureElement>(".bk-object");
 			if (!figure) return;
-			let presetProps = {};
+			let presetProps: Record<string, unknown> = {};
 			if (presetBtn.dataset.bkPresetProps) {
 				try {
-					presetProps = JSON.parse(presetBtn.dataset.bkPresetProps);
+					presetProps = JSON.parse(presetBtn.dataset.bkPresetProps) as Record<
+						string,
+						unknown
+					>;
 				} catch {}
 			}
 			const current = bkGetCurrentProps(figure);
@@ -305,7 +363,7 @@ export function bkWireSimControls() {
 			const presetKey = presetBtn.dataset.bkPreset;
 			if (presetKey) {
 				figure
-					.querySelectorAll("select[data-bk-preset-select]")
+					.querySelectorAll<HTMLSelectElement>("select[data-bk-preset-select]")
 					.forEach((sel) => {
 						sel.value = presetKey;
 					});

@@ -28,11 +28,13 @@ export async function runStop(args: string[]) {
 		const pid = Number(data.pid);
 
 		let isRunning = false;
-		try {
-			process.kill(pid, 0);
-			isRunning = true;
-		} catch {
-			isRunning = false;
+		if (Number.isInteger(pid) && pid > 0) {
+			try {
+				process.kill(pid, 0);
+				isRunning = true;
+			} catch {
+				isRunning = false;
+			}
 		}
 
 		if (isRunning) {

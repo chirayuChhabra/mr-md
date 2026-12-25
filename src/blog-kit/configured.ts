@@ -54,12 +54,12 @@ function loadEngine(
 		let resolved: string;
 		if (specifier.startsWith(".") || path.isAbsolute(specifier)) {
 			const root = realpathSync(directory);
-			const entry = chapterEnginePath(
-				section,
-				root,
-				path.resolve(root, specifier),
-			);
-			resolved = chapterEnginePath(section, root, require.resolve(entry));
+			const candidate = path.resolve(root, specifier);
+			const candidateRel = path.relative(root, candidate);
+			if (candidateRel.startsWith("..") || path.isAbsolute(candidateRel)) {
+				failure(section, "Local engines must be inside the chapter folder");
+			}
+			resolved = chapterEnginePath(section, root, require.resolve(candidate));
 		} else if (
 			specifier.split("/").some((part) => part === ".." || part === ".") ||
 			!/^(?:@[\w-]+\/)?[\w-]+(?:\/[\w./-]+)?$/.test(specifier)
@@ -197,7 +197,9 @@ export function configuredBuildOptions(
 							`<script type="module" data-bk-engine>${js.replace(/<\/script/gi, "<\\/script")}</script>`,
 					)
 					.join("\n");
-			const marker = '<meta name="bk-engine-navigation" content="document">';
+			const marker = html.includes('name="bk-engine-navigation"')
+				? ""
+				: '<meta name="bk-engine-navigation" content="document">';
 			return html.includes("</head>")
 				? html.replace("</head>", () => `${marker}${assets}</head>`)
 				: `${marker}${html}${assets}`;

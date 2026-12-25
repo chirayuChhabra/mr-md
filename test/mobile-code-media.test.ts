@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import puppeteer from "puppeteer";
 import { renderMedia } from "../src/renderer/blocks/media.js";
+import { pageCSS, rawThemeCSS } from "../src/renderer/templates/assets.js";
 
 const chrome =
 	process.env.PUPPETEER_EXECUTABLE_PATH ||
@@ -27,7 +28,7 @@ describe("Mobile & Touch Code / Media Experience", () => {
 	});
 
 	test("theme.css defines 16px font on coarse pointer and suppresses phone maximize", () => {
-		const css = readFileSync("src/styles/theme.css", "utf8");
+		const css = rawThemeCSS();
 
 		// Touch font size (16px prevents iOS Safari autozoom)
 		expect(css).toContain("pointer: coarse");
@@ -66,8 +67,8 @@ describe("Mobile & Touch Code / Media Experience", () => {
 					hasTouch: true,
 				});
 
-				const mobileCss = readFileSync("src/styles/theme.css", "utf8");
-				const themeCss = readFileSync("src/styles/theme.css", "utf8");
+				const mobileCss = "";
+				const themeCss = pageCSS();
 
 				await page.setContent(`
 					<!DOCTYPE html>

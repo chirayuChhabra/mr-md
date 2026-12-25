@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer from "puppeteer";
 import { renderSteps } from "../src/renderer/blocks/steps.js";
+import { pageCSS } from "../src/renderer/templates/assets.js";
 
 const chrome =
 	process.env.PUPPETEER_EXECUTABLE_PATH ||
@@ -79,7 +80,7 @@ ctx.fillStyle=window.bkColor('text');ctx.fillRect(80+window.__trial.distance,200
 			const page = await browser.newPage();
 			await page.setViewport({ width: 1280, height: 900 });
 			await page.setContent(
-				`<style>${readFileSync("src/styles/theme.css", "utf8")}</style><button id="lesson">Lesson</button>${html}`,
+				`<style>${pageCSS()}</style><button id="lesson">Lesson</button>${html}`,
 			);
 			await page.addScriptTag({ content: await bundle.outputs[0]!.text() });
 			const frame = page.frames()[1]!;

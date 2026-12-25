@@ -71,20 +71,20 @@ export function renderSteps(
 			id: s.id || `step-${i}`,
 			title: s.title || `Step ${i + 1}`,
 			targetHtml: s.target
-				? mdInline(s.target)
+				? mdInline(s.target, options)
 				: s.badge
-					? mdInline(s.badge)
+					? mdInline(s.badge, options)
 					: undefined,
 			instructionHtml: s.instruction
-				? mdInline(s.instruction)
+				? mdInline(s.instruction, options)
 				: s.prompt
-					? mdInline(s.prompt)
+					? mdInline(s.prompt, options)
 					: undefined,
 			voice: block.voice === false ? undefined : s.voice,
 			feedback: s.feedback,
-			feedbackHtml: s.feedback ? mdInline(s.feedback) : undefined,
+			feedbackHtml: s.feedback ? mdInline(s.feedback, options) : undefined,
 			hint: s.hint,
-			hintHtml: s.hint ? mdInline(s.hint) : undefined,
+			hintHtml: s.hint ? mdInline(s.hint, options) : undefined,
 			audio: block.audio === false ? undefined : resolvedAudio,
 			initialProps: s.initialProps,
 		};
@@ -136,9 +136,10 @@ export function renderSteps(
 	const hasTel = Boolean(
 		block.telemetry && Object.keys(block.telemetry).length > 0,
 	);
-	const telemetryHtml = hasTel
-		? renderSimulationTelemetry(id, block.telemetry!)
-		: "";
+	const telemetryHtml =
+		hasTel && block.telemetry
+			? renderSimulationTelemetry(id, block.telemetry)
+			: "";
 	const inspectorContent = renderInspectorTabs(
 		id,
 		controlsHtml,
@@ -262,7 +263,7 @@ export function renderSteps(
 
   ${telemetrySchemaScript}
   <script type="application/json" class="bk-measurements-config">${escapeScriptJson(block.measurements ?? {})}</script>
-  ${block.caption ? `<figcaption class="bk-caption">${mdInline(block.caption)}</figcaption>` : ""}
+  ${block.caption ? `<figcaption class="bk-caption">${mdInline(block.caption, options)}</figcaption>` : ""}
   <script type="application/json" class="bk-steps-default-props">${escapeScriptJson(block.props ?? {})}</script>
   <script type="application/json" class="bk-steps-data">${stepsJson}</script>
 </figure>`;

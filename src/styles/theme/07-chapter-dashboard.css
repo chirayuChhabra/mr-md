@@ -1,0 +1,505 @@
+/* --- Chapter Dashboard & Hero --- */
+.bk-chapter-dashboard {
+	padding-bottom: 90px;
+}
+
+.bk-chapter-hero {
+	border-bottom: 1px solid var(--line);
+	padding-bottom: 2.2rem;
+	margin-bottom: 2.2rem;
+}
+
+.bk-chapter-eyebrow-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 1rem;
+}
+
+.bk-chapter-eyebrow-row .bk-eyebrow {
+	margin: 0;
+}
+
+.bk-chapter-lesson-counter {
+	font-size: 12px;
+	font-family: var(--font-mono);
+	font-weight: 600;
+	padding: 3px 10px;
+	border-radius: 99px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.bk-chapter-stats-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	margin-top: 1.5rem;
+}
+
+.bk-chapter-stat {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font-size: 13px;
+	color: var(--muted);
+	padding: 5px 12px;
+	background: color-mix(in srgb, var(--paper) 70%, var(--panel));
+	border: 1px solid var(--line);
+	border-radius: 99px;
+}
+
+.bk-chapter-stat strong {
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.bk-chapter-hero-actions {
+	margin-top: 1.8rem;
+}
+
+.bk-hero-start-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 9px 22px;
+	background: var(--accent);
+	color: #ffffff !important;
+	font-size: 13.5px;
+	font-weight: 600;
+	border-radius: 99px;
+	text-decoration: none !important;
+	box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent);
+	transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.bk-hero-start-btn:hover {
+	transform: translateY(-2px);
+	box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 45%, transparent);
+	color: #ffffff !important;
+}
+
+.bk-hero-start-btn svg {
+	transition: transform 0.2s ease;
+}
+
+.bk-hero-start-btn:hover svg {
+	transform: translateX(3px);
+}
+
+/* --- Chapter Timeline Styles --- */
+.bk-chapter-timeline-wrapper {
+  position: relative;
+  width: 100%;
+  padding: 1rem 0;
+  z-index: 1;
+}
+
+.bk-chapter-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 3rem;
+  padding: 3rem 0;
+  position: relative;
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+/* Minimalist vertical connecting line */
+.bk-chapter-timeline::before {
+  content: '';
+  position: absolute;
+  left: 20px;
+  top: 3rem;
+  bottom: 3rem;
+  width: 2px;
+  background: color-mix(in srgb, var(--line) 60%, transparent);
+  z-index: 0;
+  transform: translateX(-50%);
+  border-radius: 2px;
+}
+
+.bk-timeline-card {
+  display: flex;
+  align-items: stretch;
+  gap: 2rem;
+  text-decoration: none !important;
+  border: none !important;
+  color: inherit;
+  position: relative;
+  z-index: 1;
+  opacity: 1;
+  transform: none;
+}
+
+/* Subtle scroll-driven animations */
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .bk-timeline-card {
+      animation-name: slide-fade-in;
+      animation-fill-mode: both;
+      animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+      animation-timeline: view(block);
+      animation-range: entry 5% cover 20%;
+    }
+    @keyframes slide-fade-in {
+      0% { opacity: 0; transform: translateY(30px) scale(0.98); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+  }
+}
+
+/* Fallback for browsers without animation-timeline support */
+.bk-timeline-card.js-hidden {
+  opacity: 0;
+  transform: translateY(30px) scale(0.98);
+}
+.bk-timeline-card.js-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1), transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bk-timeline-node {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 2px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+  z-index: 1;
+}
+.bk-timeline-node-index {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: -0.02em;
+  transition: color 0.3s ease;
+}
+.bk-timeline-card:hover .bk-timeline-node-index {
+  color: var(--accent);
+}
+.bk-timeline-node::after {
+  content: '';
+  display: none;
+}
+.bk-timeline-card:hover .bk-timeline-node {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 15%, transparent);
+  transform: scale(1.05);
+}
+
+.bk-timeline-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 0.8rem;
+}
+
+.bk-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.bk-card-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2.5px 8px;
+  border-radius: 6px;
+  letter-spacing: -0.01em;
+}
+
+.bk-badge-lesson {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--muted);
+}
+
+.bk-badge-sim {
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+  color: var(--amber);
+}
+
+.bk-badge-quiz {
+  background: color-mix(in srgb, var(--teal) 12%, transparent);
+  color: var(--teal);
+}
+
+.bk-badge-time {
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+  color: var(--muted);
+}
+
+.bk-card-status-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.bk-status-read .bk-card-status-label,
+.bk-status-completed .bk-card-status-label {
+  color: var(--teal);
+}
+
+.bk-status-completed .bk-timeline-node {
+  border-color: var(--teal);
+}
+
+.bk-status-completed .bk-timeline-node-index {
+  color: var(--teal);
+}
+
+.bk-timeline-footer {
+  margin-top: 1.2rem;
+}
+
+.bk-timeline-content {
+  background: color-mix(in srgb, var(--paper) 85%, transparent);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  padding: 2.5rem;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.04);
+  flex: 1;
+  transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+.bk-timeline-content::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 20px;
+  pointer-events: none;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.4);
+  transition: all 0.5s ease;
+}
+
+.bk-timeline-card:hover .bk-timeline-content {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.03);
+  transform: translateY(-4px) scale(1.01);
+}
+
+.bk-timeline-title {
+  margin: 0 0 0.8rem 0;
+  font-family: var(--font-display);
+  font-size: 1.8rem;
+  color: var(--ink);
+  width: fit-content;
+  transition: color 0.3s ease;
+}
+.bk-timeline-card:hover .bk-timeline-title {
+  color: var(--accent);
+}
+
+.bk-timeline-desc {
+  margin: 0 0 2rem 0;
+  color: var(--muted);
+  line-height: 1.6;
+  font-size: 1.05rem;
+}
+
+.bk-timeline-action {
+  font-weight: 600;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+  align-self: flex-start;
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 0.6rem 1.4rem;
+  border-radius: 99px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+.bk-timeline-card:hover .bk-timeline-action {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: var(--accent);
+  gap: 0.8rem;
+  box-shadow: 0 8px 16px color-mix(in srgb, var(--accent) 30%, transparent);
+  transform: translateY(-1px);
+}
+
+.bk-status-unread .bk-timeline-node {
+  border: 2px solid color-mix(in srgb, var(--line) 60%, transparent);
+  background: transparent;
+  box-shadow: none;
+}
+.bk-status-unread .bk-timeline-node::after {
+  background: color-mix(in srgb, var(--line) 80%, transparent);
+  transform: scale(0.7);
+}
+.bk-status-unread .bk-timeline-content {
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid color-mix(in srgb, var(--line) 40%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.bk-status-unread .bk-timeline-content::before {
+  opacity: 0;
+}
+.bk-status-unread .bk-timeline-title {
+  color: var(--muted);
+}
+.bk-status-unread .bk-timeline-desc {
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+.bk-status-unread .bk-timeline-action {
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding-left: 0;
+}
+.bk-status-unread:hover .bk-timeline-node {
+  border-color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+}
+.bk-status-unread:hover .bk-timeline-node::after {
+  background: var(--ink);
+  transform: scale(1);
+}
+.bk-status-unread:hover .bk-timeline-content {
+  background: color-mix(in srgb, var(--paper) 80%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-color: var(--line);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.05);
+}
+.bk-status-unread:hover .bk-timeline-content::before {
+  opacity: 1;
+}
+.bk-status-unread:hover .bk-timeline-title {
+  color: var(--ink);
+}
+.bk-status-unread:hover .bk-timeline-action {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  padding-left: 1.4rem;
+}
+
+.bk-timeline-card.bk-last-opened .bk-timeline-content {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--accent) 8%, transparent);
+  background: color-mix(in srgb, var(--paper) 95%, var(--accent));
+  transform: translateY(-2px);
+}
+.bk-timeline-card.bk-last-opened .bk-timeline-title {
+  color: var(--ink);
+}
+.bk-timeline-card.bk-last-opened .bk-timeline-node {
+  background: var(--paper);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.bk-timeline-card.bk-last-opened .bk-timeline-node::after {
+  background: var(--accent);
+}
+
+:root[data-theme="dark"] .bk-timeline-content {
+  background: color-mix(in srgb, var(--panel) 40%, transparent);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid color-mix(in srgb, var(--line) 30%, transparent);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+}
+:root[data-theme="dark"] .bk-timeline-content::before {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+:root[data-theme="dark"] .bk-timeline-card:hover .bk-timeline-content {
+  background: color-mix(in srgb, var(--panel) 50%, color-mix(in srgb, var(--accent) 5%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4), inset 0 0 0 1px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+:root[data-theme="dark"] .bk-timeline-card.bk-last-opened .bk-timeline-content {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--panel) 40%, color-mix(in srgb, var(--accent) 15%, transparent));
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4), inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+:root[data-theme="dark"] .bk-status-unread .bk-timeline-content {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--line) 20%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+:root[data-theme="dark"] .bk-status-unread:hover .bk-timeline-content {
+  background: color-mix(in srgb, var(--panel) 30%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-color: color-mix(in srgb, var(--line) 40%, transparent);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+}
+:root[data-theme="dark"] .bk-timeline-action {
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--line) 50%, transparent);
+}
+:root[data-theme="dark"] .bk-timeline-card:hover .bk-timeline-action {
+  background: var(--accent);
+  color: var(--ink); /* assuming dark ink on dark theme or paper? wait, --paper is dark in dark theme? usually --paper is the background. Let's stick to paper */
+  border-color: var(--accent);
+}
+:root[data-theme="dark"] .bk-status-unread .bk-timeline-action {
+  background: transparent;
+  border-color: transparent;
+}
+:root[data-theme="dark"] .bk-status-unread:hover .bk-timeline-action {
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--line) 50%, transparent);
+}
+
+@media (max-width: 600px) {
+  .bk-chapter-timeline::before {
+    left: 16px;
+  }
+  .bk-timeline-card {
+    gap: 1.5rem;
+  }
+  .bk-timeline-node {
+    width: 32px;
+    height: 32px;
+  }
+  .bk-timeline-node::after {
+    width: 8px;
+    height: 8px;
+  }
+  .bk-timeline-content {
+    padding: 1.5rem;
+    border-radius: 12px;
+  }
+  .bk-timeline-title {
+    font-size: 1.4rem;
+  }
+}

@@ -358,7 +358,7 @@ test('phone system Back dismisses a sheet before leaving the screen', async () =
   await page.goto(lesson('coding'));
   await page.waitForFunction(()=>document.documentElement.dataset.phoneAppReady==='true');
   await page.locator('#bk-phone-contents').click();
-  await page.waitForFunction(()=>history.state?.bkPhoneSheet==='contents');
+  await page.waitForSelector('.bk-shell[data-mobile-open="true"]');
   await page.goBack();
   await page.waitForFunction(()=>document.querySelector('.bk-shell')?.getAttribute('data-mobile-open')!=='true');
   expect(new URL(page.url()).pathname).toBe('/coding.html');
@@ -423,6 +423,7 @@ test('phone sheet swipes dismiss and lesson arrows share alignment', async () =>
    sheet.dispatchEvent(new TouchEvent('touchend',{bubbles:true,changedTouches:[touch(150)]}));
   });
   await page.waitForFunction(()=>!document.querySelector('.bk-shell')!.hasAttribute('data-mobile-open'));
+  await page.waitForFunction(()=>document.activeElement?.id==='bk-phone-contents');
   await page.$eval('.bk-main',el=>{el.scrollTop=el.scrollHeight;});
   const icons=await page.$$eval('.bk-phone-action-icon',els=>els.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,width:r.width,height:r.height};}));
   expect(icons).toHaveLength(2);

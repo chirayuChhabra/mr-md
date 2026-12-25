@@ -1,0 +1,468 @@
+/* ─── UI THEMES ───────────────────────────────────────────────────────────── */
+
+/* --- NEO BRUTALIST --- */
+html[data-ui="neo"], .bk-shell[data-ui="neo"] {
+	--font-sans: "Archivo", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	--font-display: "Syne", Georgia, serif;
+	--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* NO COLOR OVERRIDES FOR NEO! Let palettes do their job. */
+
+html[data-ui="neo"] *,
+html[data-ui="neo"] *::before,
+html[data-ui="neo"] *::after {
+	border-radius: 0 !important;
+}
+
+html[data-ui="neo"] .bk-callout,
+html[data-ui="neo"] .bk-object,
+html[data-ui="neo"] .bk-lesson-card,
+html[data-ui="neo"] .bk-path-terminal,
+html[data-ui="neo"] .bk-theme-panel,
+html[data-ui="neo"] .bk-segmented-control,
+html[data-ui="neo"] .bk-icon-btn,
+html[data-ui="neo"] .bk-sidebar-collapse,
+html[data-ui="neo"] .bk-sidebar-expand,
+html[data-ui="neo"] .bk-brand-mark,
+html[data-ui="neo"] .bk-code-block,
+html[data-ui="neo"] .bk-sim-telemetry-btn,
+html[data-ui="neo"] .bk-sim-telemetry-inspector,
+html[data-ui="neo"] .bk-code-runner {
+	border-width: 1.5px;
+	border-style: solid;
+	border-color: var(--line-strong, var(--line));
+}
+
+html[data-ui="neo"] .bk-object--maximized .bk-sim-inspector {
+	border-left: 1.5px solid var(--line-strong, var(--line));
+	background: var(--paper);
+}
+html[data-ui="neo"] .bk-expanded-sim-select,
+html[data-ui="neo"] .bk-expanded-back,
+html[data-ui="neo"] .bk-code-variant-select {
+	border-radius: 0;
+	border-width: 1.5px;
+	border-color: var(--line-strong, var(--line));
+}
+html[data-ui="neo"] .bk-sim-tablist {
+	border-bottom: 1.5px solid var(--line-strong, var(--line));
+}
+html[data-ui="neo"] .bk-sim-tab::after {
+	border-radius: 0;
+}
+
+html[data-ui="neo"] .bk-sidebar {
+	border-top: none;
+	border-bottom: none;
+	border-left: none;
+	border-right: 1.5px solid var(--line-strong, var(--line));
+}
+
+html[data-ui="neo"] blockquote {
+	border: 1.5px solid var(--line-strong, var(--line));
+	border-left: 4px solid var(--accent);
+	box-shadow: 2px 2px 0px 0px var(--line-strong, var(--line));
+	background: var(--paper);
+	border-radius: 0;
+}
+
+html[data-ui="neo"][data-theme="dark"] blockquote {
+	box-shadow: 2px 2px 0px 0px rgba(0, 0, 0, 0.4);
+	border-color: var(--line-strong, var(--line));
+	border-left-color: var(--accent);
+}
+
+html[data-ui="neo"] ul > li::before {
+	border-radius: 0;
+}
+
+html[data-ui="neo"] ol > li::before {
+	border-radius: 0;
+	border: 1px solid var(--ink);
+	background: var(--paper);
+}
+
+html[data-ui="neo"][data-theme="dark"] ol > li::before {
+	border-color: var(--line-strong);
+}
+
+html[data-ui="neo"] .bk-callout,
+html[data-ui="neo"] .bk-object,
+html[data-ui="neo"] .bk-lesson-card {
+	box-shadow: 2px 2px 0px 0px var(--line-strong, var(--line));
+	transition: transform 0.15s ease-out, box-shadow 0.15s ease-out;
+}
+html[data-ui="neo"] .bk-theme-panel {
+	box-shadow: 3px 3px 0px 0px var(--line-strong, var(--line));
+}
+html[data-ui="neo"] .bk-segmented-control {
+	border: 1.5px solid var(--line-strong, var(--line));
+	background: var(--paper);
+	box-shadow: none;
+	padding: 2px;
+	gap: 2px;
+}
+html[data-ui="neo"] .bk-segment-btn {
+	border: none;
+	background: transparent;
+}
+html[data-ui="neo"] .bk-segment-btn.active {
+	background: var(--accent-soft);
+	color: var(--accent);
+	border: 1.5px solid var(--accent);
+	box-shadow: none;
+}
+
+html[data-ui="neo"][data-theme="dark"] .bk-callout,
+html[data-ui="neo"][data-theme="dark"] .bk-object,
+html[data-ui="neo"][data-theme="dark"] .bk-lesson-card {
+	box-shadow: 2px 2px 0px 0px rgba(0, 0, 0, 0.4);
+}
+html[data-ui="neo"][data-theme="dark"] .bk-theme-panel {
+	box-shadow: 3px 3px 0px 0px rgba(0, 0, 0, 0.4);
+}
+
+html[data-ui="neo"] .bk-code-block,
+html[data-ui="neo"] .bk-code-block:hover,
+html[data-ui="neo"] .bk-code-runner,
+html[data-ui="neo"] .bk-code-runner:hover {
+	box-shadow: none;
+}
+
+html[data-ui="neo"] .bk-lesson-card {
+	padding: 24px;
+}
+
+html[data-ui="neo"] .bk-lesson-card:hover {
+	transform: translate(-1px, -1px);
+	box-shadow: 3px 3px 0px 0px var(--ink);
+}
+
+html[data-ui="neo"][data-theme="dark"] .bk-lesson-card:hover {
+	box-shadow: 3px 3px 0px 0px var(--line-strong);
+}
+
+html[data-ui="neo"] .bk-tag {
+	border-radius: 0 !important;
+	border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
+	box-shadow: none;
+	background: color-mix(in srgb, var(--ink) 5%, var(--paper));
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 10px;
+	font-weight: 600;
+	padding: 2px 8px;
+	text-transform: lowercase;
+}
+html[data-ui="neo"][data-theme="dark"] .bk-tag {
+	border-color: color-mix(in srgb, var(--line-strong) 80%, transparent);
+	box-shadow: none;
+	color: var(--muted);
+}
+html[data-ui="neo"] .bk-nav-active-pill {
+	border-radius: 0 !important;
+	border: 1.5px solid var(--line-strong);
+	box-shadow: 1.5px 1.5px 0px 0px var(--line-strong);
+	background: var(--accent-soft);
+}
+html[data-ui="neo"][data-theme="dark"] .bk-nav-active-pill {
+	border-color: var(--accent);
+	box-shadow: 1.5px 1.5px 0px 0px var(--accent);
+}
+
+/* Neo timeline chapter cards - sharp, editorial brutalism */
+html[data-ui="neo"] .bk-timeline-content {
+	border-radius: 0 !important;
+	border: 1.5px solid var(--line-strong, var(--line));
+	box-shadow: 2px 2px 0px 0px var(--line-strong, var(--line));
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+}
+html[data-ui="neo"] .bk-timeline-content::before {
+	display: none !important;
+}
+html[data-ui="neo"][data-theme="dark"] .bk-timeline-content {
+	border-color: var(--line-strong);
+	box-shadow: 2px 2px 0px 0px rgba(0, 0, 0, 0.4);
+}
+html[data-ui="neo"] .bk-timeline-card:hover .bk-timeline-content {
+	transform: translate(-1px, -1px);
+	box-shadow: 3px 3px 0px 0px var(--ink);
+}
+html[data-ui="neo"][data-theme="dark"] .bk-timeline-card:hover .bk-timeline-content {
+	box-shadow: 3px 3px 0px 0px var(--line-strong);
+}
+html[data-ui="neo"] .bk-timeline-node {
+	border-radius: 0 !important;
+	border: 1.5px solid var(--accent);
+}
+html[data-ui="neo"] .bk-timeline-node::after {
+	border-radius: 0 !important;
+}
+html[data-ui="neo"] .bk-timeline-action {
+	border-radius: 0 !important;
+	border: 1.5px solid var(--line-strong, var(--ink));
+	box-shadow: 1.5px 1.5px 0px 0px var(--line-strong, var(--ink));
+}
+html[data-ui="neo"][data-theme="dark"] .bk-timeline-action {
+	border-color: var(--line-strong);
+	box-shadow: 1.5px 1.5px 0px 0px var(--line-strong);
+}
+
+html[data-ui="neo"] .bk-topbar {
+	border-bottom: 1.5px solid var(--line-strong, var(--line));
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+	background: var(--paper);
+}
+html[data-ui="neo"] .bk-topbar-btn {
+	border: none;
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+}
+html[data-ui="neo"] .bk-topbar-btn:hover {
+	border-color: transparent;
+	box-shadow: none;
+	color: var(--ink);
+}
+html[data-ui="neo"][data-theme="dark"] .bk-topbar-btn {
+	border: none;
+	box-shadow: none;
+	background: transparent;
+}
+html[data-ui="neo"][data-theme="dark"] .bk-topbar-btn:hover {
+	border-color: transparent;
+	box-shadow: none;
+	color: var(--ink);
+}
+html[data-ui="neo"] .bk-topbar-crumb-link {
+	border: none;
+	background: transparent;
+	box-shadow: none;
+}
+html[data-ui="neo"] .bk-topbar-crumb-link:hover {
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: var(--ink);
+	text-decoration: underline;
+}
+html[data-ui="neo"] .bk-hero-start-btn {
+	border-radius: 0;
+	border: 1.5px solid var(--ink);
+	box-shadow: 2px 2px 0px 0px var(--ink);
+}
+html[data-ui="neo"][data-theme="dark"] .bk-hero-start-btn {
+	border-color: var(--accent);
+	box-shadow: 2px 2px 0px 0px var(--accent);
+}
+html[data-ui="neo"] .bk-chapter-stat {
+	border-radius: 0;
+	border: 1px solid var(--line-strong, var(--line));
+}
+html[data-ui="neo"] .bk-chapter-lesson-counter {
+	border-radius: 0;
+	border: 1px solid var(--line-strong, var(--line));
+}
+html[data-ui="neo"] .bk-card-badge {
+	border-radius: 0;
+	border: 1px solid var(--line-strong, var(--line));
+}
+
+
+
+/* --- PLAYFUL --- */
+html[data-ui="playful"], .bk-shell[data-ui="playful"] {
+	--font-sans: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	--font-display: "Nunito", sans-serif;
+	--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+	--radius: 16px;
+}
+
+html[data-ui="playful"] .bk-callout,
+html[data-ui="playful"] .bk-lesson-card,
+html[data-ui="playful"] .bk-object,
+html[data-ui="playful"] .bk-path-terminal,
+html[data-ui="playful"] .bk-theme-panel,
+html[data-ui="playful"] .bk-code-block,
+html[data-ui="playful"] .bk-code-runner {
+	border-radius: 24px;
+	border-width: 3px;
+	border-style: solid;
+	border-color: var(--line);
+	box-shadow: 0 6px 0 0 var(--line), 0 16px 30px rgba(0,0,0,0.06);
+	transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+	overflow: hidden;
+	background: var(--paper);
+}
+
+html[data-ui="playful"] .bk-object--maximized .bk-sim-inspector {
+	border-left: 2px solid var(--line);
+}
+html[data-ui="playful"] .bk-expanded-sim-select,
+html[data-ui="playful"] .bk-expanded-back {
+	border-radius: 8px;
+}
+html[data-ui="playful"] .bk-code-variant-select {
+	border-radius: 10px;
+	border-width: 1.5px;
+}
+html[data-ui="playful"] .bk-sim-tablist {
+	border-bottom: 2px solid var(--line);
+}
+html[data-ui="playful"] .bk-sim-tab::after {
+	border-radius: 4px 4px 0 0;
+}
+
+html[data-ui="playful"][data-theme="dark"] .bk-callout,
+html[data-ui="playful"][data-theme="dark"] .bk-lesson-card,
+html[data-ui="playful"][data-theme="dark"] .bk-object,
+html[data-ui="playful"][data-theme="dark"] .bk-path-terminal,
+html[data-ui="playful"][data-theme="dark"] .bk-theme-panel,
+html[data-ui="playful"][data-theme="dark"] .bk-code-block,
+html[data-ui="playful"][data-theme="dark"] .bk-code-runner {
+	box-shadow: 0 6px 0 0 var(--line), 0 16px 30px rgba(0,0,0,0.3);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	html[data-ui="playful"] .bk-lesson-card:hover,
+	html[data-ui="playful"] .bk-icon-btn:hover {
+		transform: translateY(2px);
+		box-shadow: 0 4px 0 0 var(--line), 0 8px 20px rgba(0,0,0,0.1);
+	}
+
+	html[data-ui="playful"][data-theme="dark"] .bk-lesson-card:hover,
+	html[data-ui="playful"][data-theme="dark"] .bk-icon-btn:hover {
+		box-shadow: 0 4px 0 0 var(--line), 0 8px 20px rgba(0,0,0,0.4);
+	}
+}
+
+
+html[data-ui="playful"] .bk-lesson-card:active,
+html[data-ui="playful"] .bk-icon-btn:active {
+	transform: translateY(6px);
+	box-shadow: 0 0px 0 0 var(--line);
+}
+
+html[data-ui="playful"] .bk-object-header {
+	border-bottom: 3px solid var(--line);
+	padding: 16px 20px;
+}
+
+html[data-ui="playful"] .bk-sidebar {
+	border-radius: 0;
+	border-right: 3px solid var(--line);
+	box-shadow: 4px 0 24px rgba(0,0,0,0.05);
+}
+
+html[data-ui="playful"][data-theme="dark"] .bk-sidebar {
+	box-shadow: 4px 0 24px rgba(0,0,0,0.3);
+}
+
+html[data-ui="playful"] .bk-segment-btn {
+	border-radius: 16px;
+	font-weight: 800;
+}
+
+html[data-ui="playful"] .bk-icon-btn {
+	border-radius: 50%;
+	border: 3px solid var(--line);
+	box-shadow: 0 4px 0 0 var(--line);
+	transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+	background: var(--paper);
+}
+
+html[data-ui="playful"] .bk-topbar-btn,
+html[data-ui="playful"] .bk-topbar-btn:hover,
+html[data-ui="playful"] .bk-topbar-btn:active,
+html[data-ui="playful"] .bk-topbar-btn:focus,
+html[data-ui="playful"] .bk-theme-toggle,
+html[data-ui="playful"] .bk-theme-toggle:hover,
+html[data-ui="playful"] .bk-theme-toggle:active,
+html[data-ui="playful"] .bk-theme-toggle:focus {
+	transform: none !important;
+	box-shadow: none !important;
+	transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease !important;
+}
+
+html[data-ui="playful"] .bk-hero h1 {
+	font-weight: 900;
+	letter-spacing: -0.04em;
+	text-shadow: 3px 3px 0 var(--line-strong);
+}
+
+html[data-ui="playful"] .bk-lesson-card h2 {
+	font-weight: 800;
+}
+
+html[data-ui="playful"] .bk-timeline-node {
+	border-radius: 50%;
+	border-width: 3px;
+	box-shadow: 0 3px 0 0 var(--line);
+}
+
+html[data-ui="playful"] .bk-tag {
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--accent) 12%, var(--paper));
+	border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+	color: var(--accent);
+	font-weight: 700;
+	box-shadow: none;
+	transition: background 0.15s ease, transform 0.15s ease;
+}
+html[data-ui="playful"] .bk-tag:hover {
+	background: color-mix(in srgb, var(--accent) 20%, var(--paper));
+	transform: translateY(-1px);
+}
+
+html[data-ui="playful"] .bk-timeline-content {
+	border-radius: 24px;
+	border-width: 3px;
+	border-style: solid;
+	border-color: var(--line);
+	box-shadow: 0 6px 0 0 var(--line), 0 16px 30px rgba(0,0,0,0.06);
+}
+html[data-ui="playful"] .bk-timeline-action {
+	border-radius: 999px;
+	border-width: 2px;
+	font-weight: 700;
+}
+
+html[data-ui="playful"] blockquote {
+	border-left: 6px solid var(--accent);
+	border-radius: 12px;
+	background: var(--accent-soft);
+	padding: 16px 20px 16px 28px;
+	box-shadow: 0 4px 20px var(--accent-soft);
+}
+
+html[data-ui="playful"] ul > li::before {
+	width: 8px;
+	height: 8px;
+	left: -22px;
+}
+
+html[data-ui="playful"] ol > li::before {
+	border-radius: 50%;
+}
+
+html[data-ui="playful"] .bk-topbar-btn {
+	border-radius: 50%;
+}
+html[data-ui="playful"] .bk-hero-start-btn {
+	border-radius: 999px;
+	box-shadow: 0 4px 0 0 color-mix(in srgb, var(--accent) 70%, #000);
+}
+html[data-ui="playful"] .bk-card-badge {
+	border-radius: 999px;
+}
+html[data-ui="playful"] .bk-chapter-stat {
+	border-radius: 999px;
+	border-width: 2px;
+}
+html[data-ui="playful"] .bk-chapter-lesson-counter {
+	border-radius: 999px;
+}

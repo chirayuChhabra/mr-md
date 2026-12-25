@@ -1,78 +1,60 @@
 import { logger } from "../../cli/logger.js";
-import type { Block, BuildOptions } from "../../types.js";
+import { ExtensionRegistry } from "../../extensions/registry.js";
+import { defaultExtensions } from "../../stdlib/index.js";
+import type { Block, BuildOptions, Lesson } from "../../types.js";
 import type { NavItem } from "../utils.js";
-import { renderAnimation } from "./animation.js";
-import { renderCallout } from "./callout.js";
-import { renderColumns } from "./columns.js";
-import { renderHeading } from "./heading.js";
-import { renderImage } from "./image.js";
-import { renderMarkdown } from "./markdown.js";
-import { renderMedia } from "./media.js";
-import { renderQuiz } from "./quiz.js";
-import { renderSection } from "./section.js";
-import { renderSimulation } from "./simulation.js";
-import { renderSteps } from "./steps.js";
 import { escAttr, escHtml } from "./utils.js";
-import { renderWorld } from "./world.js";
-import { renderYouTube } from "./youtube.js";
 
 export { blockChrome } from "../markdown/index.js";
 export { escAttr, escHtml } from "./utils.js";
+
+let fallbackRegistry: ExtensionRegistry | undefined;
+
+function getFallbackRegistry(): ExtensionRegistry {
+	if (!fallbackRegistry) {
+		fallbackRegistry = new ExtensionRegistry();
+		for (const ext of defaultExtensions) {
+			fallbackRegistry.register(ext, undefined, { builtin: true });
+		}
+	}
+	return fallbackRegistry;
+}
 
 export function renderBlockInner(
 	block: Block,
 	idx: number,
 	options: BuildOptions,
-): { html: string; navItems?: NavItem[] } {
-	switch (block.type) {
-		case "heading":
-			return renderHeading(block, idx, options);
-		case "markdown":
-			return renderMarkdown(block, idx, options);
-		case "section":
-			return renderSection(block, idx, options);
-		case "important":
-		case "warning":
-		case "tip":
-		case "note":
-		case "caution":
-			return renderCallout(block, idx, options);
-		case "simulation":
-			return renderSimulation(block, idx, options);
-		case "world":
-			return renderWorld(block, idx, options);
-		case "animation":
-			return renderAnimation(block, idx, options);
-		case "media":
-			return renderMedia(block, idx, options);
-		case "image":
-			return renderImage(
-				block as Extract<Block, { type: "image" }>,
-				idx,
-				options,
-			);
-		case "youtube":
-			return renderYouTube(block, idx, options);
-		case "columns":
-			return renderColumns(
-				block as Extract<Block, { type: "columns" }>,
-				idx,
-				options,
-			);
-		case "quiz":
-			return renderQuiz(block, idx, options);
-		case "steps":
-			return renderSteps(
-				block as Extract<Block, { type: "steps" }>,
-				idx,
-				options,
-			);
-		default:
-			logger.warn(
-				`Unknown block type encountered: ${"type" in block ? (block as { type: string }).type : "unknown"}`,
-			);
-			return { html: "" };
+	lesson?: Lesson,
+): { html: string; navItems?: NavItem[]; head?: string } {
+	const registry = options.extensionRegistry ?? getFallbackRegistry();
+	const result = registry.renderBlock(block, idx, options, lesson);
+	if (result) return result;
+
+	const blockLabel =
+		block.type === "extension"
+			? `extension:${block.name}`
+			: "type" in block
+				? (block as { type: string }).type
+				: "unknown";
+	logger.warn(`Unknown block type encountered: ${blockLabel}`);
+	return { html: "" };
+}
+
+function findOpeningTagEnd(html: string, startIndex: number): number {
+	let quote: '"' | "'" | null = null;
+	for (let i = startIndex; i < html.length; i++) {
+		const ch = html[i];
+		if (quote) {
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+			continue;
+		}
+		if (ch === ">") return i;
 	}
+	return -1;
 }
 
 export function renderBlock(
@@ -80,19 +62,28 @@ export function renderBlock(
 	idx: number,
 	options: BuildOptions,
 	renderer: typeof renderBlockInner = renderBlockInner,
-): { html: string; navItems?: NavItem[] } {
+	lesson?: Lesson,
+): { html: string; navItems?: NavItem[]; head?: string } {
 	try {
-		const result = renderer(block, idx, options);
+		const result = renderer(block, idx, options, lesson);
 		if (
 			result.html &&
 			"src" in block &&
 			typeof block.src === "string" &&
 			!block.src.includes("\n") &&
-			block.src.includes(".")
+			!/\s/.test(block.src.trim()) &&
+			block.src.includes(".") &&
+			!/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(block.src.trim())
 		) {
-			const tag = result.html.match(/^<[a-z0-9-]+/i)?.[0];
-			if (tag && result.html.indexOf(">", tag.length) !== -1) {
-				result.html = `${tag} data-bk-src="${escAttr(block.src)}"${result.html.slice(tag.length)}`;
+			const trimmed = result.html.trimStart();
+			const tag = trimmed.match(/^<[a-z0-9-]+/i)?.[0];
+			const tagEnd = tag ? findOpeningTagEnd(trimmed, tag.length) : -1;
+			if (
+				tag &&
+				tagEnd !== -1 &&
+				!/\bdata-bk-src\s*=/.test(trimmed.slice(tag.length, tagEnd))
+			) {
+				result.html = `${tag} data-bk-src="${escAttr(block.src)}"${trimmed.slice(tag.length)}`;
 			}
 		}
 		return result;

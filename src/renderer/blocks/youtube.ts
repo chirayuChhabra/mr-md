@@ -5,7 +5,7 @@ import { escAttr } from "./utils.js";
 export function renderYouTube(
 	block: YouTubeBlock,
 	_idx: number,
-	_options: BuildOptions,
+	options: BuildOptions,
 ): { html: string } {
 	const params = new URLSearchParams();
 	params.set("rel", "0");
@@ -26,6 +26,10 @@ export function renderYouTube(
             </iframe>
           </div>`,
 			"neutral",
+			true,
+			undefined,
+			undefined,
+			options,
 		),
 	};
 }
