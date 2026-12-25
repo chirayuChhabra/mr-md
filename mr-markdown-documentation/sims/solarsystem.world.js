@@ -6,8 +6,9 @@
 // 4. Incandescent Sun with source-centered glare
 // 5. Deep-Space Astrophotography (24k Milky Way galactic band + 16k sub-pixel stars + named stars warp)
 // 6. Dedicated Geological Dissection Laboratory Mode (isolates planet with studio lighting, museum-quality 3D cutaway & strata)
-// 7. Sub-Pixel Debris: Asteroid Belt (2.2 - 3.2 AU) + Kuiper Belt (30 - 50 AU) + Halley's Comet (0.59 to 35.1 AU)
-// 8. Minimalist Spaceflight HUD with screen-space proximity targeting + floating flight dock
+// 7. Debris Belts: Main Asteroid Belt (2.2 - 3.2 AU), Jupiter Trojans (L4/L5), Kuiper Belt (30 - 50 AU)
+// 8. Small Bodies: 6 Iconic Comets (Halley, Hale-Bopp, Encke, 67P, Swift-Tuttle, NEOWISE) + 9 Named Asteroids, Centaur & KBO
+// 9. Minimalist Spaceflight HUD with screen-space proximity targeting + floating flight dock
 
 (function () {
   "use strict";
@@ -31,19 +32,353 @@
   function initDeepSpaceSolarSystem() {
     const THREE = window.THREE;
 
-    // --- 1. WEB AUDIO SYNTHESIZER ---
-    let soundEnabled=true,audioCtx=null,lastSound=0;
-    function playTone(freq=440,duration=.18){
-      if(!soundEnabled||performance.now()-lastSound<100)return;
-      const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;
-      audioCtx ||= new Audio();audioCtx.resume();lastSound=performance.now();
-      const now=audioCtx.currentTime,osc=audioCtx.createOscillator(),gain=audioCtx.createGain();
-      osc.type='sine';osc.frequency.setValueAtTime(freq,now);osc.frequency.exponentialRampToValueAtTime(freq*.98,now+duration);
-      gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime(.018,now+.025);gain.gain.exponentialRampToValueAtTime(.0001,now+duration);
-      osc.connect(gain);gain.connect(audioCtx.destination);osc.start(now);osc.stop(now+duration+.02);
+    // --- 1. DREAMY C-MAJOR SPACE SOUNDTRACK (VELVETY SINE PAD + SOFT ACOUSTIC HARP) & TRAVEL SFX ---
+    let soundEnabled = true, audioVolume = 0.72, audioCtx = null, masterGain = null, musicGain = null, reverbNode = null;
+    let musicStarted = false, chordTimer = null, chordStep = 0;
+    let windLeft = null, windRight = null;
+    let rushGain = null, rushFilterL = null, rushFilterR = null;
+    let travelToneGain = null, travelToneOscA = null, travelToneOscB = null, travelToneFilter = null;
+    let activeTravelSpan = 0;
+
+    // Warm, universally soothing C-major / A-minor film-score progression (sample-accurate scheduling)
+    const BAR_SEC = 11.2;
+    const PROGRESSION = [
+      { bass: 87.31, pad: [174.61, 220.00, 261.63, 329.63], notes: [[0.8, 392.00, 0.06], [4.1, 329.63, 0.05], [7.6, 261.63, 0.045]] }, // Fmaj7
+      { bass: 65.41, pad: [196.00, 246.94, 293.66, 329.63], notes: [[1.2, 392.00, 0.055], [5.8, 493.88, 0.042]] },                          // Cmaj9
+      { bass: 110.00, pad: [164.81, 196.00, 246.94, 261.63], notes: [[0.9, 329.63, 0.055], [4.6, 293.66, 0.048], [8.2, 261.63, 0.042]] }, // Am9
+      { bass: 98.00, pad: [146.83, 196.00, 246.94, 329.63], notes: [[1.4, 293.66, 0.052], [6.4, 329.63, 0.045]] },                          // G6
+    ];
+
+    // Smooth, warm 3.8s studio hall impulse response (silky tail, zero metallic ring or mud)
+    function createSpaceReverb(ctx) {
+      const len = Math.floor(ctx.sampleRate * 3.8);
+      const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = buf.getChannelData(ch);
+        let lp1 = 0, lp2 = 0;
+        for (let i = 0; i < len; i++) {
+          const t = i / len;
+          const env = Math.min(1, i / (ctx.sampleRate * 0.05)) * Math.pow(1 - t, 2.8);
+          const w = Math.random() * 2 - 1;
+          lp1 = lp1 * 0.74 + w * 0.26;
+          lp2 = lp2 * 0.62 + lp1 * 0.38;
+          d[i] = lp2 * env * 0.80;
+        }
+      }
+      const conv = ctx.createConvolver();
+      conv.buffer = buf;
+      return conv;
     }
-    function playWarpSound(){playTone(196,.65);}
-    function playLabSound(){}
+
+    // Ultra-dark smoothed Brownian air loop (deep calm space, zero static hiss)
+    function createDeepAirBuffer(ctx, seconds = 8) {
+      const len = Math.floor(ctx.sampleRate * seconds);
+      const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = buf.getChannelData(ch);
+        let v = 0, s = 0;
+        for (let i = 0; i < len; i++) {
+          const w = Math.random() * 2 - 1;
+          v = (v + 0.015 * w) / 1.015;
+          s = s * 0.92 + v * 0.08;
+          d[i] = s * 1.35;
+        }
+        const fade = Math.floor(ctx.sampleRate * 0.5);
+        for (let i = 0; i < fade; i++) {
+          const a = i / fade;
+          d[i] = d[i] * a + d[len - fade + i] * (1 - a);
+        }
+      }
+      return buf;
+    }
+
+    function masterTargetLevel() {
+      return soundEnabled ? 0.60 * audioVolume : 0;
+    }
+
+    function ensureAudio() {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) return null;
+      if (!audioCtx) {
+        audioCtx = new Audio();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = masterTargetLevel();
+        masterGain.connect(audioCtx.destination);
+
+        const masterLP = audioCtx.createBiquadFilter();
+        masterLP.type = 'lowpass';
+        masterLP.frequency.value = 3000;
+        masterLP.Q.value = 0.2;
+        masterLP.connect(masterGain);
+
+        reverbNode = createSpaceReverb(audioCtx);
+        const revGain = audioCtx.createGain();
+        revGain.gain.value = 0.46;
+        reverbNode.connect(revGain);
+        revGain.connect(masterLP);
+
+        musicGain = audioCtx.createGain();
+        musicGain.gain.value = 0.0;
+        musicGain.connect(masterLP);
+        const musicRev = audioCtx.createGain();
+        musicRev.gain.value = 0.62;
+        musicGain.connect(musicRev);
+        musicRev.connect(reverbNode);
+
+        // Dark velvet air layer used during flight
+        const airBuf = createDeepAirBuffer(audioCtx, 8);
+        const airSrc = audioCtx.createBufferSource();
+        airSrc.buffer = airBuf;
+        airSrc.loop = true;
+        const splitter = audioCtx.createChannelSplitter(2);
+        const merger = audioCtx.createChannelMerger(2);
+        rushFilterL = audioCtx.createBiquadFilter();
+        rushFilterR = audioCtx.createBiquadFilter();
+        rushFilterL.type = 'lowpass';
+        rushFilterR.type = 'lowpass';
+        rushFilterL.frequency.value = 130;
+        rushFilterR.frequency.value = 145;
+        rushFilterL.Q.value = 0.3;
+        rushFilterR.Q.value = 0.3;
+        rushGain = audioCtx.createGain();
+        rushGain.gain.value = 0.0;
+        airSrc.connect(splitter);
+        splitter.connect(rushFilterL, 0);
+        splitter.connect(rushFilterR, 1);
+        rushFilterL.connect(merger, 0, 0);
+        rushFilterR.connect(merger, 0, 1);
+        merger.connect(rushGain);
+        rushGain.connect(masterLP);
+        rushGain.connect(reverbNode);
+        airSrc.start();
+
+        // Pure warm low C2 / G2 fifth locked harmonically to C major for interstellar flights
+        travelToneFilter = audioCtx.createBiquadFilter();
+        travelToneFilter.type = 'lowpass';
+        travelToneFilter.frequency.value = 175;
+        travelToneFilter.Q.value = 0.3;
+        travelToneGain = audioCtx.createGain();
+        travelToneGain.gain.value = 0.0;
+        travelToneOscA = audioCtx.createOscillator();
+        travelToneOscB = audioCtx.createOscillator();
+        travelToneOscA.type = 'sine';
+        travelToneOscB.type = 'sine';
+        travelToneOscA.frequency.value = 65.41; // C2
+        travelToneOscB.frequency.value = 98.00; // G2
+        travelToneOscA.connect(travelToneFilter);
+        travelToneOscB.connect(travelToneFilter);
+        travelToneFilter.connect(travelToneGain);
+        travelToneGain.connect(reverbNode);
+        travelToneGain.connect(masterLP);
+        travelToneOscA.start();
+        travelToneOscB.start();
+
+        // Soft low cosmic room tone
+        const roomSrc = audioCtx.createBufferSource();
+        roomSrc.buffer = createDeepAirBuffer(audioCtx, 8);
+        roomSrc.loop = true;
+        windLeft = audioCtx.createBiquadFilter();
+        windRight = audioCtx.createBiquadFilter();
+        windLeft.type = 'lowpass';
+        windRight.type = 'lowpass';
+        windLeft.frequency.value = 95;
+        windRight.frequency.value = 105;
+        const bSplit = audioCtx.createChannelSplitter(2);
+        const bMerge = audioCtx.createChannelMerger(2);
+        const roomGain = audioCtx.createGain();
+        roomGain.gain.value = 0.020;
+        roomSrc.connect(bSplit);
+        bSplit.connect(windLeft, 0);
+        bSplit.connect(windRight, 1);
+        windLeft.connect(bMerge, 0, 0);
+        windRight.connect(bMerge, 0, 1);
+        bMerge.connect(roomGain);
+        roomGain.connect(masterLP);
+        roomSrc.start();
+      }
+      if (audioCtx.state === 'suspended' && soundEnabled) audioCtx.resume().catch(() => {});
+      if (!musicStarted && soundEnabled) startAmbientMusic();
+      return audioCtx;
+    }
+
+    // Velvety pure sine-pair string/organ pad (zero hollow triangle buzz, warm drifting chorus)
+    function playChordBar(chord, startAt) {
+      if (!audioCtx || !musicGain) return;
+      const dur = BAR_SEC + 4.4;
+
+      const bus = audioCtx.createGain();
+      bus.gain.setValueAtTime(0.0001, startAt);
+      bus.gain.linearRampToValueAtTime(0.115, startAt + 3.0);
+      bus.gain.setValueAtTime(0.095, startAt + BAR_SEC * 0.72);
+      bus.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+      bus.connect(musicGain);
+
+      // Gentle breathing low bass root (pure sine + subtle octave warmth)
+      const bassOsc = audioCtx.createOscillator();
+      bassOsc.type = 'sine';
+      bassOsc.frequency.value = chord.bass;
+      const bassG = audioCtx.createGain();
+      bassG.gain.value = 0.34;
+      bassOsc.connect(bassG);
+      bassG.connect(bus);
+      bassOsc.start(startAt);
+      bassOsc.stop(startAt + dur + 0.3);
+
+      // Pure soft sine voices with gentle micro-detune stereo width (feels like glass strings/choir)
+      chord.pad.forEach((freq, idx) => {
+        const vBus = audioCtx.createGain();
+        vBus.gain.value = 0.145;
+        if (audioCtx.createStereoPanner) {
+          const pan = audioCtx.createStereoPanner();
+          pan.pan.value = (idx / Math.max(1, chord.pad.length - 1) - 0.5) * 0.78;
+          vBus.connect(pan);
+          pan.connect(bus);
+        } else {
+          vBus.connect(bus);
+        }
+        [-3.2, 3.2].forEach((det) => {
+          const o = audioCtx.createOscillator();
+          o.type = 'sine';
+          o.frequency.value = freq;
+          o.detune.value = det;
+          o.connect(vBus);
+          o.start(startAt);
+          o.stop(startAt + dur + 0.3);
+        });
+        // Delicate shimmer overtone fading gently underneath
+        const ov = audioCtx.createOscillator();
+        ov.type = 'sine';
+        ov.frequency.value = freq * 2;
+        const ovG = audioCtx.createGain();
+        ovG.gain.value = 0.032;
+        ov.connect(ovG);
+        ovG.connect(vBus);
+        ov.start(startAt);
+        ov.stop(startAt + dur + 0.3);
+      });
+    }
+
+    // Soft acoustic-like plucked harp/piano note: upper harmonic decays fast, warm fundamental sings
+    function playPluckNote(freq, startAt, panVal = 0, vel = 0.055) {
+      if (!audioCtx || !musicGain) return;
+      const out = audioCtx.createGain();
+      out.gain.value = 1.0;
+      if (audioCtx.createStereoPanner) {
+        const pan = audioCtx.createStereoPanner();
+        pan.pan.value = panVal;
+        out.connect(pan);
+        pan.connect(musicGain);
+      } else {
+        out.connect(musicGain);
+      }
+
+      // Fundamental singing body (smooth warm decay)
+      const o1 = audioCtx.createOscillator();
+      o1.type = 'sine';
+      o1.frequency.value = freq;
+      const g1 = audioCtx.createGain();
+      g1.gain.setValueAtTime(0.0001, startAt);
+      g1.gain.linearRampToValueAtTime(vel, startAt + 0.035);
+      g1.gain.exponentialRampToValueAtTime(vel * 0.35, startAt + 0.9);
+      g1.gain.exponentialRampToValueAtTime(0.0001, startAt + 4.8);
+      o1.connect(g1); g1.connect(out);
+      o1.start(startAt); o1.stop(startAt + 5.0);
+
+      // Gentle 2nd harmonic pluck (dies out quickly like a real felt hammer or nylon string)
+      const o2 = audioCtx.createOscillator();
+      o2.type = 'sine';
+      o2.frequency.value = freq * 2;
+      const g2 = audioCtx.createGain();
+      g2.gain.setValueAtTime(0.0001, startAt);
+      g2.gain.linearRampToValueAtTime(vel * 0.32, startAt + 0.015);
+      g2.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.65);
+      o2.connect(g2); g2.connect(out);
+      o2.start(startAt); o2.stop(startAt + 0.8);
+    }
+
+    function startAmbientMusic() {
+      if (musicStarted || !audioCtx) return;
+      musicStarted = true;
+      const now = audioCtx.currentTime;
+      musicGain.gain.cancelScheduledValues(now);
+      musicGain.gain.setTargetAtTime(1.0, now, 1.8);
+
+      const scheduleBar = () => {
+        if (soundEnabled && audioCtx && audioCtx.state === 'running') {
+          const t0 = audioCtx.currentTime + 0.05;
+          const chord = PROGRESSION[chordStep % PROGRESSION.length];
+          playChordBar(chord, t0);
+          chord.notes.forEach(([off, freq, vel], idx) => {
+            playPluckNote(freq, t0 + off, (idx - 1) * 0.24, vel);
+          });
+        }
+        chordStep++;
+        chordTimer = setTimeout(scheduleBar, BAR_SEC * 1000);
+      };
+      scheduleBar();
+    }
+
+    function setSoundEnabled(next) {
+      soundEnabled = Boolean(next);
+      if (soundEnabled) ensureAudio();
+      if (masterGain && audioCtx) {
+        masterGain.gain.setTargetAtTime(masterTargetLevel(), audioCtx.currentTime, 0.35);
+      }
+    }
+
+    function setAudioVolume(v) {
+      audioVolume = Math.max(0, Math.min(1, v));
+      if (masterGain && audioCtx && soundEnabled) {
+        masterGain.gain.setTargetAtTime(masterTargetLevel(), audioCtx.currentTime, 0.08);
+      }
+    }
+
+    // Balanced, vivid travel bed: velvety air glide for planets; spacious air + warm low fifth for stars.
+    function setTravelAudio(active, progress, distance = 0, isStarTrip = false) {
+      if (!audioCtx || !rushGain || !rushFilterL || !rushFilterR || !soundEnabled) return;
+      const now = audioCtx.currentTime;
+      if (active) {
+        const distFactor = Math.min(1, Math.log1p(Math.max(distance, activeTravelSpan) / 220) / 8.5);
+        const swell = Math.sin(Math.max(0, Math.min(1, progress)) * Math.PI);
+        if (isStarTrip) {
+          const env = Math.pow(swell, 1.05);
+          rushGain.gain.setTargetAtTime((0.068 + distFactor * 0.075) * env, now, 0.28);
+          rushFilterL.frequency.setTargetAtTime(165 + 320 * env, now, 0.30);
+          rushFilterR.frequency.setTargetAtTime(180 + 340 * env, now, 0.30);
+          if (travelToneGain && travelToneFilter) {
+            travelToneGain.gain.setTargetAtTime((0.052 + distFactor * 0.055) * env, now, 0.34);
+            travelToneFilter.frequency.setTargetAtTime(165 + 240 * env, now, 0.36);
+          }
+        } else {
+          const env = Math.pow(swell, 1.25);
+          rushGain.gain.setTargetAtTime((0.030 + distFactor * 0.038) * env, now, 0.35);
+          rushFilterL.frequency.setTargetAtTime(145 + 185 * env, now, 0.36);
+          rushFilterR.frequency.setTargetAtTime(155 + 195 * env, now, 0.36);
+          if (travelToneGain) travelToneGain.gain.setTargetAtTime(0.0, now, 0.42);
+        }
+      } else {
+        rushGain.gain.setTargetAtTime(0.0, now, 0.55);
+        rushFilterL.frequency.setTargetAtTime(110, now, 0.55);
+        rushFilterR.frequency.setTargetAtTime(120, now, 0.55);
+        if (travelToneGain) travelToneGain.gain.setTargetAtTime(0.0, now, 0.65);
+      }
+    }
+
+    function updateSpacePresence(distToSun) {
+      if (!audioCtx || !windLeft || !windRight || !soundEnabled) return;
+      const now = audioCtx.currentTime;
+      const prox = Math.max(0, Math.min(1, 1 - Math.log1p(Math.max(0, distToSun) / 80) / 6.5));
+      windLeft.frequency.setTargetAtTime(85 + prox * 65 + Math.sin(now * 0.11) * 10, now, 0.6);
+      windRight.frequency.setTargetAtTime(92 + prox * 70 + Math.cos(now * 0.09) * 12, now, 0.6);
+    }
+
+    function playTone() {}
+    function playArrivalSound() {}
+    function playWarpSound() { ensureAudio(); }
+    function playLabSound() {}
+
+    window.addEventListener('pointerdown', ensureAudio, { once: true });
+    window.addEventListener('keydown', ensureAudio, { once: true });
 
     // --- 2. RENDERER, CANVAS & SCENE ---
     const canvas = document.getElementById("c");
@@ -62,9 +397,8 @@
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x010206);
-    scene.fog = new THREE.FogExp2(0x010206, 0.000004);
 
-    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.0001, 140000);
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.0001, 2000000);
     camera.position.set(0, 520 * Math.sin(0.44), 520 * Math.cos(0.44));
 
     // Texture Loaders
@@ -73,17 +407,58 @@
     const textureLoader = new THREE.TextureLoader();
     textureLoader.setCrossOrigin("anonymous");
 
+    function createFallbackMilkyWay() {
+      const c = document.createElement("canvas");
+      c.width = 1024; c.height = 512;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#010206";
+      ctx.fillRect(0, 0, 1024, 512);
+      const band = ctx.createLinearGradient(0, 150, 0, 362);
+      band.addColorStop(0, "rgba(10,16,32,0)");
+      band.addColorStop(0.42, "rgba(82,78,96,0.34)");
+      band.addColorStop(0.5, "rgba(182,158,132,0.52)");
+      band.addColorStop(0.58, "rgba(72,76,96,0.32)");
+      band.addColorStop(1, "rgba(10,16,32,0)");
+      ctx.fillStyle = band;
+      ctx.fillRect(0, 150, 1024, 212);
+      const bulge = ctx.createRadialGradient(512, 256, 4, 512, 256, 170);
+      bulge.addColorStop(0, "rgba(255,228,186,0.62)");
+      bulge.addColorStop(0.45, "rgba(145,112,88,0.25)");
+      bulge.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = bulge;
+      ctx.fillRect(0, 0, 1024, 512);
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
     const textureCache = new Map();
     function loadTexture(name) {
-      if(textureCache.has(name))return textureCache.get(name);
-      const texture = textureLoader.load(TEXTURE_LOCAL+name,undefined,undefined,()=>{
-        textureLoader.load(TEXTURE_CDN+name, fallback=>{texture.image=fallback.image;texture.needsUpdate=true;fallback.dispose();});
-      });
+      if (textureCache.has(name)) return textureCache.get(name);
+      const texture = textureLoader.load(
+        TEXTURE_LOCAL + name,
+        undefined,
+        undefined,
+        () => {
+          if (name === "milky-way.jpg") {
+            const fb = createFallbackMilkyWay();
+            texture.image = fb.image;
+            texture.needsUpdate = true;
+            return;
+          }
+          textureLoader.load(TEXTURE_CDN + name, (fallback) => {
+            texture.image = fallback.image;
+            texture.needsUpdate = true;
+            fallback.dispose();
+          });
+        }
+      );
       // Surface photographs are color data, not linear light. Keep the same
       // interpretation when an asynchronous CDN fallback replaces the image.
       texture.encoding = THREE.sRGBEncoding;
       texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-      textureCache.set(name,texture);return texture;
+      textureCache.set(name, texture);
+      return texture;
     }
 
     // Soft Gaussian particle for ethereal comet & dust
@@ -101,19 +476,99 @@
       return new THREE.CanvasTexture(c);
     }
 
+    // Parse CSS hex, rgb(), or rgba() keeping chromatic RGB even when alpha is 0.
+    function parseCssRgb(css) {
+      const m = String(css || "").match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+      if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+      const h = String(css || "").replace("#", "").trim();
+      if (h.length === 3) return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
+      if (h.length >= 6) return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+      return [255, 255, 255];
+    }
+
+    // Smooth inverse-square optical PSF glow (no flat plateau or artificial bullseye ring).
     function createGlowTexture(innerColor, outerColor) {
+      const size = 256;
       const c = document.createElement("canvas");
-      c.width = 256; c.height = 256;
+      c.width = size; c.height = size;
       const ctx = c.getContext("2d");
-      ctx.clearRect(0, 0, 256, 256);
-      const grad = ctx.createRadialGradient(128, 128, 0, 128, 128, 126);
-      grad.addColorStop(0, innerColor);
-      grad.addColorStop(0.22, innerColor);
-      grad.addColorStop(0.65, outerColor);
-      grad.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 256, 256);
+      const img = ctx.createImageData(size, size);
+      const data = img.data;
+      const cIn = parseCssRgb(innerColor);
+      const cOut = parseCssRgb(outerColor);
+      const half = size * 0.5;
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const dx = (x + 0.5 - half) / half;
+          const dy = (y + 0.5 - half) / half;
+          const r = Math.hypot(dx, dy);
+          if (r >= 1.0) continue;
+          const edge = Math.pow(1.0 - r, 2.2);
+          const core = Math.exp(-r * r * 58.0);
+          const inner = 0.24 / (1.0 + Math.pow(r * 7.8, 2.1));
+          const aureole = 0.095 / (1.0 + Math.pow(r * 3.1, 1.9));
+          const intensity = Math.min(1.0, (core * 1.15 + inner + aureole) * edge);
+          const mixT = Math.min(1.0, Math.pow(r, 0.55) * 1.15);
+          const rr = cIn[0] * (1.0 - mixT) + cOut[0] * mixT;
+          const gg = cIn[1] * (1.0 - mixT) + cOut[1] * mixT;
+          const bb = cIn[2] * (1.0 - mixT) + cOut[2] * mixT;
+          const idx = (y * size + x) * 4;
+          data[idx] = Math.min(255, Math.round(rr * 0.45 + 255 * 0.55 * core + rr * 0.55 * (1.0 - core)));
+          data[idx + 1] = Math.min(255, Math.round(gg * 0.45 + 255 * 0.55 * core + gg * 0.55 * (1.0 - core)));
+          data[idx + 2] = Math.min(255, Math.round(bb * 0.45 + 255 * 0.55 * core + bb * 0.55 * (1.0 - core)));
+          data[idx + 3] = Math.min(255, Math.round(intensity * 255));
+        }
+      }
+      ctx.putImageData(img, 0, 0);
       const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    // Physical ocular / lens PSF with tight Airy core, inverse-square aureole,
+    // and subtle irregular ciliary streaks (no rigid geometric "+" cross bars).
+    function createStarPsfTexture(colorCss, withFineRays = true) {
+      const size = 256;
+      const c = document.createElement("canvas");
+      c.width = size; c.height = size;
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(size, size);
+      const data = img.data;
+      const sc = parseCssRgb(colorCss);
+      const half = size * 0.5;
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const dx = (x + 0.5 - half) / half;
+          const dy = (y + 0.5 - half) / half;
+          const r = Math.hypot(dx, dy);
+          if (r >= 1.0) continue;
+          const edge = Math.pow(1.0 - r, 2.0);
+          const core = Math.exp(-r * r * 140.0);
+          const halo = 0.045 / (0.042 + r * r * 1.45);
+          let rays = 0.0;
+          if (withFineRays && r > 0.015) {
+            const ang = Math.atan2(dy, dx);
+            const n = Math.pow(Math.abs(Math.sin(ang * 19.0 + 0.7)), 14.0) * 0.55
+                    + Math.pow(Math.abs(Math.sin(ang * 31.0 + 2.1)), 18.0) * 0.45
+                    + Math.pow(Math.abs(Math.cos(ang * 47.0 - 1.3)), 24.0) * 0.35;
+            rays = n * Math.exp(-r * 3.8) * Math.min(1.0, r * 12.0) * 0.19;
+          }
+          const intensity = Math.min(1.0, (core * 1.2 + halo * 0.75 + rays) * edge);
+          const wMix = Math.min(1.0, core * 1.1 + Math.exp(-r * 9.0) * 0.55);
+          const rr = sc[0] * (1.0 - wMix) + 255 * wMix;
+          const gg = sc[1] * (1.0 - wMix) + 255 * wMix;
+          const bb = sc[2] * (1.0 - wMix) + 255 * wMix;
+          const idx = (y * size + x) * 4;
+          data[idx] = Math.min(255, Math.round(rr));
+          data[idx + 1] = Math.min(255, Math.round(gg));
+          data[idx + 2] = Math.min(255, Math.round(bb));
+          data[idx + 3] = Math.min(255, Math.round(intensity * 255));
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
       tex.needsUpdate = true;
       return tex;
     }
@@ -153,117 +608,437 @@
       return new THREE.CanvasTexture(c);
     }
 
-    // --- 3. MILKY WAY GALACTIC BAND & SUB-PIXEL STARFIELD ---
+    // --- 3. MILKY WAY GALACTIC BAND & LIVING TWINKLING STARFIELD ---
     // Full celestial sphere panorama: ESO/S. Brunier, eso0932a.
-    const skyTexture=loadTexture('milky-way.jpg');skyTexture.encoding=THREE.sRGBEncoding;
-    const sky=new THREE.Mesh(new THREE.SphereGeometry(100000,64,32),new THREE.MeshBasicMaterial({map:skyTexture,side:THREE.BackSide,depthWrite:false,fog:false,toneMapped:false,color:0x909090}));
-    sky.rotation.z=.72;sky.rotation.y=1.1;sky.renderOrder=-1;scene.add(sky);
+    // Sky root follows camera translation so stars stay at astronomical infinity.
+    const skyRoot = new THREE.Group();
+    scene.add(skyRoot);
 
-    const starCount = 16000;
+    const skyTexture = loadTexture('milky-way.jpg');
+    skyTexture.encoding = THREE.sRGBEncoding;
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(1350000, 64, 32),
+      new THREE.MeshBasicMaterial({ map: skyTexture, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, color: 0xd0d0d0 })
+    );
+    sky.rotation.z = 0.72; sky.rotation.y = 1.1; sky.renderOrder = -3;
+    skyRoot.add(sky);
+
+    // Alive unresolved star-cloud & soft nebula veil (creates the depth of billions of faint shimmering stars).
+    const deepFieldUniforms = { uTime: { value: 0 } };
+    const deepFieldMat = new THREE.ShaderMaterial({
+      uniforms: deepFieldUniforms,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        varying vec3 vDir;
+        uniform float uTime;
+
+        float h31(vec3 p) {
+          p = fract(p * 0.1031);
+          p += dot(p, p.yzx + 33.33);
+          return fract((p.x + p.y) * p.z);
+        }
+        float vnoise(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = mix(h31(i), h31(i + vec3(1,0,0)), f.x);
+          float b = mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x);
+          float c = mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x);
+          float d = mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x);
+          return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+        }
+        float fbm(vec3 p) {
+          return vnoise(p) * 0.55 + vnoise(p * 2.13 + 7.1) * 0.30 + vnoise(p * 4.37 - 3.4) * 0.15;
+        }
+        void main() {
+          // Align faint galactic glow & dust clouds gently near the tilted Milky Way plane
+          float plane = exp(-pow(abs(vDir.y * 0.75 - vDir.x * 0.66), 1.35) * 4.8);
+          float neb1 = fbm(vDir * 3.6 + vec3(0.0, uTime * 0.004, 1.7));
+          float neb2 = fbm(vDir * 6.8 - vec3(uTime * 0.003, 0.9, 0.0));
+          float breathe = 0.88 + 0.12 * sin(uTime * 0.35 + neb1 * 6.0);
+
+          vec3 coolNeb = vec3(0.04, 0.09, 0.19) * smoothstep(0.42, 0.82, neb1) * (0.28 + 0.72 * plane);
+          vec3 warmNeb = vec3(0.14, 0.07, 0.09) * smoothstep(0.48, 0.86, neb2) * plane;
+
+          // Microscopic round shimmering star-dust layers (soft circular falloff, no square cells)
+          vec3 p1 = vDir * 290.0;
+          vec3 c1 = floor(p1);
+          float s1 = h31(c1);
+          float d1 = length(fract(p1) - 0.5);
+          float glint1 = exp(-d1 * d1 * 28.0) * smoothstep(0.92, 0.998, s1) * (0.45 + 0.55 * sin(uTime * (0.8 + s1 * 2.2) + s1 * 80.0));
+
+          vec3 p2 = vDir * 520.0 + 17.3;
+          vec3 c2 = floor(p2);
+          float s2 = h31(c2);
+          float d2 = length(fract(p2) - 0.5);
+          float glint2 = exp(-d2 * d2 * 30.0) * smoothstep(0.935, 0.998, s2) * (0.5 + 0.5 * sin(uTime * (1.1 + s2 * 2.6) + s2 * 110.0));
+
+          float bandBoost = 0.45 + 1.05 * plane;
+          vec3 starTint1 = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.88, 0.72), fract(s1 * 37.0));
+          vec3 starTint2 = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.82, 0.68), fract(s2 * 53.0));
+          vec3 microStars = (starTint1 * glint1 * 0.62 + starTint2 * glint2 * 0.40) * bandBoost;
+
+          vec3 col = (coolNeb * 0.55 + warmNeb * 0.48) * breathe + microStars;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      fog: false
+    });
+    const deepFieldDome = new THREE.Mesh(new THREE.SphereGeometry(1300000, 48, 24), deepFieldMat);
+    deepFieldDome.renderOrder = -2;
+    skyRoot.add(deepFieldDome);
+
+    // Occasional quiet far-sky shooting star streak so space feels softly alive.
+    const meteorGeo = new THREE.BufferGeometry();
+    const meteorPos = new Float32Array(6);
+    meteorGeo.setAttribute("position", new THREE.BufferAttribute(meteorPos, 3));
+    const meteorMat = new THREE.LineBasicMaterial({ color: 0xdbeeff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    const meteorLine = new THREE.Line(meteorGeo, meteorMat);
+    meteorLine.frustumCulled = false;
+    skyRoot.add(meteorLine);
+    let meteor = { active: false, nextAt: 4.5, age: 0, dur: 1.4, origin: new THREE.Vector3(), dir: new THREE.Vector3() };
+
+    // Alive, twinkling, round Gaussian starfield (36,000 stars across natural magnitude tiers).
+    const starCount = 36000;
     const starGeo = new THREE.BufferGeometry();
     const starPositions = new Float32Array(starCount * 3);
     const starColors = new Float32Array(starCount * 3);
+    const starSizes = new Float32Array(starCount);
+    const starPhases = new Float32Array(starCount);
+    const starSpeeds = new Float32Array(starCount);
+    const starSpikes = new Float32Array(starCount);
 
+    const galEuler = new THREE.Euler(0, 1.1, 0.72);
+    const tmpStar = new THREE.Vector3();
     for (let i = 0; i < starCount; i++) {
-      const u = Math.random();
-      const v = Math.random();
-      const theta = u * 2.0 * Math.PI;
-      const phi = Math.acos(2.0 * v - 1.0);
-      const r = 55000 + Math.random() * 15000;
-
-      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
-      starPositions[i * 3 + 2] = r * Math.cos(phi);
+      const inBand = Math.random() < 0.56;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = inBand
+        ? Math.PI * 0.5 - (Math.random() + Math.random() + Math.random() - 1.5) * 0.52
+        : Math.acos(2.0 * Math.random() - 1.0);
+      const r = 980000 + Math.random() * 260000;
+      tmpStar.set(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
+      if (inBand) tmpStar.applyEuler(galEuler);
+      starPositions[i * 3] = tmpStar.x;
+      starPositions[i * 3 + 1] = tmpStar.y;
+      starPositions[i * 3 + 2] = tmpStar.z;
 
       const rnd = Math.random();
-      if (rnd < 0.68) {
-        const b = 0.35 + Math.random() * 0.45;
-        starColors[i * 3] = b; starColors[i * 3 + 1] = b; starColors[i * 3 + 2] = b * 1.05;
-      } else if (rnd < 0.82) {
-        starColors[i * 3] = 0.6; starColors[i * 3 + 1] = 0.75; starColors[i * 3 + 2] = 1.0;
-      } else if (rnd < 0.93) {
-        starColors[i * 3] = 1.0; starColors[i * 3 + 1] = 0.88; starColors[i * 3 + 2] = 0.55;
+      const bright = Math.pow(Math.random(), 2.1);
+      if (rnd < 0.55) {
+        const b = 0.45 + bright * 0.75;
+        starColors[i * 3] = b; starColors[i * 3 + 1] = b * 0.99; starColors[i * 3 + 2] = b * 1.06;
+      } else if (rnd < 0.76) {
+        starColors[i * 3] = 0.65; starColors[i * 3 + 1] = 0.80; starColors[i * 3 + 2] = 1.0;
+      } else if (rnd < 0.91) {
+        starColors[i * 3] = 1.0; starColors[i * 3 + 1] = 0.90; starColors[i * 3 + 2] = 0.68;
       } else {
-        starColors[i * 3] = 1.0; starColors[i * 3 + 1] = 0.45; starColors[i * 3 + 2] = 0.35;
+        starColors[i * 3] = 1.0; starColors[i * 3 + 1] = 0.58; starColors[i * 3 + 2] = 0.42;
       }
+
+      const isBeacon = Math.random() > 0.988;
+      starSizes[i] = isBeacon ? (5.2 + Math.random() * 4.0) : (1.1 + Math.pow(Math.random(), 1.8) * 2.8);
+      starPhases[i] = Math.random() * Math.PI * 2;
+      starSpeeds[i] = isBeacon ? (1.2 + Math.random() * 2.4) : (0.5 + Math.random() * 2.6);
+      starSpikes[i] = isBeacon ? 1.0 : 0.0;
     }
     starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
-    starGeo.setAttribute("color", new THREE.BufferAttribute(starColors, 3));
-    const starMat = new THREE.PointsMaterial({ size: 0.9, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false });
-    scene.add(new THREE.Points(starGeo, starMat));
+    starGeo.setAttribute("aColor", new THREE.BufferAttribute(starColors, 3));
+    starGeo.setAttribute("aSize", new THREE.BufferAttribute(starSizes, 1));
+    starGeo.setAttribute("aPhase", new THREE.BufferAttribute(starPhases, 1));
+    starGeo.setAttribute("aSpeed", new THREE.BufferAttribute(starSpeeds, 1));
+    starGeo.setAttribute("aSpike", new THREE.BufferAttribute(starSpikes, 1));
 
-    // --- 4. NAMED INTERSTELLAR STAR SYSTEMS ---
+    const starUniforms = { uTime: { value: 0 }, uDpr: { value: Math.min(window.devicePixelRatio || 1, 1.5) } };
+    const starMat = new THREE.ShaderMaterial({
+      uniforms: starUniforms,
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aPhase;
+        attribute float aSpeed;
+        attribute float aSpike;
+        varying vec3 vColor;
+        varying float vSpike;
+        varying float vTwinkle;
+        uniform float uTime;
+        uniform float uDpr;
+        void main() {
+          float tw = 0.76 + 0.16 * sin(uTime * aSpeed + aPhase) + 0.08 * sin(uTime * aSpeed * 2.3 + aPhase * 1.4);
+          vTwinkle = tw;
+          vColor = aColor * (aSpike > 0.5 ? 1.42 : 1.0) * tw;
+          vSpike = aSpike;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize * uDpr * (0.92 + 0.12 * tw);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        varying vec3 vColor;
+        varying float vSpike;
+        varying float vTwinkle;
+        void main() {
+          vec2 p = gl_PointCoord - 0.5;
+          float r = length(p) * 2.0;
+          if (r > 1.0) discard;
+          // Clean Airy-like core + inverse-square aureole (no artificial "+" cross bars).
+          float edge = pow(1.0 - r, 2.0);
+          float core = exp(-r * r * (vSpike > 0.5 ? 28.0 : 11.0));
+          float halo = (0.045 / (0.055 + r * r * 2.6)) * (vSpike > 0.5 ? 0.58 : 0.24);
+          float I = (core + halo) * edge;
+          gl_FragColor = vec4(vColor * I, clamp(I, 0.0, 1.0));
+        }
+      `,
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+    });
+    const bgStars = new THREE.Points(starGeo, starMat);
+    bgStars.frustumCulled = false;
+    bgStars.renderOrder = -1;
+    skyRoot.add(bgStars);
+
+    // --- 4. NAMED INTERSTELLAR STAR SYSTEMS (LOG-SCALED BY REAL LIGHT-YEARS) ---
+    function lyToSceneDist(ly) {
+      return Math.round(92000 + Math.log10(Math.max(1, ly / 4.2)) * 225000);
+    }
+    function starDir(x, y, z, ly) {
+      return new THREE.Vector3(x, y, z).normalize().multiplyScalar(lyToSceneDist(ly));
+    }
+
     const FAMOUS_STARS = [
       {
         id: "sirius", name: "Sirius (Dog Star)", designation: "Alpha Canis Majoris",
-        pos: new THREE.Vector3(-18000, -5200, 22000), colorHex: 0xc8e6ff, colorCss: "#c8e6ff",
+        pos: starDir(-0.62, -0.18, 0.76, 8.6), radius: 34, colorHex: 0xc8e6ff, colorCss: "#c8e6ff",
         spec: "A1V Blue-White", temp: "9,940 K", dist: "8.6 ly", mag: "-1.46",
-        desc: "Brightest star in Earth's night sky; luminous binary system."
+        desc: "Brightest star in Earth's night sky; luminous binary system.", companion: { r: 8, dist: 140, color: 0xf4fbff }
       },
       {
         id: "betelgeuse", name: "Betelgeuse", designation: "Alpha Orionis",
-        pos: new THREE.Vector3(22000, 11500, -28000), colorHex: 0xff6b4a, colorCss: "#ff6b4a",
+        pos: starDir(0.60, 0.28, -0.75, 642), radius: 78, colorHex: 0xff6238, colorCss: "#ff6238",
         spec: "M1-2 Ia Red Supergiant", temp: "3,600 K", dist: "642 ly", mag: "+0.50",
-        desc: "Pulsating red supergiant with convective granulation; candidate supernova."
+        desc: "Pulsating red supergiant with convective granulation; candidate supernova.", pulse: true
       },
       {
         id: "rigel", name: "Rigel", designation: "Beta Orionis",
-        pos: new THREE.Vector3(24000, -9500, -24000), colorHex: 0x93c5fd, colorCss: "#93c5fd",
+        pos: starDir(0.69, -0.26, -0.67, 860), radius: 52, colorHex: 0x8cc6ff, colorCss: "#8cc6ff",
         spec: "B8Ia Blue Supergiant", temp: "12,100 K", dist: "860 ly", mag: "+0.13",
         desc: "Roaring blue-white supergiant at Orion's foot; 120,000× more luminous than Sol."
       },
       {
         id: "polaris", name: "Polaris", designation: "Alpha Ursae Minoris",
-        pos: new THREE.Vector3(0, 30000, -6000), colorHex: 0xfef08a, colorCss: "#fef08a",
+        pos: starDir(0.0, 0.98, -0.19, 433), radius: 42, colorHex: 0xfff09a, colorCss: "#fff09a",
         spec: "F7Ib Yellow Supergiant", temp: "6,015 K", dist: "433 ly", mag: "+1.98",
-        desc: "Northern pole star; classical Cepheid variable."
+        desc: "Northern pole star; classical Cepheid variable.", pulse: true
       },
       {
         id: "vega", name: "Vega", designation: "Alpha Lyrae",
-        pos: new THREE.Vector3(-15000, 20000, -16000), colorHex: 0xdbeafe, colorCss: "#dbeafe",
+        pos: starDir(-0.51, 0.66, -0.55, 25.0), radius: 36, colorHex: 0xdbeafe, colorCss: "#dbeafe",
         spec: "A0V Sapphire White", temp: "9,602 K", dist: "25.0 ly", mag: "+0.03",
-        desc: "Rapidly rotating flattened standard calibration star with a circumstellar debris disk."
+        desc: "Rapidly rotating flattened standard calibration star with a circumstellar debris disk.", debrisDisk: true
       },
       {
         id: "aldebaran", name: "Aldebaran", designation: "Alpha Tauri",
-        pos: new THREE.Vector3(19000, 4200, -18000), colorHex: 0xfb923c, colorCss: "#fb923c",
+        pos: starDir(0.72, 0.16, -0.67, 65.3), radius: 48, colorHex: 0xfb923c, colorCss: "#fb923c",
         spec: "K5III Orange Giant", temp: "3,910 K", dist: "65.3 ly", mag: "+0.85",
         desc: "The fiery Eye of Taurus; exhausted hydrogen core expanding into giant phase."
+      },
+      {
+        id: "alpha-centauri", name: "Alpha Centauri", designation: "Alpha Centauri AB",
+        pos: starDir(-0.78, -0.26, 0.56, 4.37), radius: 30, colorHex: 0xffe4ad, colorCss: "#ffe4ad",
+        spec: "G2V + K1V Binary System", temp: "5,790 K", dist: "4.37 ly", mag: "-0.27",
+        desc: "Closest star system to the Sun; Sun-like binary pair A & B.", companion: { r: 22, dist: 155, color: 0xffb36c }
+      },
+      {
+        id: "proxima-centauri", name: "Proxima Centauri", designation: "Alpha Centauri C",
+        pos: starDir(-0.75, -0.29, 0.59, 4.24), radius: 18, colorHex: 0xff6b4a, colorCss: "#ff6b4a",
+        spec: "M5.5Ve Red Dwarf", temp: "3,042 K", dist: "4.24 ly", mag: "+11.13",
+        desc: "Closest known star to Sol; hosts rocky worlds Proxima d, b, and outer c.",
+        exoplanets: [
+          { name: "Proxima d", r: 2.8, dist: 190, color: 0xa4806c, style: "rocky", speed: 0.42 },
+          { name: "Proxima b", r: 4.4, dist: 270, color: 0x5c8ab2, style: "ocean", atmo: 0x62a8e5, speed: 0.26 },
+          { name: "Proxima c", r: 5.8, dist: 420, color: 0x8ea9c4, style: "ice", speed: 0.14 }
+        ]
+      },
+      {
+        id: "trappist-1", name: "TRAPPIST-1", designation: "2MASS J23062928-0502285",
+        pos: starDir(0.76, -0.22, 0.61, 40.66), radius: 16, colorHex: 0xff5a3a, colorCss: "#ff5a3a",
+        spec: "M8V Ultra-Cool Dwarf", temp: "2,566 K", dist: "40.66 ly", mag: "+18.8",
+        desc: "Ultra-cool dwarf hosting seven resonant Earth-sized exoplanets.",
+        exoplanets: [
+          { name: "TRAPPIST-1b", r: 3.1, dist: 155, color: 0x8a4838, style: "lava", speed: 0.68 },
+          { name: "TRAPPIST-1c", r: 3.0, dist: 195, color: 0xa2664a, style: "rocky", speed: 0.50 },
+          { name: "TRAPPIST-1d", r: 2.4, dist: 235, color: 0x7b8899, style: "rocky", speed: 0.39 },
+          { name: "TRAPPIST-1e", r: 2.9, dist: 280, color: 0x4f89ba, style: "ocean", atmo: 0x66b2ff, speed: 0.30 },
+          { name: "TRAPPIST-1f", r: 3.1, dist: 330, color: 0x7ea5bd, style: "ocean", atmo: 0x8fd2ff, speed: 0.24 },
+          { name: "TRAPPIST-1g", r: 3.3, dist: 385, color: 0x9cb7c8, style: "ice", speed: 0.19 },
+          { name: "TRAPPIST-1h", r: 2.3, dist: 450, color: 0xcbd7e0, style: "ice", speed: 0.14 }
+        ]
       }
     ];
 
-    ["Alpha Centauri", "Proxima Centauri", "Deneb", "Altair", "Arcturus", "Capella", "Antares", "Spica", "Procyon", "Fomalhaut"].forEach((name,i)=>{
-      FAMOUS_STARS.push({id:name.toLowerCase().replaceAll(' ','-'),name,designation:name,pos:new THREE.Vector3(Math.cos(i*2.4)*33000,Math.sin(i*1.7)*12000,Math.sin(i*2.4)*33000),colorHex:i%3===0?0xffc78b:0xd9e8ff,colorCss:i%3===0?'#ffc78b':'#d9e8ff',spec:'Named star',dist:'Schematic atlas position',desc:'Stellar destination · distances between stars are compressed.'});
+    [
+      ["Deneb", 2615], ["Altair", 16.7], ["Arcturus", 36.7], ["Capella", 42.9],
+      ["Antares", 550], ["Spica", 250], ["Procyon", 11.5], ["Fomalhaut", 25.1],
+    ].forEach(([name, ly], i) => {
+      const warm = i % 3 === 0 || name === "Arcturus" || name === "Antares";
+      const d = lyToSceneDist(ly);
+      FAMOUS_STARS.push({
+        id: name.toLowerCase().replaceAll(' ', '-'), name, designation: name,
+        pos: new THREE.Vector3(Math.cos(i * 2.4 + 0.3) * d, Math.sin(i * 1.7) * d * 0.34, Math.sin(i * 2.4 + 0.3) * d),
+        radius: name === "Antares" || name === "Deneb" ? 56 : 32,
+        colorHex: warm ? 0xffa86a : 0xd4e8ff, colorCss: warm ? '#ffa86a' : '#d4e8ff',
+        spec: name === "Antares" ? "M1.5Iab Red Supergiant" : name === "Fomalhaut" ? "A3V + Dust Belt" : "Named star",
+        dist: ly + " ly (log-scaled)",
+        debrisDisk: name === "Fomalhaut",
+        exoplanets: name === "Fomalhaut" ? [{ name: "Fomalhaut b", r: 4.0, dist: 390, color: 0xc8d4e0, style: "ice", speed: 0.12 }] : undefined,
+        desc: "Stellar destination · distances follow a logarithmic light-year scale."
+      });
     });
+
+    // Procedural smooth texture for exoplanets so no distant world is a flat solid ball.
+    function createExoTexture(style, hex) {
+      const w = 256, h = 128;
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      const col = new THREE.Color(hex);
+      const r0 = Math.round(col.r * 255), g0 = Math.round(col.g * 255), b0 = Math.round(col.b * 255);
+      ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
+      ctx.fillRect(0, 0, w, h);
+      let s = (hex ^ (style.length * 919)) >>> 0;
+      const rn = () => { s = (Math.imul(1664525, s) + 1013904223) >>> 0; return s / 4294967296; };
+      for (let i = 0; i < 180; i++) {
+        const y = rn() * h;
+        const x = rn() * w;
+        const rx = 6 + rn() * 26;
+        const ry = 2 + rn() * (style === 'ocean' ? 9 : 6);
+        if (style === 'ocean' && i % 3 === 0) ctx.fillStyle = 'rgba(72,118,86,0.34)';
+        else if (style === 'lava' && i % 4 === 0) ctx.fillStyle = 'rgba(255,112,32,0.42)';
+        else if (style === 'ice' && i % 3 === 0) ctx.fillStyle = 'rgba(240,248,255,0.32)';
+        else ctx.fillStyle = rn() > 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(18,16,20,0.18)';
+        ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
     const stellarGlows = [];
     FAMOUS_STARS.forEach(function (st) {
       st.isStar = true;
       const starGroup = new THREE.Group();
       starGroup.position.copy(st.pos);
+      const starR = st.radius || 28;
 
-      const coreMaterial = new THREE.MeshBasicMaterial({color:st.colorHex,map:loadTexture('sun.jpg'),toneMapped:false,fog:false});
-      // Solar imagery supplies texture detail; remove its orange tint before
-      // applying each star's spectral color so blue-white stars stay blue-white.
-      coreMaterial.onBeforeCompile = shader => {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-          #ifdef USE_MAP
-            vec4 texel = mapTexelToLinear(texture2D(map,vUv));
-            float detail = dot(texel.rgb,vec3(0.2126,0.7152,0.0722));
-            diffuseColor *= vec4(vec3(0.8+0.2*detail),texel.a);
-          #endif
-        `);
-      };
-      const core = new THREE.Mesh(new THREE.SphereGeometry(22, 24, 24),coreMaterial);
+      // Pure incandescent white-hot core — no resolvable granular surface texture up close.
+      const coreMaterial = new THREE.MeshBasicMaterial({ color: 0xfffef9, toneMapped: false, fog: false });
+      const core = new THREE.Mesh(new THREE.SphereGeometry(starR, 28, 20), coreMaterial);
       starGroup.add(core);
 
-      const glowTex = createGlowTexture(st.colorCss, "rgba(255,255,255,0)");
+      const glowTex = createGlowTexture("rgba(255,253,248,0.96)", st.colorCss);
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: glowTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.7, depthWrite: false, toneMapped: false, fog: false
+        map: glowTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.90, depthWrite: false, toneMapped: false, fog: false
       }));
-      glow.scale.set(200, 200, 1);
+      glow.scale.set(starR * 13.5, starR * 13.5, 1);
       starGroup.add(glow);
-      stellarGlows.push({ group: starGroup, glow: glow });
 
+      const psfTex = createStarPsfTexture(st.colorCss, true);
+      const hotCore = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: psfTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.88, depthWrite: false, toneMapped: false, fog: false
+      }));
+      hotCore.scale.set(starR * 10.0, starR * 10.0, 1);
+      starGroup.add(hotCore);
+
+      const outerBlaze = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: createGlowTexture(st.colorCss, "rgba(255,255,255,0)"),
+        color: st.colorHex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false, fog: false
+      }));
+      outerBlaze.scale.set(starR * 22, starR * 22, 1);
+      starGroup.add(outerBlaze);
+
+      let companionObj = null;
+      if (st.companion) {
+        const compHex = "#" + st.companion.color.toString(16).padStart(6, "0");
+        const compCoreCol = new THREE.Color(st.companion.color).lerp(new THREE.Color(0xffffff), 0.72);
+        const cm = new THREE.Mesh(
+          new THREE.SphereGeometry(st.companion.r, 28, 20),
+          new THREE.MeshBasicMaterial({ color: compCoreCol, toneMapped: false, fog: false })
+        );
+        const cGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: createGlowTexture("rgba(255,253,248,0.96)", compHex),
+          blending: THREE.AdditiveBlending, transparent: true, opacity: 0.90, depthWrite: false, toneMapped: false, fog: false
+        }));
+        cGlow.scale.set(st.companion.r * 13.5, st.companion.r * 13.5, 1);
+        cm.add(cGlow);
+
+        const cHot = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: createStarPsfTexture(compHex, true),
+          blending: THREE.AdditiveBlending, transparent: true, opacity: 0.88, depthWrite: false, toneMapped: false, fog: false
+        }));
+        cHot.scale.set(st.companion.r * 10.0, st.companion.r * 10.0, 1);
+        cm.add(cHot);
+
+        const cBlaze = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: createGlowTexture(compHex, "rgba(255,255,255,0)"),
+          color: st.companion.color, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false, fog: false
+        }));
+        cBlaze.scale.set(st.companion.r * 22, st.companion.r * 22, 1);
+        cm.add(cBlaze);
+
+        starGroup.add(cm);
+        companionObj = { mesh: cm, glow: cGlow, hotCore: cHot, outerBlaze: cBlaze, radius: st.companion.r, dist: st.companion.dist, angle: 0.8 };
+      }
+
+      const exoMeshes = [];
+      if (st.exoplanets) {
+        // Local PointLight so exoplanets show real daysides & night terminators from their host star.
+        const localLight = new THREE.PointLight(st.colorHex, 1.35, 2400, 0);
+        starGroup.add(localLight);
+        st.exoplanets.forEach((p, idx) => {
+          const pts = [];
+          for (let j = 0; j <= 128; j++) pts.push(new THREE.Vector3(Math.cos(j / 128 * Math.PI * 2) * p.dist, 0, Math.sin(j / 128 * Math.PI * 2) * p.dist));
+          starGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x7aa8d8, transparent: true, opacity: 0.25 })));
+          const em = new THREE.Mesh(
+            new THREE.SphereGeometry(p.r, 32, 24),
+            new THREE.MeshStandardMaterial({
+              map: createExoTexture(p.style || "rocky", p.color),
+              roughness: p.style === "ocean" ? 0.58 : 0.88,
+              emissive: p.style === "lava" ? new THREE.Color(0x3a1004) : new THREE.Color(0x000000)
+            })
+          );
+          if (p.atmo) {
+            em.add(new THREE.Mesh(
+              new THREE.SphereGeometry(p.r * 1.07, 24, 18),
+              new THREE.MeshBasicMaterial({ color: p.atmo, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false })
+            ));
+          }
+          starGroup.add(em);
+          exoMeshes.push({ mesh: em, dist: p.dist, angle: idx * 1.85 + 0.4, speed: p.speed || 0.25, cfg: p, star: st });
+        });
+      }
+
+      if (st.debrisDisk) {
+        const dc = 1800, dp = new Float32Array(dc * 3);
+        for (let j = 0; j < dc; j++) {
+          const rr = starR * 5.2 + Math.random() * starR * 5.4;
+          const aa = Math.random() * Math.PI * 2;
+          dp[j * 3] = Math.cos(aa) * rr; dp[j * 3 + 1] = (Math.random() - 0.5) * 6; dp[j * 3 + 2] = Math.sin(aa) * rr;
+        }
+        const dg = new THREE.BufferGeometry(); dg.setAttribute("position", new THREE.BufferAttribute(dp, 3));
+        starGroup.add(new THREE.Points(dg, new THREE.PointsMaterial({ color: st.colorHex, size: 2.2, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false })));
+      }
+
+      stellarGlows.push({ group: starGroup, glow, hotCore, outerBlaze, core, star: st, starR, phase: Math.random() * Math.PI * 2, companionObj, exoMeshes });
       scene.add(starGroup);
     });
 
@@ -444,67 +1219,295 @@
     const earthRadiusInUnits = 6371 * kmToScene;
     PLANET_CONFIGS.slice(1).forEach(planet => { planet.scaleRadius *= earthRadiusInUnits / 2.4; });
 
-    // Illustrative surfaces for moons without a dedicated texture asset.
+    // Illustrative seamless 3D-noise surfaces for moons without a dedicated texture asset.
     function moonSurface(cfg) {
-      const palettes = { Io:['#c4a35a','#80613a'], Europa:['#c5b9a0','#897d70'], Titan:['#ba8750','#936439'], Enceladus:['#d3d8d5','#a8babd'], Triton:['#b7a99d','#8d7970'], Phobos:['#75665d','#493e3a'], Deimos:['#88786a','#584a43'] };
-      const colors = palettes[cfg.name] || ['#99958d','#67635e'];
-      const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256;
+      const palettes = {
+        Io: ['#d9b85c', '#8a5528', '#efe092'],
+        Europa: ['#d8cbb4', '#8f725c', '#edf2f4'],
+        Ganymede: ['#9e9589', '#615a52', '#c8bfb2'],
+        Callisto: ['#6d665f', '#423d38', '#9a938b'],
+        Titan: ['#c9914c', '#9c6831', '#dfae69'],
+        Enceladus: ['#e4ecee', '#a9bfc7', '#f6fafb'],
+        Rhea: ['#bdbbb5', '#88857f', '#dcdad5'],
+        Iapetus: ['#d8d4cc', '#463932', '#ece8df'],
+        Titania: ['#a99f98', '#706762', '#cbc2bb'],
+        Oberon: ['#8f827c', '#574d48', '#b5a8a1'],
+        Ariel: ['#b7b2ab', '#7c7670', '#d8d4cd'],
+        Umbriel: ['#64605d', '#3e3a38', '#898480'],
+        Miranda: ['#aba59e', '#6f6a64', '#cfcac4'],
+        Triton: ['#c4b3a6', '#8d7569', '#dfd1c5'],
+        Phobos: ['#7b6c63', '#493e39', '#9d8f85'],
+        Deimos: ['#8d7d70', '#584a42', '#afa093']
+      };
+      const pal = palettes[cfg.name] || ['#a29d96', '#69645e', '#c8c3bc'];
+      const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+      const c0 = hexRgb(pal[0]), c1 = hexRgb(pal[1]), c2 = hexRgb(pal[2]);
+
+      const w = 256, h = 128;
+      const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
       const ctx = canvas.getContext('2d');
-      let seed = Array.from(cfg.name).reduce((n,c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
-      const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-      ctx.fillStyle = colors[0]; ctx.fillRect(0, 0, 512, 256);
-      for (let i = 0; i < 650; i++) {
-        const x = random()*512, y = random()*256, r = 1 + random()*14;
-        ctx.globalAlpha = .03 + random()*.16; ctx.fillStyle = colors[1];
-        ctx.beginPath(); ctx.ellipse(x,y,r,r*(.35+random()*.65),0,0,Math.PI*2); ctx.fill();
+      const img = ctx.createImageData(w, h);
+      const data = img.data;
+      let seed = Array.from(cfg.name).reduce((n, c) => (Math.imul(31, n) + c.charCodeAt(0)) >>> 0, 13);
+      const rand = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
+
+      const N = 24;
+      const grid = new Float32Array(N * N * N);
+      for (let i = 0; i < grid.length; i++) grid[i] = rand();
+      const s3 = (ix, iy, iz) => grid[(((iz % N) + N) % N) * N * N + (((iy % N) + N) % N) * N + (((ix % N) + N) % N)];
+      function n3(x, y, z) {
+        const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+        const fx = x - xi, fy = y - yi, fz = z - zi;
+        const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
+        const a = s3(xi, yi, zi) * (1 - ux) + s3(xi + 1, yi, zi) * ux;
+        const b = s3(xi, yi + 1, zi) * (1 - ux) + s3(xi + 1, yi + 1, zi) * ux;
+        const c = s3(xi, yi, zi + 1) * (1 - ux) + s3(xi + 1, yi, zi + 1) * ux;
+        const d = s3(xi, yi + 1, zi + 1) * (1 - ux) + s3(xi + 1, yi + 1, zi + 1) * ux;
+        return (a * (1 - uy) + b * uy) * (1 - uz) + (c * (1 - uy) + d * uy) * uz;
       }
-      ctx.globalAlpha = 1;
-      const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+      const fbm = (x, y, z) => n3(x, y, z) * 0.55 + n3(x * 2.15, y * 2.15, z * 2.15) * 0.3 + n3(x * 4.5, y * 4.5, z * 4.5) * 0.15;
+      const sm = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0 || 1e-6))); return t * t * (3 - 2 * t); };
+
+      for (let y = 0; y < h; y++) {
+        const v = y / h;
+        const phi = v * Math.PI;
+        const sinP = Math.sin(phi), cosP = Math.cos(phi);
+        for (let x = 0; x < w; x++) {
+          const theta = (x / w) * Math.PI * 2;
+          const sx = sinP * Math.cos(theta), sy = cosP, sz = sinP * Math.sin(theta);
+          const f1 = fbm(sx * 2.8 + 3, sy * 2.8 + 3, sz * 2.8 + 3);
+          const f2 = fbm(sx * 6.5 + 8, sy * 6.5 + 8, sz * 6.5 + 8);
+          let t = sm(0.28, 0.72, f1);
+          let hi = sm(0.58, 0.82, f2) * 0.45;
+          if (cfg.name === 'Iapetus') {
+            // Iconic leading-hemisphere dark Cassini Regio vs bright trailing ice.
+            const dark = sm(-0.18, 0.28, sx + (f1 - 0.5) * 0.42);
+            t = 1.0 - dark;
+          } else if (cfg.name === 'Europa' || cfg.name === 'Enceladus') {
+            // Fine bright icy ridges / lineae crossing smooth plains.
+            const ridge = 1.0 - sm(0.0, 0.14, Math.abs(Math.sin(sx * 9.0 + sy * 7.0 + f1 * 6.0)));
+            hi = Math.max(hi, ridge * 0.5);
+          } else if (cfg.name === 'Titan') {
+            // Soft latitudinal haze bands.
+            t = 0.42 + 0.28 * Math.sin(sy * 5.0) + (f1 - 0.5) * 0.25;
+            hi *= 0.25;
+          }
+          const r = c1[0] * (1 - t) + c0[0] * t;
+          const g = c1[1] * (1 - t) + c0[1] * t;
+          const b = c1[2] * (1 - t) + c0[2] * t;
+          const idx = (y * w + x) * 4;
+          data[idx] = Math.max(0, Math.min(255, Math.round(r * (1 - hi) + c2[0] * hi)));
+          data[idx + 1] = Math.max(0, Math.min(255, Math.round(g * (1 - hi) + c2[1] * hi)));
+          data[idx + 2] = Math.max(0, Math.min(255, Math.round(b * (1 - hi) + c2[2] * hi)));
+          data[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.encoding = THREE.sRGBEncoding;
       return texture;
     }
+
+    // Smooth seamless equirectangular procedural textures for dwarf planets (replaces moon.jpg reuse).
+    function createDwarfTexture(id) {
+      const w = 512, h = 256;
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      const img = ctx.createImageData(w, h);
+      const data = img.data;
+      let seed = Array.from(id).reduce((n, ch) => (Math.imul(31, n) + ch.charCodeAt(0)) >>> 0, 17);
+      const rand = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
+
+      // Small tileable 3D hash-noise grid for seamless sphere mapping (zero seam, zero stamped ovals).
+      const N = 32;
+      const grid = new Float32Array(N * N * N);
+      for (let i = 0; i < grid.length; i++) grid[i] = rand();
+      const s3 = (ix, iy, iz) => grid[(((iz % N) + N) % N) * N * N + (((iy % N) + N) % N) * N + (((ix % N) + N) % N)];
+      function n3(x, y, z) {
+        const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+        const fx = x - xi, fy = y - yi, fz = z - zi;
+        const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
+        const a = s3(xi, yi, zi) * (1 - ux) + s3(xi + 1, yi, zi) * ux;
+        const b = s3(xi, yi + 1, zi) * (1 - ux) + s3(xi + 1, yi + 1, zi) * ux;
+        const c0 = s3(xi, yi, zi + 1) * (1 - ux) + s3(xi + 1, yi, zi + 1) * ux;
+        const d = s3(xi, yi + 1, zi + 1) * (1 - ux) + s3(xi + 1, yi + 1, zi + 1) * ux;
+        return (a * (1 - uy) + b * uy) * (1 - uz) + (c0 * (1 - uy) + d * uy) * uz;
+      }
+      function fbm(x, y, z) {
+        return n3(x, y, z) * 0.5 + n3(x * 2.1, y * 2.1, z * 2.1) * 0.25 + n3(x * 4.3, y * 4.3, z * 4.3) * 0.125 + n3(x * 8.7, y * 8.7, z * 8.7) * 0.0625;
+      }
+      const sm = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0 || 1e-6))); return t * t * (3 - 2 * t); };
+
+      for (let y = 0; y < h; y++) {
+        const v = y / h;
+        const phi = v * Math.PI;
+        const sinP = Math.sin(phi), cosP = Math.cos(phi);
+        for (let x = 0; x < w; x++) {
+          const u = x / w;
+          const theta = u * Math.PI * 2;
+          const sx = sinP * Math.cos(theta), sy = cosP, sz = sinP * Math.sin(theta);
+          const f1 = fbm(sx * 2.4 + 4, sy * 2.4 + 4, sz * 2.4 + 4);
+          const f2 = fbm(sx * 5.2 + 9, sy * 5.2 + 9, sz * 5.2 + 9);
+          let r = 150, g = 146, b = 140;
+
+          if (id === 'pluto') {
+            const cthulhu = Math.exp(-Math.pow((v - 0.54) / 0.18, 2)) * sm(0.32, 0.58, f1) * sm(0.12, 0.28, Math.abs(u - 0.52));
+            const north = sm(0.3, 0.05, v) * (0.5 + 0.5 * f2);
+            r = 178 + (f1 - 0.45) * 78 + (f2 - 0.45) * 34;
+            g = 142 + (f1 - 0.45) * 62 + (f2 - 0.45) * 26;
+            b = 114 + (f1 - 0.45) * 48 + (f2 - 0.45) * 20;
+            r = r * (1 - cthulhu * 0.72) + 74 * cthulhu * 0.72;
+            g = g * (1 - cthulhu * 0.78) + 34 * cthulhu * 0.78;
+            b = b * (1 - cthulhu * 0.84) + 24 * cthulhu * 0.84;
+            r = r * (1 - north * 0.36) + 132 * north * 0.36;
+            g = g * (1 - north * 0.42) + 84 * north * 0.42;
+            b = b * (1 - north * 0.48) + 56 * north * 0.48;
+            // Tombaugh Regio heart (nitrogen-ice plains)
+            const hx = (u - 0.52) * 6.0, hy = (v - 0.48) * 3.8;
+            const heartD = Math.min(Math.hypot((hx + 0.22) * 1.1, hy + 0.08), Math.hypot((hx - 0.22) * 1.2, hy + 0.06), Math.hypot(hx * 1.1, hy - 0.22)) + (f2 - 0.45) * 0.1;
+            const heart = 1 - sm(0.3, 0.44, heartD);
+            r = r * (1 - heart) + (236 + (f2 - 0.45) * 24) * heart;
+            g = g * (1 - heart) + (226 + (f2 - 0.45) * 20) * heart;
+            b = b * (1 - heart) + (212 + (f2 - 0.45) * 16) * heart;
+          } else if (id === 'charon') {
+            const cap = sm(0.28, 0.04, v) * (0.6 + 0.4 * f1);
+            r = 136 + (f1 - 0.45) * 58 + (f2 - 0.45) * 24;
+            g = 132 + (f1 - 0.45) * 54 + (f2 - 0.45) * 22;
+            b = 128 + (f1 - 0.45) * 52 + (f2 - 0.45) * 20;
+            r = r * (1 - cap * 0.55) + 124 * cap * 0.55;
+            g = g * (1 - cap * 0.72) + 56 * cap * 0.72;
+            b = b * (1 - cap * 0.78) + 40 * cap * 0.78;
+          } else if (id === 'ceres') {
+            const k = 104 + (f1 - 0.45) * 56 + (f2 - 0.45) * 26;
+            r = k + 2; g = k; b = k - 2;
+          } else if (id === 'haumea') {
+            const spot = Math.exp(-(Math.pow((u - 0.36) / 0.1, 2) + Math.pow((v - 0.48) / 0.13, 2)));
+            const k = 208 + (f1 - 0.45) * 34;
+            r = k * (1 - spot * 0.45) + 148 * spot * 0.45;
+            g = k * (1 - spot * 0.6) + 84 * spot * 0.6;
+            b = (k + 4) * (1 - spot * 0.66) + 68 * spot * 0.66;
+          } else if (id === 'makemake') {
+            const frost = sm(0.54, 0.72, f2);
+            r = 172 + (f1 - 0.45) * 58 + frost * 48;
+            g = 108 + (f1 - 0.45) * 44 + frost * 78;
+            b = 80 + (f1 - 0.45) * 34 + frost * 92;
+          } else {
+            const k = 216 + (f1 - 0.45) * 38 + (f2 - 0.45) * 16;
+            r = k + 2; g = k; b = k - 2;
+          }
+
+          const idx = (y * w + x) * 4;
+          data[idx] = Math.max(0, Math.min(255, Math.round(r)));
+          data[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
+          data[idx + 2] = Math.max(0, Math.min(255, Math.round(b)));
+          data[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      if (id === 'ceres') {
+        [[0.55, 0.42, 12], [0.58, 0.44, 5]].forEach(([ux, vy, rad]) => {
+          const gr = ctx.createRadialGradient(ux * w, vy * h, 0, ux * w, vy * h, rad);
+          gr.addColorStop(0, 'rgba(255,255,255,0.96)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(ux * w, vy * h, rad, 0, Math.PI * 2); ctx.fill();
+        });
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    // Add all 5 dwarf planets to PLANET_CONFIGS so they orbit, rotate, scale, and render properly.
+    [
+      {
+        id: "ceres", name: "Ceres", symbol: "⚳", type: "Dwarf Planet (Asteroid Belt)",
+        scaleRadius: 469.7 * kmToScene, compactRadius: 3.8, radius: 469.7 * kmToScene,
+        realDist: 484.4, compactDist: 292, dist: 484.4, speed: 0.60, realSpeed: 0.217,
+        tiltDeg: 4.0, spinRate: 2.2, procTex: "ceres",
+        stats: { "Distance from Sun": "2.768 AU", "Equatorial Radius": "469.7 km", "Volume vs Earth": "0.0004× Earth", "Orbital Period": "4.6 Earth Years", "Orbital Velocity": "17.90 km/s", "Mean Temp": "-105 °C" },
+        moons: []
+      },
+      {
+        id: "pluto", name: "Pluto", symbol: "♇", type: "Dwarf Planet (Kuiper Belt Binary)",
+        scaleRadius: 1188.3 * kmToScene, compactRadius: 5.8, radius: 1188.3 * kmToScene,
+        realDist: 6909.0, compactDist: 755, dist: 6909.0, speed: 0.13, realSpeed: 0.0040,
+        tiltDeg: 122.5, spinRate: -0.18, procTex: "pluto",
+        stats: { "Distance from Sun": "39.48 AU (5.9B km)", "Equatorial Radius": "1,188.3 km", "Volume vs Earth": "0.0065× Earth", "Orbital Period": "247.9 Earth Years", "Orbital Velocity": "4.67 km/s", "Axial Tilt": "122.5° (Retrograde)", "Mean Temp": "-229 °C" },
+        moons: [{ id: "charon", name: "Charon", scaleRadius: 606 * kmToScene, compactRadius: 606 * kmToScene * 2.2, radiusKm: 606, dist: 19591 * kmToScene, speed: 0.28, procTex: "charon" }]
+      },
+      {
+        id: "haumea", name: "Haumea", symbol: "Ha", type: "Dwarf Planet (Triaxial Ringed)",
+        scaleRadius: 816 * kmToScene, compactRadius: 4.6, radius: 816 * kmToScene, triaxial: [1.38, 1.07, 0.68], hasHaumeaRing: true,
+        realDist: 7556.0, compactDist: 815, dist: 7556.0, speed: 0.115, realSpeed: 0.0035,
+        tiltDeg: 28.0, spinRate: 3.1, procTex: "haumea",
+        stats: { "Distance from Sun": "43.18 AU", "Equatorial Radius": "816 km (Egg-shaped)", "Volume vs Earth": "0.002× Earth", "Orbital Period": "283.8 Earth Years", "Rotation": "3.92 Hours", "Mean Temp": "-241 °C" },
+        moons: []
+      },
+      {
+        id: "makemake", name: "Makemake", symbol: "Mk", type: "Dwarf Planet (Kuiper Belt)",
+        scaleRadius: 715 * kmToScene, compactRadius: 4.4, radius: 715 * kmToScene,
+        realDist: 8013.0, compactDist: 870, dist: 8013.0, speed: 0.105, realSpeed: 0.0032,
+        tiltDeg: 29.0, spinRate: 0.9, procTex: "makemake",
+        stats: { "Distance from Sun": "45.79 AU", "Equatorial Radius": "715 km", "Volume vs Earth": "0.0014× Earth", "Orbital Period": "309.9 Earth Years", "Orbital Velocity": "4.42 km/s", "Mean Temp": "-243 °C" },
+        moons: []
+      },
+      {
+        id: "eris", name: "Eris", symbol: "Er", type: "Dwarf Planet (Scattered Disk)",
+        scaleRadius: 1163 * kmToScene, compactRadius: 5.4, radius: 1163 * kmToScene,
+        realDist: 11842.0, compactDist: 935, dist: 11842.0, speed: 0.085, realSpeed: 0.0018,
+        tiltDeg: 78.0, spinRate: 0.85, procTex: "eris",
+        stats: { "Distance from Sun": "67.67 AU", "Equatorial Radius": "1,163 km", "Volume vs Earth": "0.006× Earth", "Orbital Period": "558.0 Earth Years", "Orbital Velocity": "3.43 km/s", "Mean Temp": "-243 °C" },
+        moons: []
+      }
+    ].forEach((dp) => {
+      PLANET_CONFIGS.push(dp);
+    });
+    // Real axial tilts & relative spin speeds for original planets
+    const PLANET_SPIN = {
+      mercury: [0.03, 0.06], venus: [177.4, -0.04], earth: [23.4, 0.85], mars: [25.2, 0.82],
+      jupiter: [3.1, 1.9], saturn: [26.7, 1.75], uranus: [97.8, -1.2], neptune: [28.3, 1.25],
+    };
+    PLANET_CONFIGS.forEach((p) => {
+      if (PLANET_SPIN[p.id]) { p.tiltDeg = PLANET_SPIN[p.id][0]; p.spinRate = PLANET_SPIN[p.id][1]; }
+    });
 
     // --- 6. SUN & BLINDING PHOTOMETRIC ENGINE ---
     const sunCfg = PLANET_CONFIGS[0];
     const sunGroup = new THREE.Group();
     sunGroup.position.set(0, 0, 0);
 
-    const solarTexture = loadTexture('sun.jpg');
-    solarTexture.encoding = THREE.sRGBEncoding;
-    const sunMeshMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: solarTexture, toneMapped: false, fog: false });
+    // Pure incandescent white-hot solar core — no resolvable granular surface texture up close.
+    const sunMeshMat = new THREE.MeshBasicMaterial({ color: 0xfffef8, toneMapped: false, fog: false });
     const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(sunCfg.scaleRadius, 48, 48), sunMeshMat);
-    sunMeshMat.onBeforeCompile = shader => {
-      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>', `
-        #ifdef USE_MAP
-          vec4 texel=mapTexelToLinear(texture2D(map,vUv));
-          float detail=dot(texel.rgb,vec3(0.2126,0.7152,0.0722));
-          diffuseColor*=vec4(vec3(0.94+0.06*detail),texel.a);
-        #endif
-      `);
-    };
     sunGroup.add(sunMesh);
 
-    const sunGlowTex = createGlowTexture("rgba(255,255,255,1.0)", "rgba(255,255,255,0)");
+    const sunGlowTex = createGlowTexture("rgba(255,253,246,1.0)", "rgba(255,224,158,0.85)");
     const sunCoreGlare = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: sunGlowTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false, fog: false
+      map: sunGlowTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.96, depthWrite: false, toneMapped: false, fog: false
     }));
-    sunCoreGlare.scale.set(sunCfg.scaleRadius * 2.2, sunCfg.scaleRadius * 2.2, 1);
+    sunCoreGlare.scale.set(sunCfg.scaleRadius * 8.5, sunCfg.scaleRadius * 8.5, 1);
     sunGroup.add(sunCoreGlare);
 
-    const sunOuterGlowTex = createGlowTexture("rgba(255,255,255,0.85)", "rgba(255,255,255,0)");
+    const sunOuterGlowTex = createGlowTexture("rgba(255,232,180,0.75)", "rgba(255,168,78,0.0)");
     const sunOuterCorona = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: sunOuterGlowTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.65, depthWrite: false, toneMapped: false, fog: false
+      map: sunOuterGlowTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false, fog: false
     }));
-    sunOuterCorona.scale.set(sunCfg.scaleRadius * 4.8, sunCfg.scaleRadius * 4.8, 1);
+    sunOuterCorona.scale.set(sunCfg.scaleRadius * 19, sunCfg.scaleRadius * 19, 1);
     sunGroup.add(sunOuterCorona);
+
+    const sunCrossGlare = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: createStarPsfTexture("#fff0cc", true), blending: THREE.AdditiveBlending, transparent: true, opacity: 0.84, depthWrite: false, toneMapped: false, fog: false
+    }));
+    sunCrossGlare.scale.set(sunCfg.scaleRadius * 13, sunCfg.scaleRadius * 13, 1);
+    sunGroup.add(sunCrossGlare);
 
 
     scene.add(sunGroup);
 
-    const sunLight = new THREE.PointLight(0xffffff, 2.0, 0, 0);
+    const sunLight = new THREE.PointLight(0xfffaf0, 1.18, 0, 0);
     sunLight.position.set(0, 0, 0);
     scene.add(sunLight);
 
-    const ambientLight = new THREE.AmbientLight(0x0f172a, 0.42);
+    const ambientLight = new THREE.AmbientLight(0x1b2230, 0.14);
     scene.add(ambientLight);
 
     // --- 7. PLANETARY MESHES & SCALABLE ORBIT TRACKS ---
@@ -539,31 +1542,37 @@
 
       const planetGroup = new THREE.Group();
       const bodyGroup = new THREE.Group(); // Subgroup that scales with object size mode
+      const tiltGroup = new THREE.Group();
+      tiltGroup.rotation.z = ((cfg.tiltDeg || 0) * Math.PI) / 180;
+      bodyGroup.add(tiltGroup);
 
-      const pTex = loadTexture(cfg.texFile);
+      const pTex = cfg.procTex ? createDwarfTexture(cfg.procTex) : loadTexture(cfg.texFile);
       const pMat = new THREE.MeshStandardMaterial({
         map: pTex,
-        roughness: cfg.id === "earth" ? 0.7 : 0.95,
+        roughness: cfg.id === "earth" ? 0.72 : 0.92,
         metalness: 0
       });
-      const pMesh = new THREE.Mesh(new THREE.SphereGeometry(cfg.scaleRadius, 40, 40), pMat);
-      bodyGroup.add(pMesh);
+      const pGeo = new THREE.SphereGeometry(cfg.scaleRadius, 48, 36);
+      if (cfg.triaxial) pGeo.scale(cfg.triaxial[0], cfg.triaxial[1], cfg.triaxial[2]);
+      const pMesh = new THREE.Mesh(pGeo, pMat);
+      tiltGroup.add(pMesh);
 
       let earthClouds = null;
       if (cfg.id === "earth") {
         const cTex = loadTexture(cfg.cloudsFile);
         cTex.encoding = THREE.LinearEncoding; // Grayscale cloud coverage, not surface color.
         const cMat = new THREE.MeshStandardMaterial({
-          alphaMap: cTex, color: 0xffffff, transparent: true, opacity: 0.8,
+          alphaMap: cTex, color: 0xffffff, transparent: true, opacity: 0.55,
           roughness: 1, metalness: 0, depthWrite: false
         });
         earthClouds = new THREE.Mesh(new THREE.SphereGeometry(cfg.scaleRadius * 1.018, 40, 40), cMat);
-        bodyGroup.add(earthClouds);
+        tiltGroup.add(earthClouds);
       }
 
       let ringsMesh = null;
+      let saturnRingUniforms = null;
       if (cfg.hasRings) {
-        const rGeo = new THREE.RingGeometry(cfg.scaleRadius * 1.25, cfg.scaleRadius * 2.35, 64);
+        const rGeo = new THREE.RingGeometry(cfg.scaleRadius * 1.25, cfg.scaleRadius * 2.35, 128);
         const pos = rGeo.attributes.position;
         const uvs = rGeo.attributes.uv;
         for (let i = 0; i < pos.count; i++) {
@@ -574,12 +1583,63 @@
           uvs.setXY(i, u, 0.5);
         }
         const rTex = loadTexture("saturn_rings.png");
-        const rMat = new THREE.MeshStandardMaterial({
-          map: rTex, side: THREE.DoubleSide, transparent: true, opacity: 0.88, roughness: 0.8
+        saturnRingUniforms = {
+          uMap: { value: rTex },
+          uColor: { value: new THREE.Color(0xf4e4c4) },
+          uPlanetPos: { value: new THREE.Vector3() },
+          uPlanetRadius: { value: cfg.scaleRadius }
+        };
+        const rMat = new THREE.ShaderMaterial({
+          uniforms: saturnRingUniforms,
+          vertexShader: `
+            varying vec2 vUv;
+            varying vec3 vWorldPos;
+            void main() {
+              vUv = uv;
+              vec4 wp = modelMatrix * vec4(position, 1.0);
+              vWorldPos = wp.xyz;
+              gl_Position = projectionMatrix * viewMatrix * wp;
+            }
+          `,
+          fragmentShader: `
+            precision highp float;
+            varying vec2 vUv;
+            varying vec3 vWorldPos;
+            uniform sampler2D uMap;
+            uniform vec3 uColor;
+            uniform vec3 uPlanetPos;
+            uniform float uPlanetRadius;
+            void main() {
+              vec4 tex = texture2D(uMap, vUv);
+              if (tex.a < 0.02) discard;
+              // Analytical cylindrical planet shadow cast by the Sun at (0,0,0).
+              vec3 toSun = normalize(-vWorldPos);
+              vec3 oc = vWorldPos - uPlanetPos;
+              float t = dot(-oc, toSun);
+              float shadow = 1.0;
+              if (t > 0.0) {
+                float d = length(oc + toSun * t);
+                shadow = smoothstep(uPlanetRadius * 0.94, uPlanetRadius * 1.04, d);
+              }
+              float lit = 0.09 + 0.91 * shadow;
+              gl_FragColor = vec4(tex.rgb * uColor * lit, tex.a * 0.90);
+            }
+          `,
+          side: THREE.DoubleSide,
+          transparent: true,
+          depthWrite: false
         });
         ringsMesh = new THREE.Mesh(rGeo, rMat);
-        ringsMesh.rotation.x = Math.PI / 2 + 0.42;
-        bodyGroup.add(ringsMesh);
+        ringsMesh.rotation.x = Math.PI / 2;
+        tiltGroup.add(ringsMesh);
+      } else if (cfg.hasHaumeaRing) {
+        const hrGeo = new THREE.RingGeometry(cfg.scaleRadius * 1.65, cfg.scaleRadius * 1.98, 64);
+        ringsMesh = new THREE.Mesh(
+          hrGeo,
+          new THREE.MeshBasicMaterial({ color: 0xdce4ea, side: THREE.DoubleSide, transparent: true, opacity: 0.34, depthWrite: false })
+        );
+        ringsMesh.rotation.x = Math.PI / 2;
+        tiltGroup.add(ringsMesh);
       }
 
       planetGroup.add(bodyGroup);
@@ -602,10 +1662,14 @@
         }
         const mMesh = new THREE.Mesh(
           geometry,
-          new THREE.MeshStandardMaterial({ map: mCfg.texFile ? loadTexture(mCfg.texFile) : moonSurface(mCfg), roughness: 0.9 })
+          new THREE.MeshStandardMaterial({ map: mCfg.procTex ? createDwarfTexture(mCfg.procTex) : mCfg.texFile ? loadTexture(mCfg.texFile) : moonSurface(mCfg), roughness: 0.9 })
         );
+        const mOrbit = createUnitOrbitTrack();
+        mOrbit.material = new THREE.LineBasicMaterial({ color: 0x6ea8d8, transparent: true, opacity: 0.24 });
+        mOrbit.visible = false;
+        planetGroup.add(mOrbit);
         planetGroup.add(mMesh);
-        moonMeshes.push({ config: mCfg, mesh: mMesh, angle: Math.random() * Math.PI * 2 });
+        moonMeshes.push({ config: mCfg, mesh: mMesh, orbitLine: mOrbit, angle: Math.random() * Math.PI * 2 });
       });
 
       scene.add(planetGroup);
@@ -617,6 +1681,7 @@
         mesh: pMesh,
         earthClouds: earthClouds,
         ringsMesh: ringsMesh,
+        saturnRingUniforms: saturnRingUniforms,
         moonMeshes: moonMeshes,
         angle: Math.random() * Math.PI * 2,
         orbitLine: orbitLine,
@@ -628,133 +1693,762 @@
       });
     }
 
-    // --- 8. SUB-PIXEL DEBRIS: REAL-SCALE ASTEROID & KUIPER BELTS ---
-    const astCount = 700;
-    const astGeo = new THREE.BufferGeometry();
-    const astPositions = new Float32Array(astCount * 3);
-    const astColors = new Float32Array(astCount * 3);
-
-    for (let i = 0; i < astCount; i++) {
-      const dist = 385 + Math.random() * 175;
-      const angle = Math.random() * Math.PI * 2;
-      const yOffset = (Math.random() - 0.5) * 16;
-
-      astPositions[i * 3] = Math.cos(angle) * dist;
-      astPositions[i * 3 + 1] = yOffset;
-      astPositions[i * 3 + 2] = Math.sin(angle) * dist;
-
-      const lum = 0.4 + Math.random() * 0.35;
-      astColors[i * 3] = lum;
-      astColors[i * 3 + 1] = lum * 0.96;
-      astColors[i * 3 + 2] = lum * 0.92;
-    }
-    astGeo.setAttribute("position", new THREE.BufferAttribute(astPositions, 3));
-    astGeo.setAttribute("color", new THREE.BufferAttribute(astColors, 3));
-    const astMat = new THREE.PointsMaterial({
-      size: 0.5, vertexColors: true, transparent: true, opacity: 0.10, depthWrite: false
-    });
-    const astPoints = new THREE.Points(astGeo, astMat);
-    scene.add(astPoints);
-
-    const kbCount = 3500;
-    const kbGeo = new THREE.BufferGeometry();
-    const kbPositions = new Float32Array(kbCount * 3);
-    const kbColors = new Float32Array(kbCount * 3);
-
-    for (let i = 0; i < kbCount; i++) {
-      const dist = 5250 + Math.random() * 3500;
-      const angle = Math.random() * Math.PI * 2;
-      const yOffset = (Math.random() - 0.5) * 90;
-
-      kbPositions[i * 3] = Math.cos(angle) * dist;
-      kbPositions[i * 3 + 1] = yOffset;
-      kbPositions[i * 3 + 2] = Math.sin(angle) * dist;
-
-      kbColors[i * 3] = 0.55;
-      kbColors[i * 3 + 1] = 0.72;
-      kbColors[i * 3 + 2] = 0.95;
-    }
-    kbGeo.setAttribute("position", new THREE.BufferAttribute(kbPositions, 3));
-    kbGeo.setAttribute("color", new THREE.BufferAttribute(kbColors, 3));
-    const kbMat = new THREE.PointsMaterial({
-      size: 0.5, vertexColors: true, transparent: true, opacity: 0.07, depthWrite: false
-    });
-    const kbPoints = new THREE.Points(kbGeo, kbMat);
-    scene.add(kbPoints);
-
-    let currentAstScale = 1.0;
-    let astTargetScale = 1.0;
-    let currentKbScale = 1.0;
-    let kbTargetScale = 1.0;
-
-    // --- 9. HALLEY'S COMET (1P/HALLEY) ---
+    // --- 8. KEPLERIAN HELPERS, ASTEROID BELT, JUPYTER TROJANS & KUIPER BELT ---
     const softParticleTex = createSoftParticleTexture();
-    const cometGroup = new THREE.Group();
-    const cometNucleus = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.4, 1),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.98 })
-    );
-    cometGroup.add(cometNucleus);
+    const DEG2RAD = Math.PI / 180;
 
-    const comaTex = createGlowTexture("rgba(186,230,253,0.7)", "rgba(56,189,248,0)");
-    const comaSprite = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: comaTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.6, depthWrite: false
-    }));
-    comaSprite.scale.set(3.0, 3.0, 1);
-    cometGroup.add(comaSprite);
-
-    const ionCount = 350;
-    const ionPositions = new Float32Array(ionCount * 3);
-    for (let i = 0; i < ionCount; i++) {
-      const z = (i / ionCount) * 45;
-      const spread = (z / 45) * 1.8;
-      ionPositions[i * 3] = (Math.random() - 0.5) * spread;
-      ionPositions[i * 3 + 1] = (Math.random() - 0.5) * spread;
-      ionPositions[i * 3 + 2] = z;
+    // Solve Kepler's equation M = E - e sin(E) via Newton-Raphson.
+    function solveKepler(meanAnomaly, e) {
+      let E = e > 0.8 ? Math.PI : meanAnomaly;
+      if (e <= 0.8) E = meanAnomaly + e * Math.sin(meanAnomaly);
+      for (let i = 0; i < 12; i++) {
+        const f = E - e * Math.sin(E) - meanAnomaly;
+        const fp = 1 - e * Math.cos(E);
+        const step = f / Math.max(1e-7, fp);
+        E -= Math.max(-1.0, Math.min(1.0, step));
+      }
+      return E;
     }
-    const ionGeo = new THREE.BufferGeometry();
-    ionGeo.setAttribute("position", new THREE.BufferAttribute(ionPositions, 3));
-    const ionPoints = new THREE.Points(ionGeo, new THREE.PointsMaterial({
-      map: softParticleTex, size: 2.2, color: 0x38bdf8, transparent: true, opacity: 0.45,
-      blending: THREE.AdditiveBlending, depthWrite: false
-    }));
-    cometGroup.add(ionPoints);
 
-    const dustCount = 300;
-    const dustPositions = new Float32Array(dustCount * 3);
-    for (let i = 0; i < dustCount; i++) {
-      const frac = i / dustCount;
-      const z = frac * 38;
-      const curveX = Math.pow(frac, 1.6) * 7.5;
-      dustPositions[i * 3] = curveX + (Math.random() - 0.5) * (frac * 3.2);
-      dustPositions[i * 3 + 1] = (Math.random() - 0.5) * (frac * 2.8);
-      dustPositions[i * 3 + 2] = z;
+    function makeOrbitFrame(ascNodeDeg, incDeg, argPeriDeg) {
+      const qAsc = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ascNodeDeg * DEG2RAD);
+      const qInc = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), incDeg * DEG2RAD);
+      const qArg = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), argPeriDeg * DEG2RAD);
+      return qAsc.multiply(qInc).multiply(qArg);
     }
-    const dustGeo = new THREE.BufferGeometry();
-    dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPositions, 3));
-    const dustPoints = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-      map: softParticleTex, size: 2.4, color: 0xfef08a, transparent: true, opacity: 0.35,
-      blending: THREE.AdditiveBlending, depthWrite: false
-    }));
-    cometGroup.add(dustPoints);
 
-    scene.add(cometGroup);
-
-    let currentCometA = 3121.0;
-    let cometTargetA = 3121.0;
-
-    const cometOrbitPts = [];
-    for (let i = 0; i <= 240; i++) {
-      const nu = (i / 240) * Math.PI * 2;
-      const r = (1 - 0.967 * 0.967) / (1 + 0.967 * Math.cos(nu));
-      cometOrbitPts.push(new THREE.Vector3(Math.cos(nu) * r, Math.sin(nu) * 0.005, Math.sin(nu) * r));
+    function sampleKeplerWorld(a, e, nu, frameQuat, out) {
+      const r = (a * (1 - e * e)) / (1 + e * Math.cos(nu));
+      out.set(Math.cos(nu) * r, 0, Math.sin(nu) * r).applyQuaternion(frameQuat);
+      return r;
     }
-    const cometOrbitLine = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(cometOrbitPts),
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.30 })
-    );
-    cometOrbitLine.scale.set(currentCometA, 1, currentCometA);
-    orbitLinesGroup.add(cometOrbitLine);
+
+    function sampleKeplerTangentWorld(e, nu, frameQuat, out) {
+      return out.set(-Math.sin(nu), 0, e + Math.cos(nu)).applyQuaternion(frameQuat).normalize();
+    }
+
+    function updateKeplerOrbitLine(line, a, e, frameQuat, segments) {
+      // Sample uniformly in eccentric anomaly E so high-eccentricity comet
+      // perihelia and aphelia stay smoothly curved instead of forming sharp kinks.
+      const posAttr = line.geometry.attributes.position;
+      const b = a * Math.sqrt(Math.max(0, 1 - e * e));
+      const tmp = new THREE.Vector3();
+      for (let i = 0; i <= segments; i++) {
+        const E = (i / segments) * Math.PI * 2;
+        tmp.set(a * (Math.cos(E) - e), 0, b * Math.sin(E)).applyQuaternion(frameQuat);
+        posAttr.setXYZ(i, tmp.x, tmp.y, tmp.z);
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    function createKeplerOrbitLine(colorHex, opacity, segments) {
+      const pts = new Float32Array((segments + 1) * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pts, 3));
+      const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: opacity });
+      const line = new THREE.Line(geo, mat);
+      line.frustumCulled = false;
+      return line;
+    }
+
+    function seededRand(seed) {
+      let s = seed % 2147483647;
+      if (s <= 0) s += 2147483646;
+      return function () {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+      };
+    }
+
+    function weldSmoothNormals(geo) {
+      geo.computeVertexNormals();
+      const pos = geo.attributes.position;
+      const norm = geo.attributes.normal;
+      const sums = new Map();
+      for (let i = 0; i < pos.count; i++) {
+        const k = `${Math.round(pos.getX(i) * 500)},${Math.round(pos.getY(i) * 500)},${Math.round(pos.getZ(i) * 500)}`;
+        let s = sums.get(k);
+        if (!s) { s = [0, 0, 0]; sums.set(k, s); }
+        s[0] += norm.getX(i);
+        s[1] += norm.getY(i);
+        s[2] += norm.getZ(i);
+      }
+      for (let i = 0; i < pos.count; i++) {
+        const k = `${Math.round(pos.getX(i) * 500)},${Math.round(pos.getY(i) * 500)},${Math.round(pos.getZ(i) * 500)}`;
+        const s = sums.get(k);
+        const l = Math.hypot(s[0], s[1], s[2]) || 1;
+        norm.setXYZ(i, s[0] / l, s[1] / l, s[2] / l);
+      }
+      norm.needsUpdate = true;
+    }
+
+    function createRegolithTextures(baseHex, seed, isIcy) {
+      const w = 256, h = 128;
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const ctx = c.getContext("2d");
+      const b = document.createElement("canvas");
+      b.width = w; b.height = h;
+      const bctx = b.getContext("2d");
+
+      const baseCol = new THREE.Color(baseHex);
+      const r0 = Math.round(baseCol.r * 255);
+      const g0 = Math.round(baseCol.g * 255);
+      const b0 = Math.round(baseCol.b * 255);
+      ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
+      ctx.fillRect(0, 0, w, h);
+      bctx.fillStyle = "rgb(128,128,128)";
+      bctx.fillRect(0, 0, w, h);
+
+      const rand = seededRand(seed + 313);
+      // Soft mineral albedo mottling
+      for (let i = 0; i < 140; i++) {
+        const cx = rand() * w, cy = rand() * h, rad = 4 + rand() * 20;
+        const delta = (rand() - 0.5) * (isIcy ? 46 : 38);
+        const rr = Math.max(0, Math.min(255, Math.round(r0 + delta)));
+        const gg = Math.max(0, Math.min(255, Math.round(g0 + delta * 0.96)));
+        const bb = Math.max(0, Math.min(255, Math.round(b0 + delta * (isIcy ? 1.08 : 0.9))));
+        const grd = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+        grd.addColorStop(0, `rgba(${rr},${gg},${bb},0.35)`);
+        grd.addColorStop(1, `rgba(${rr},${gg},${bb},0)`);
+        ctx.fillStyle = grd;
+        ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill();
+      }
+      // Subtle impact craters with dark floor and slightly brighter rim (wrapped across u seam).
+      for (let i = 0; i < 75; i++) {
+        const cx = rand() * w, cy = 10 + rand() * (h - 20), rad = 1.5 + Math.pow(rand(), 1.8) * 9.0;
+        for (const ox of [-w, 0, w]) {
+          const x = cx + ox;
+          if (x + rad * 1.4 < 0 || x - rad * 1.4 > w) continue;
+          ctx.fillStyle = "rgba(0,0,0,0.22)";
+          ctx.beginPath(); ctx.arc(x, cy, rad, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = "rgba(255,255,255,0.12)";
+          ctx.lineWidth = Math.max(0.6, rad * 0.14);
+          ctx.beginPath(); ctx.arc(x, cy, rad * 1.05, 0, Math.PI * 2); ctx.stroke();
+
+          const bgrd = bctx.createRadialGradient(x, cy, 0, x, cy, rad * 1.25);
+          bgrd.addColorStop(0, "rgb(55,55,55)");
+          bgrd.addColorStop(0.75, "rgb(100,100,100)");
+          bgrd.addColorStop(0.92, "rgb(195,195,195)");
+          bgrd.addColorStop(1, "rgb(128,128,128)");
+          bctx.fillStyle = bgrd;
+          bctx.beginPath(); bctx.arc(x, cy, rad * 1.25, 0, Math.PI * 2); bctx.fill();
+        }
+      }
+      const map = new THREE.CanvasTexture(c);
+      map.encoding = THREE.sRGBEncoding;
+      const bumpMap = new THREE.CanvasTexture(b);
+      return { map, bumpMap };
+    }
+
+    function createIrregularRockGeometry(radius, detail, seed, shape) {
+      // High-detail named bodies use SphereGeometry for seam-free UVs and clean normals;
+      // belt instances keep lightweight IcosahedronGeometry (no texture map).
+      const geo = detail >= 3
+        ? new THREE.SphereGeometry(radius, 36, 26)
+        : new THREE.IcosahedronGeometry(radius, detail);
+      const pos = geo.attributes.position;
+      const rand = seededRand(seed);
+      const p1 = rand() * 6.28, p2 = rand() * 6.28, p3 = rand() * 6.28;
+      // Deterministic spherical craters for sculpted silhouettes
+      const craters = [];
+      if (detail >= 2) {
+        for (let c = 0; c < 6; c++) {
+          const theta = rand() * Math.PI * 2;
+          const phi = Math.acos(2 * rand() - 1);
+          craters.push({
+            dx: Math.sin(phi) * Math.cos(theta),
+            dy: Math.cos(phi),
+            dz: Math.sin(phi) * Math.sin(theta),
+            r: 0.24 + rand() * 0.22,
+            depth: 0.06 + rand() * 0.07
+          });
+        }
+      }
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const len = Math.hypot(x, y, z) || 1;
+        const nx = x / len, ny = y / len, nz = z / len;
+        let bump = 1.0
+          + 0.12 * Math.sin(nx * 3.7 + p1) * Math.cos(ny * 4.1 + p2)
+          + 0.065 * Math.sin(nz * 7.3 + p3) * Math.cos(nx * 6.1 - ny * 5.2)
+          + 0.03 * Math.sin((nx + ny + nz) * 11.4 + p1);
+        for (let c = 0; c < craters.length; c++) {
+          const cr = craters[c];
+          const d = Math.acos(Math.max(-1, Math.min(1, nx * cr.dx + ny * cr.dy + nz * cr.dz)));
+          if (d < cr.r) {
+            const t = d / cr.r;
+            bump -= cr.depth * (1.0 - t * t);
+          } else if (d < cr.r * 1.25) {
+            const t = (d - cr.r) / (cr.r * 0.25);
+            bump += cr.depth * 0.22 * Math.sin(t * Math.PI);
+          }
+        }
+        if (shape === "bilobed") {
+          const waist = 1.0 - 0.36 * Math.exp(-nx * nx * 12.0);
+          x *= 1.62 * bump;
+          y *= 0.88 * waist * bump;
+          z *= 0.82 * waist * bump;
+        } else if (shape === "peanut") {
+          const waist = 1.0 - 0.42 * Math.exp(-nx * nx * 9.5);
+          x *= 2.05 * bump;
+          y *= 0.72 * waist * bump;
+          z *= 0.68 * waist * bump;
+        } else if (shape === "snowman") {
+          const waist = 1.0 - 0.60 * Math.exp(-nx * nx * 14.0);
+          const lobeScale = nx > 0 ? 0.92 : 1.12;
+          x *= 1.70 * bump;
+          y *= 0.94 * lobeScale * waist * bump;
+          z *= 0.60 * lobeScale * waist * bump;
+        } else if (shape === "diamond") {
+          const ridge = 1.0 + 0.16 * (1.0 - Math.abs(ny)) - 0.14 * ny * ny;
+          x *= 1.08 * ridge * bump;
+          y *= 0.96 * bump;
+          z *= 1.04 * ridge * bump;
+        } else if (shape === "vesta") {
+          // Rheasilvia south-polar impact basin depression.
+          const basin = ny < -0.55 ? 1.0 - 0.22 * Math.min(1, (-ny - 0.55) / 0.45) : 1.0;
+          x *= 1.10 * bump;
+          y *= 0.90 * basin * bump;
+          z *= 1.06 * bump;
+        } else {
+          x *= 1.12 * bump;
+          y *= 0.92 * bump;
+          z *= 0.98 * bump;
+        }
+        pos.setXYZ(i, x, y, z);
+      }
+      if (detail < 3) {
+        const uvs = new Float32Array(pos.count * 2);
+        for (let i = 0; i < pos.count; i++) {
+          const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
+          const l = Math.hypot(px, py, pz) || 1;
+          uvs[i * 2] = 0.5 + Math.atan2(pz / l, px / l) / (2 * Math.PI);
+          uvs[i * 2 + 1] = 0.5 - Math.asin(Math.max(-1, Math.min(1, py / l))) / Math.PI;
+        }
+        geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+      }
+      weldSmoothNormals(geo);
+      return geo;
+    }
+
+    function createInstancedBelt(opts) {
+      const rand = seededRand(opts.seed);
+      const group = new THREE.Group();
+
+      // Dust / distant micro-body layer (constant screen size keeps belt legible in overview).
+      const ptCount = opts.pointCount;
+      const ptPos = new Float32Array(ptCount * 3);
+      const ptColors = new Float32Array(ptCount * 3);
+      const ptMeta = [];
+      for (let i = 0; i < ptCount; i++) {
+        const u = Math.pow(rand(), opts.radialBias || 1.0);
+        const angle = opts.angleFn ? opts.angleFn(rand, i) : rand() * Math.PI * 2;
+        const yNorm = (rand() + rand() - 1.0); // Bell-ish concentration near ecliptic
+        ptMeta.push({ u, angle, yNorm });
+        const col = opts.colorFn(rand);
+        ptColors[i * 3] = col[0];
+        ptColors[i * 3 + 1] = col[1];
+        ptColors[i * 3 + 2] = col[2];
+      }
+      const ptGeo = new THREE.BufferGeometry();
+      ptGeo.setAttribute("position", new THREE.BufferAttribute(ptPos, 3));
+      ptGeo.setAttribute("color", new THREE.BufferAttribute(ptColors, 3));
+      const ptMat = new THREE.PointsMaterial({
+        map: softParticleTex, size: opts.pointSize, sizeAttenuation: false,
+        vertexColors: true, transparent: true, opacity: opts.pointOpacity, depthWrite: false
+      });
+      const points = new THREE.Points(ptGeo, ptMat);
+      group.add(points);
+
+      // Real 3D rocky / icy boulders rendered in a single draw call.
+      const rockCount = opts.rockCount;
+      const rockGeo = createIrregularRockGeometry(1.0, 1, opts.seed + 97, "craggy");
+      const rockMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: opts.roughness ?? 0.92,
+        metalness: opts.metalness ?? 0.08,
+        emissive: opts.emissive ?? 0x101010,
+        emissiveIntensity: 0.22,
+        vertexColors: false
+      });
+      const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+      const rockMeta = [];
+      const tmpColor = new THREE.Color();
+      for (let i = 0; i < rockCount; i++) {
+        const u = Math.pow(rand(), opts.radialBias || 1.0);
+        const angle = opts.angleFn ? opts.angleFn(rand, i) : rand() * Math.PI * 2;
+        const yNorm = (rand() + rand() - 1.0);
+        const baseSize = opts.rockMinSize + Math.pow(rand(), 2.2) * (opts.rockMaxSize - opts.rockMinSize);
+        rockMeta.push({
+          u, angle, yNorm,
+          sx: baseSize * (0.75 + rand() * 0.6),
+          sy: baseSize * (0.55 + rand() * 0.55),
+          sz: baseSize * (0.70 + rand() * 0.65),
+          rx: rand() * Math.PI * 2,
+          ry: rand() * Math.PI * 2,
+          rz: rand() * Math.PI * 2
+        });
+        const col = opts.colorFn(rand);
+        tmpColor.setRGB(col[0], col[1], col[2]);
+        rocks.setColorAt(i, tmpColor);
+      }
+      if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+      group.add(rocks);
+
+      const dummy = new THREE.Object3D();
+      function applyBlend(blend, overrideRealR, overrideCompactR) {
+        const rIn = overrideRealR !== undefined
+          ? THREE.MathUtils.lerp(overrideRealR[0], overrideCompactR[0], blend)
+          : THREE.MathUtils.lerp(opts.realInner, opts.compactInner, blend);
+        const rOut = overrideRealR !== undefined
+          ? THREE.MathUtils.lerp(overrideRealR[1], overrideCompactR[1], blend)
+          : THREE.MathUtils.lerp(opts.realOuter, opts.compactOuter, blend);
+        const h = THREE.MathUtils.lerp(opts.realHeight, opts.compactHeight, blend);
+        const rockScale = THREE.MathUtils.lerp(opts.realRockScale, opts.compactRockScale, blend);
+
+        for (let i = 0; i < ptCount; i++) {
+          const m = ptMeta[i];
+          const r = rIn + m.u * (rOut - rIn);
+          ptPos[i * 3] = Math.cos(m.angle) * r;
+          ptPos[i * 3 + 1] = m.yNorm * h;
+          ptPos[i * 3 + 2] = Math.sin(m.angle) * r;
+        }
+        ptGeo.attributes.position.needsUpdate = true;
+
+        for (let i = 0; i < rockCount; i++) {
+          const m = rockMeta[i];
+          const r = rIn + m.u * (rOut - rIn);
+          dummy.position.set(Math.cos(m.angle) * r, m.yNorm * h, Math.sin(m.angle) * r);
+          dummy.rotation.set(m.rx, m.ry, m.rz);
+          dummy.scale.set(m.sx * rockScale, m.sy * rockScale, m.sz * rockScale);
+          dummy.updateMatrix();
+          rocks.setMatrixAt(i, dummy.matrix);
+        }
+        rocks.instanceMatrix.needsUpdate = true;
+      }
+
+      applyBlend(0);
+      scene.add(group);
+      return { group, points, rocks, applyBlend };
+    }
+
+    // Main Asteroid Belt (2.2 - 3.2 AU; cleanly between Mars 235+8.5 and Jupiter 350-25 in Illustrated View).
+    const asteroidBelt = createInstancedBelt({
+      seed: 4011,
+      pointCount: 1800,
+      pointSize: 2.0,
+      pointOpacity: 0.46,
+      rockCount: 450,
+      rockMinSize: 15,   // km (True Scale uses kmToScene; Illustrated enlarges via compactRockScale)
+      rockMaxSize: 180,  // km
+      realInner: 385,
+      realOuter: 560,
+      realHeight: 22,
+      realRockScale: kmToScene,
+      compactInner: 256,
+      compactOuter: 316,
+      compactHeight: 9,
+      compactRockScale: 0.0074,
+      roughness: 0.92,
+      metalness: 0.14,
+      emissive: 0x15120f,
+      colorFn: (rand) => {
+        const type = rand();
+        if (type < 0.55) { // C-type carbonaceous
+          const l = 0.26 + rand() * 0.20;
+          return [l, l * 0.97, l * 0.94];
+        }
+        if (type < 0.88) { // S-type warm silicate
+          const l = 0.40 + rand() * 0.22;
+          return [l, l * 0.86, l * 0.70];
+        }
+        // M-type metallic grey-silver
+        const l = 0.44 + rand() * 0.22;
+        return [l * 0.92, l * 0.96, l * 1.04];
+      }
+    });
+
+    // Jupiter Trojans: L4 (Greeks, +60 deg) and L5 (Trojans, -60 deg) locked to Jupiter's orbit.
+    const trojanSpread = 0.42;
+    const jupiterTrojans = createInstancedBelt({
+      seed: 5113,
+      pointCount: 520,
+      pointSize: 1.8,
+      pointOpacity: 0.40,
+      rockCount: 180,
+      rockMinSize: 15,   // km
+      rockMaxSize: 120,  // km
+      realInner: 860,
+      realOuter: 960,
+      realHeight: 28,
+      realRockScale: kmToScene,
+      compactInner: 334,
+      compactOuter: 366,
+      compactHeight: 11,
+      compactRockScale: 0.011,
+      roughness: 0.93,
+      metalness: 0.06,
+      emissive: 0x191514,
+      angleFn: (rand, i) => {
+        const camp = i % 2 === 0 ? Math.PI / 3 : -Math.PI / 3;
+        return camp + (rand() + rand() - 1.0) * trojanSpread;
+      },
+      colorFn: (rand) => {
+        const l = 0.45 + rand() * 0.28;
+        return [l * 1.02, l * 0.88, l * 0.76];
+      }
+    });
+
+    // Kuiper Belt (30 - 50 AU; cleanly outside Neptune 680+14.5 in Illustrated View).
+    const kuiperBelt = createInstancedBelt({
+      seed: 6229,
+      pointCount: 3800,
+      pointSize: 1.75,
+      pointOpacity: 0.34,
+      rockCount: 320,
+      rockMinSize: 30,   // km
+      rockMaxSize: 320,  // km
+      realInner: 5250,
+      realOuter: 8750,
+      realHeight: 170,
+      realRockScale: kmToScene,
+      compactInner: 708,
+      compactOuter: 1030,
+      compactHeight: 32,
+      compactRockScale: 0.0064,
+      roughness: 0.90,
+      metalness: 0.05,
+      emissive: 0x0d1520,
+      colorFn: (rand) => {
+        const type = rand();
+        if (type < 0.65) { // Icy slate-blue KBO
+          const l = 0.42 + rand() * 0.22;
+          return [l * 0.78, l * 0.92, l * 1.10];
+        }
+        // Tholin-reddened classical KBO
+        const l = 0.44 + rand() * 0.22;
+        return [l * 1.04, l * 0.80, l * 0.66];
+      }
+    });
+
+    let currentBeltBlend = 0.0;
+    let targetBeltBlend = 0.0;
+
+    // --- 9. ICONIC COMETS (ALL PERIHELIA CLEAR OF SUN IN TRUE & ILLUSTRATED VIEWS) ---
+    function createCometTailCone(len, r0, r1, isIon, colAHex, colBHex) {
+      const g = new THREE.CylinderGeometry(r0, r1, len, 20, 18, true);
+      g.translate(0, -len * 0.5, 0);
+      g.rotateX(-Math.PI * 0.5);
+      if (!isIon) {
+        const p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const t = Math.max(0, p.getZ(i) / len);
+          p.setX(i, p.getX(i) * (1 + t * 0.5) + t * t * len * 0.22);
+        }
+        g.computeVertexNormals();
+      }
+      const m = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uOpacity: { value: isIon ? 0.55 : 0.36 },
+          uColA: { value: new THREE.Color(colAHex) },
+          uColB: { value: new THREE.Color(colBHex) },
+          uIsIon: { value: isIon ? 1.0 : 0.0 }
+        },
+        vertexShader: `
+          varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+          void main() {
+            vUv = uv;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vN = normalize(mat3(modelMatrix) * normal);
+            vV = normalize(cameraPosition - wp.xyz);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          precision highp float;
+          varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+          uniform float uTime; uniform float uOpacity; uniform vec3 uColA; uniform vec3 uColB; uniform float uIsIon;
+          void main() {
+            float t = 1.0 - vUv.y;
+            float edge = pow(abs(dot(normalize(vN), normalize(vV))), uIsIon > 0.5 ? 1.6 : 2.1);
+            float wisp = 0.62 + 0.38 * sin(vUv.x * 26.0 + t * 14.0 - uTime * (uIsIon > 0.5 ? 2.6 : 0.6)) * cos(t * 9.0 - uTime * 1.1);
+            float fade = smoothstep(0.0, 0.06, t) * pow(max(0.0, 1.0 - t), uIsIon > 0.5 ? 1.4 : 1.3);
+            vec3 col = mix(uColA, uColB, smoothstep(0.0, 0.9, t));
+            float a = edge * fade * wisp * uOpacity;
+            gl_FragColor = vec4(col * a * 2.25, a);
+          }
+        `,
+        blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false
+      });
+      return new THREE.Mesh(g, m);
+    }
+
+    const COMET_CONFIGS = [
+      {
+        id: "halley", name: "1P/Halley", searchName: "Halley’s comet",
+        detail: "Comet · 1P/Halley · retrograde",
+        nucleusText: "11 × 8 × 8 km bilobed nucleus",
+        volText: "Short-period (75.3 yr)",
+        realA: 3121.0, realE: 0.967, // q = 103.0 (0.59 AU), Q = 6139 (35.1 AU)
+        compactPeri: 102, compactAph: 760, // q between Mercury (80) & Venus (125), Q in Kuiper belt
+        ascNodeDeg: 58.4, incDeg: 162.3, argPeriDeg: 111.3,
+        meanMotion: 0.04, phase: 0.09, speedRef: 54.5,
+        nucRadiusTrue: 5.5 * kmToScene, nucRadiusCompact: 0.46, nucShape: "bilobed", nucColor: 0x3b3835,
+        comaInner: "rgba(235,248,255,0.95)", comaOuter: "rgba(56,189,248,0.45)",
+        ionA: 0x7dd3fc, ionB: 0x2563eb, dustA: 0xfef3c7, dustB: 0xd4b27a,
+        tailScaleTrue: 1.0, tailScaleCompact: 0.85, swatch: "#7dd3fc", seed: 101
+      },
+      {
+        id: "hale-bopp", name: "C/1995 O1 (Hale-Bopp)", searchName: "Hale-Bopp",
+        detail: "Great comet · C/1995 O1 · long-period (2,533 yr)",
+        nucleusText: "60 km active nucleus",
+        volText: "Long-period (2,533 yr · 371 AU aph)",
+        realA: 32550.0, realE: 0.99508, // 186 AU; q = 160.1 (0.915 AU), Q = 64,940 (371 AU)
+        compactPeri: 158, compactAph: 950,
+        ascNodeDeg: 282.5, incDeg: 89.4, argPeriDeg: 130.6,
+        meanMotion: 0.008, phase: 0.032, speedRef: 42.1,
+        nucRadiusTrue: 30.0 * kmToScene, nucRadiusCompact: 0.62, nucShape: "craggy", nucColor: 0x565962,
+        comaInner: "rgba(255,250,235,0.98)", comaOuter: "rgba(96,204,255,0.52)",
+        ionA: 0x93c5fd, ionB: 0x1d4ed8, dustA: 0xfde68a, dustB: 0xd99b52,
+        tailScaleTrue: 1.35, tailScaleCompact: 1.12, swatch: "#fde68a", seed: 202
+      },
+      {
+        id: "encke", name: "2P/Encke", searchName: "Encke",
+        detail: "Comet · 2P/Encke · shortest known period",
+        nucleusText: "4.8 km nucleus",
+        volText: "Encke-type (3.3 yr)",
+        realA: 387.5, realE: 0.848, // q = 58.9 (0.34 AU), Q = 716 (4.09 AU)
+        compactPeri: 66, compactAph: 328, // Safely outside Sun (32), inside Mercury (80)
+        ascNodeDeg: 334.6, incDeg: 11.8, argPeriDeg: 186.5,
+        meanMotion: 0.22, phase: 1.15, speedRef: 69.2,
+        nucRadiusTrue: 2.4 * kmToScene, nucRadiusCompact: 0.36, nucShape: "craggy", nucColor: 0x3f433e,
+        comaInner: "rgba(210,255,235,0.94)", comaOuter: "rgba(52,211,153,0.40)",
+        ionA: 0x6ee7b7, ionB: 0x0284c7, dustA: 0xecfdf5, dustB: 0xa7f3d0,
+        tailScaleTrue: 0.72, tailScaleCompact: 0.62, swatch: "#6ee7b7", seed: 303
+      },
+      {
+        id: "67p", name: "67P/Churyumov-Gerasimenko", searchName: "67P / Churyumov-Gerasimenko",
+        detail: "Comet · 67P · Rosetta target",
+        nucleusText: "4.1 × 3.3 × 1.8 km contact binary",
+        volText: "Jupiter-family (6.44 yr)",
+        realA: 606.0, realE: 0.641, // q = 217.6 (1.24 AU), Q = 994 (5.68 AU)
+        compactPeri: 206, compactAph: 388,
+        ascNodeDeg: 50.1, incDeg: 7.0, argPeriDeg: 12.8,
+        meanMotion: 0.14, phase: 3.85, speedRef: 34.4,
+        nucRadiusTrue: 2.05 * kmToScene, nucRadiusCompact: 0.42, nucShape: "snowman", nucColor: 0x4b443c,
+        comaInner: "rgba(255,246,225,0.88)", comaOuter: "rgba(214,178,122,0.34)",
+        ionA: 0xbae6fd, ionB: 0x38bdf8, dustA: 0xfef3c7, dustB: 0xb68d5c,
+        tailScaleTrue: 0.65, tailScaleCompact: 0.56, swatch: "#e7c996", seed: 404
+      },
+      {
+        id: "swift-tuttle", name: "109P/Swift-Tuttle", searchName: "Swift-Tuttle",
+        detail: "Comet · 109P · Perseid parent body",
+        nucleusText: "26 km nucleus",
+        volText: "Halley-type (133 yr)",
+        realA: 4565.0, realE: 0.963, // q = 168.9 (0.97 AU), Q = 8961 (51.2 AU)
+        compactPeri: 168, compactAph: 885,
+        ascNodeDeg: 139.4, incDeg: 113.5, argPeriDeg: 153.0,
+        meanMotion: 0.028, phase: 5.75, speedRef: 42.9,
+        nucRadiusTrue: 13.0 * kmToScene, nucRadiusCompact: 0.50, nucShape: "craggy", nucColor: 0x454952,
+        comaInner: "rgba(224,242,254,0.92)", comaOuter: "rgba(96,165,250,0.42)",
+        ionA: 0x60a5fa, ionB: 0x1e40af, dustA: 0xe2e8f0, dustB: 0x94a3b8,
+        tailScaleTrue: 0.95, tailScaleCompact: 0.80, swatch: "#93c5fd", seed: 505
+      },
+      {
+        id: "neowise", name: "C/2020 F3 (NEOWISE)", searchName: "NEOWISE",
+        detail: "Comet · C/2020 F3 · long-period (6,766 yr)",
+        nucleusText: "5 km nucleus",
+        volText: "Long-period (6,766 yr · 716 AU aph)",
+        realA: 62650.0, realE: 0.99918, // 358 AU; q = 51.4 (0.294 AU), Q = 125,249 (716 AU)
+        compactPeri: 70, compactAph: 820,
+        ascNodeDeg: 61.0, incDeg: 128.9, argPeriDeg: 37.3,
+        meanMotion: 0.004, phase: 0.018, speedRef: 77.2,
+        nucRadiusTrue: 2.5 * kmToScene, nucRadiusCompact: 0.40, nucShape: "craggy", nucColor: 0x47413c,
+        comaInner: "rgba(255,244,214,0.96)", comaOuter: "rgba(251,191,36,0.38)",
+        ionA: 0x7dd3fc, ionB: 0x0ea5e9, dustA: 0xfef08a, dustB: 0xeab308,
+        tailScaleTrue: 1.05, tailScaleCompact: 0.88, swatch: "#fcd34d", seed: 606
+      }
+    ];
+
+    const cometSparkCount = 110;
+    const comets = COMET_CONFIGS.map((cfg) => {
+      cfg.compactA = (cfg.compactPeri + cfg.compactAph) * 0.5;
+      cfg.compactE = (cfg.compactAph - cfg.compactPeri) / (cfg.compactAph + cfg.compactPeri);
+      const frameQuat = makeOrbitFrame(cfg.ascNodeDeg, cfg.incDeg, cfg.argPeriDeg);
+
+      const group = new THREE.Group();
+      const nucTex = createRegolithTextures(cfg.nucColor, cfg.seed, true);
+      const nucleus = new THREE.Mesh(
+        createIrregularRockGeometry(1.0, 3, cfg.seed, cfg.nucShape),
+        new THREE.MeshStandardMaterial({
+          map: nucTex.map, bumpMap: nucTex.bumpMap, bumpScale: 0.035,
+          color: 0xffffff, roughness: 0.95, metalness: 0.02, emissive: 0x0d1014, emissiveIntensity: 0.2
+        })
+      );
+      nucleus.scale.setScalar(cfg.nucRadiusTrue);
+      group.add(nucleus);
+
+      const comaSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: createGlowTexture(cfg.comaInner, "rgba(56,189,248,0)"),
+        blending: THREE.AdditiveBlending, transparent: true, opacity: 0.86, depthWrite: false, fog: false
+      }));
+      comaSprite.scale.set(4.8, 4.8, 1);
+      group.add(comaSprite);
+
+      const comaOuter = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: createGlowTexture(cfg.comaOuter, "rgba(38,132,248,0)"),
+        blending: THREE.AdditiveBlending, transparent: true, opacity: 0.54, depthWrite: false, fog: false
+      }));
+      comaOuter.scale.set(12.0, 12.0, 1);
+      group.add(comaOuter);
+
+      const ionTail = createCometTailCone(68, 0.72, 4.2, true, cfg.ionA, cfg.ionB);
+      const dustTail = createCometTailCone(54, 0.88, 7.2, false, cfg.dustA, cfg.dustB);
+      group.add(ionTail);
+      group.add(dustTail);
+
+      const sparkPos = new Float32Array(cometSparkCount * 3);
+      const sparkLife = new Float32Array(cometSparkCount);
+      for (let i = 0; i < cometSparkCount; i++) sparkLife[i] = Math.random();
+      const sparkGeo = new THREE.BufferGeometry();
+      sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
+      const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({
+        map: softParticleTex, size: 0.42, color: cfg.ionA, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false
+      }));
+      group.add(sparks);
+      scene.add(group);
+
+      const orbitLine = createKeplerOrbitLine(cfg.ionA, 0.17, 720);
+      updateKeplerOrbitLine(orbitLine, cfg.realA, cfg.realE, frameQuat, 720);
+      orbitLinesGroup.add(orbitLine);
+
+      return {
+        config: cfg, group, nucleus, comaSprite, comaOuter, ionTail, dustTail,
+        sparks, sparkGeo, sparkPos, sparkLife, orbitLine, frameQuat,
+        currentA: cfg.realA, targetA: cfg.realA,
+        currentE: cfg.realE, targetE: cfg.realE,
+        currentNucRadius: cfg.nucRadiusTrue, targetNucRadius: cfg.nucRadiusTrue,
+        orbitDirty: false
+      };
+    });
+
+    // --- 9b. NAMED ASTEROIDS, CENTAUR & KUIPER BELT OBJECT ---
+    const MINOR_CONFIGS = [
+      {
+        id: "vesta", name: "4 Vesta", type: "Main-Belt Asteroid (Basaltic)",
+        sizeText: "525 km mean diameter", volText: "Brightest asteroid · Rheasilvia basin",
+        realA: 413.4, realE: 0.089, compactPeri: 258, compactAph: 274,
+        ascNodeDeg: 103.8, incDeg: 7.1, argPeriDeg: 151.2, meanMotion: 0.082, phase: 0.6,
+        radiusTrue: 262.7 * kmToScene, radiusCompact: 2.3, shape: "vesta", color: 0x9b948b, roughness: 0.88, metalness: 0.08, seed: 701
+      },
+      {
+        id: "pallas", name: "2 Pallas", type: "Main-Belt Asteroid (Carbonaceous)",
+        sizeText: "512 km mean diameter", volText: "Steeply inclined (34.8°)",
+        realA: 485.3, realE: 0.231, compactPeri: 252, compactAph: 316,
+        ascNodeDeg: 173.1, incDeg: 34.8, argPeriDeg: 310.0, meanMotion: 0.068, phase: 2.3,
+        radiusTrue: 256.0 * kmToScene, radiusCompact: 2.1, shape: "craggy", color: 0x767472, roughness: 0.94, metalness: 0.06, seed: 702
+      },
+      {
+        id: "hygiea", name: "10 Hygiea", type: "Main-Belt Asteroid (Outer C-type)",
+        sizeText: "434 km mean diameter", volText: "Dark carbonaceous outer belt",
+        realA: 549.9, realE: 0.112, compactPeri: 300, compactAph: 320,
+        ascNodeDeg: 283.2, incDeg: 3.8, argPeriDeg: 312.3, meanMotion: 0.056, phase: 4.1,
+        radiusTrue: 217.0 * kmToScene, radiusCompact: 1.9, shape: "craggy", color: 0x5c5b5a, roughness: 0.96, metalness: 0.04, seed: 703
+      },
+      {
+        id: "psyche", name: "16 Psyche", type: "Metallic Asteroid (M-type)",
+        sizeText: "226 km mean diameter", volText: "Exposed iron-nickel core candidate",
+        realA: 511.7, realE: 0.134, compactPeri: 276, compactAph: 310,
+        ascNodeDeg: 150.1, incDeg: 3.1, argPeriDeg: 229.0, meanMotion: 0.062, phase: 5.0,
+        radiusTrue: 113.0 * kmToScene, radiusCompact: 1.75, shape: "craggy", color: 0x9aa3ad, roughness: 0.56, metalness: 0.62, seed: 704
+      },
+      {
+        id: "eros", name: "433 Eros", type: "Near-Earth Asteroid (S-type)",
+        sizeText: "34.4 × 11.2 × 11.2 km", volText: "NEAR Shoemaker rendezvous",
+        realA: 255.2, realE: 0.223, compactPeri: 186, compactAph: 246,
+        ascNodeDeg: 304.3, incDeg: 10.8, argPeriDeg: 178.8, meanMotion: 0.18, phase: 1.4,
+        radiusTrue: 8.42 * kmToScene, radiusCompact: 1.5, shape: "peanut", color: 0x9d8670, roughness: 0.92, metalness: 0.06, seed: 705
+      },
+      {
+        id: "bennu", name: "101955 Bennu", type: "Near-Earth Asteroid (B-type)",
+        sizeText: "490 m mean diameter", volText: "OSIRIS-REx sample return target",
+        realA: 197.1, realE: 0.204, compactPeri: 150, compactAph: 206,
+        ascNodeDeg: 2.1, incDeg: 6.0, argPeriDeg: 66.2, meanMotion: 0.25, phase: 3.1,
+        radiusTrue: 0.245 * kmToScene, radiusCompact: 1.35, shape: "diamond", color: 0x52504e, roughness: 0.97, metalness: 0.04, seed: 706
+      },
+      {
+        id: "itokawa", name: "25143 Itokawa", type: "Near-Earth Asteroid (S-type)",
+        sizeText: "535 × 294 × 209 m", volText: "Hayabusa rubble-pile contact binary",
+        realA: 231.7, realE: 0.280, compactPeri: 148, compactAph: 242,
+        ascNodeDeg: 69.1, incDeg: 1.6, argPeriDeg: 162.8, meanMotion: 0.21, phase: 5.5,
+        radiusTrue: 0.165 * kmToScene, radiusCompact: 1.35, shape: "peanut", color: 0x968572, roughness: 0.93, metalness: 0.05, seed: 707
+      },
+      {
+        id: "chiron", name: "2060 Chiron", type: "Centaur (Saturn–Uranus)",
+        sizeText: "215 km diameter", volText: "Exhibits faint icy comet-like coma",
+        realA: 2397.5, realE: 0.379, compactPeri: 476, compactAph: 562,
+        ascNodeDeg: 209.2, incDeg: 6.9, argPeriDeg: 339.6, meanMotion: 0.025, phase: 2.7,
+        radiusTrue: 107.5 * kmToScene, radiusCompact: 2.5, shape: "craggy", color: 0x8999a8, roughness: 0.88, metalness: 0.05, hasHaze: true, seed: 708
+      },
+      {
+        id: "arrokoth", name: "486958 Arrokoth", type: "Kuiper Belt Object (Contact Binary)",
+        sizeText: "36 × 20 × 10 km", volText: "New Horizons target (44.6 AU)",
+        realA: 7805.0, realE: 0.042, compactPeri: 825, compactAph: 855,
+        ascNodeDeg: 159.0, incDeg: 2.5, argPeriDeg: 174.4, meanMotion: 0.011, phase: 0.9,
+        radiusTrue: 9.2 * kmToScene, radiusCompact: 2.8, shape: "snowman", color: 0xa66e56, roughness: 0.91, metalness: 0.03, seed: 709
+      }
+    ];
+
+    const minorBodies = MINOR_CONFIGS.map((cfg) => {
+      cfg.compactA = (cfg.compactPeri + cfg.compactAph) * 0.5;
+      cfg.compactE = (cfg.compactAph - cfg.compactPeri) / (cfg.compactAph + cfg.compactPeri);
+      const frameQuat = makeOrbitFrame(cfg.ascNodeDeg, cfg.incDeg, cfg.argPeriDeg);
+
+      const group = new THREE.Group();
+      const rockTex = createRegolithTextures(cfg.color, cfg.seed, Boolean(cfg.hasHaze));
+      const mesh = new THREE.Mesh(
+        createIrregularRockGeometry(1.0, 3, cfg.seed, cfg.shape),
+        new THREE.MeshStandardMaterial({
+          map: rockTex.map,
+          bumpMap: rockTex.bumpMap,
+          bumpScale: 0.055,
+          color: 0xdad7d2,
+          roughness: cfg.roughness,
+          metalness: cfg.metalness,
+          emissive: cfg.color,
+          emissiveIntensity: 0.06
+        })
+      );
+      mesh.scale.setScalar(cfg.radiusTrue);
+      group.add(mesh);
+
+      if (cfg.hasHaze) {
+        const haze = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: createGlowTexture("rgba(186,230,253,0.42)", "rgba(56,189,248,0)"),
+          blending: THREE.AdditiveBlending, transparent: true, opacity: 0.42, depthWrite: false, fog: false
+        }));
+        haze.scale.set(9.0, 9.0, 1);
+        group.add(haze);
+      }
+      scene.add(group);
+
+      const orbitLine = createKeplerOrbitLine(cfg.hasHaze ? 0x7dd3fc : 0x94a3b8, 0.13, 180);
+      updateKeplerOrbitLine(orbitLine, cfg.realA, cfg.realE, frameQuat, 180);
+      orbitLinesGroup.add(orbitLine);
+
+      return {
+        config: cfg, group, mesh, orbitLine, frameQuat,
+        currentA: cfg.realA, targetA: cfg.realA,
+        currentE: cfg.realE, targetE: cfg.realE,
+        currentRadius: cfg.radiusTrue, targetRadius: cfg.radiusTrue
+      };
+    });
+
+    const tmpVecA = new THREE.Vector3();
+    const tmpVecB = new THREE.Vector3();
+    const tmpVecZ = new THREE.Vector3(0, 0, 1);
 
     const transitPositions=new Float32Array(120*3);
     for(let i=0;i<120;i++){transitPositions[i*3]=(Math.random()-.5)*100;transitPositions[i*3+1]=(Math.random()-.5)*70;transitPositions[i*3+2]=-Math.random()*100-5;}
@@ -863,8 +2557,32 @@
       .layer-btn.active { background: rgba(245, 158, 11, 0.2); border-color: #f59e0b; color: #fef3c7; }
 
       #solar-adaptation {
-        position: fixed; inset: 0; z-index: 1000; pointer-events: none;
-        background: #fffdf6;
+        position: fixed; inset: 0; z-index: 15; pointer-events: none;
+        background: transparent; opacity: 0;
+      }
+      #telemetry-hud, #telemetry-hud .hud-target, #telemetry-hud .hud-val, #telemetry-hud .hud-label, #scale-control p {
+        transition: color 0.9s ease, text-shadow 0.9s ease;
+      }
+      body.glare-bright #telemetry-hud, body.glare-bright #telemetry-hud .hud-target, body.glare-bright #telemetry-hud .hud-val, body.glare-bright #telemetry-hud .hud-label {
+        color: #1e293b !important; text-shadow: none !important;
+      }
+      body.glare-bright #scale-control p { color: #334155 !important; }
+      #adaptation-status {
+        position: fixed; top: 26px; left: 50%; transform: translateX(-50%);
+        z-index: 30; pointer-events: none; opacity: 0;
+        transition: opacity 0.55s ease, color 0.9s ease;
+        font: 500 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        letter-spacing: 0.14em; text-transform: uppercase;
+        color: rgba(248, 250, 252, 0.92);
+        text-align: center;
+      }
+      body.glare-bright #adaptation-status { color: rgba(15, 23, 42, 0.78); }
+      #adaptation-bar {
+        width: 112px; height: 1px; margin: 8px auto 0;
+        background: currentColor; opacity: 0.25; overflow: hidden;
+      }
+      #adaptation-bar-fill {
+        height: 100%; width: 0%; background: currentColor; opacity: 0.85;
       }
       #hotkey-hint {
         position: absolute; bottom: 4.8rem; left: 50%; transform: translateX(-50%); z-index: 20;
@@ -877,6 +2595,7 @@
     const hudContainer = document.createElement("div");
     hudContainer.innerHTML =
       '<div id="solar-adaptation" aria-hidden="true"></div>' +
+      '<div id="adaptation-status" aria-live="polite"><span id="adaptation-label">Adapting to starlight</span><div id="adaptation-bar"><div id="adaptation-bar-fill"></div></div></div>' +
       '<div id="telemetry-hud">' +
         '<div class="hud-title">Orbital Telemetry</div>' +
         '<div class="hud-target" id="hud-target-name">☉ Sol (System Origin)</div>' +
@@ -929,7 +2648,7 @@
     let simTime = 0;
     let timeScale = 1.0;
     let isOrbitPaused = false;
-    let showOrbits = true;
+    let orbitMode = "main"; // "main" (planets & dwarfs) | "all" (include comets & asteroids) | "off"
     orbitLinesGroup.visible = true;
     let hudVisible = true;
     let inLabMode = false;
@@ -939,7 +2658,8 @@
 
     let targetBody = null;
     let targetStar = null;
-    let targetComet = false;
+    let targetComet = null;
+    let targetMinor = null;
     let targetMoon = null;
     let moonParent = null;
 
@@ -970,41 +2690,136 @@
     `;
     redesign.textContent += `#navigator{left:auto!important;right:32px}#search-key{position:absolute;right:12px;top:51px;color:#8298aa;font:10px monospace;pointer-events:none}#navigator input{padding-right:75px}#nav-actions{flex-wrap:wrap}#matches{overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch}#matches[hidden],#close-search[hidden]{display:none!important}#close-search{display:block;margin:6px 0 0 auto;padding:7px 12px;border:1px solid #40505e;border-radius:7px;background:#101821;color:#e2e8f0;cursor:pointer}#image-credit{position:fixed;bottom:14px;right:24px;color:#7890a1;font:9px monospace;max-width:45vw;text-align:right;pointer-events:none}@media(max-width:600px){#navigator{right:20px}#image-credit{font-size:8px;max-width:40vw}}`;
     document.head.append(redesign);
-    const nav=document.createElement('div');nav.id='navigator';nav.innerHTML='<button id="search-toggle" aria-label="Search destinations" aria-expanded="false" title="Search (⌘K)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button><div id="search-panel" hidden><input aria-label="Search destinations" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="matches" placeholder="Find a planet, moon or star" autocomplete="off"><button id="close-search" type="button" aria-label="Close search">×</button><div id="matches" role="listbox" aria-label="Destinations" hidden></div><div id="search-hint">↑ ↓ Navigate <span>↵ Select</span> <span>esc Close</span></div><div id="nav-actions"><button id="nav-home">Solar system</button><button id="nav-audio">Sound on</button><button id="nav-orbits" aria-pressed="true">Hide orbits</button></div></div>';
+    const nav=document.createElement('div');nav.id='navigator';nav.innerHTML='<button id="search-toggle" aria-label="Search destinations" aria-expanded="false" title="Search (⌘K)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button><div id="search-panel" hidden><input aria-label="Search destinations" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="matches" placeholder="Find a planet, comet, asteroid or star" autocomplete="off"><button id="close-search" type="button" aria-label="Close search">×</button><div id="matches" role="listbox" aria-label="Destinations" hidden></div><div id="search-hint">↑ ↓ Navigate <span>↵ Select</span> <span>esc Close</span></div><div id="nav-actions"><button id="nav-home">Solar system</button><button id="nav-orbits" aria-pressed="true">Orbits: Main</button><button id="nav-audio">Sound on</button><input id="nav-volume" type="range" min="0" max="1" step="0.02" value="0.72" aria-label="Volume" title="Ambient volume"></div></div>';
     document.body.append(nav);
+    redesign.textContent += `#nav-actions{align-items:center;justify-content:space-between;gap:10px}#nav-volume{width:68px!important;height:18px;flex:0 0 68px;padding:0!important;margin:0!important;border:0!important;background:transparent!important;box-shadow:none!important;accent-color:#8ec5e6;cursor:pointer;opacity:0.78;vertical-align:middle}#nav-volume:hover{opacity:1}`;
+    nav.querySelector('#nav-volume').addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      setAudioVolume(v);
+      if (v > 0 && !soundEnabled) {
+        setSoundEnabled(true);
+        const ab = document.getElementById('nav-audio');
+        if (ab) ab.textContent = 'Sound on';
+      }
+    });
     const search=nav.querySelector('input'),matches=nav.querySelector('#matches'),closeSearch=nav.querySelector('#close-search');
     const searchPanel=nav.querySelector('#search-panel'),searchToggle=nav.querySelector('#search-toggle');
     function openSearch(){search.value='';searchPanel.hidden=false;searchToggle.hidden=true;searchToggle.setAttribute('aria-expanded','true');search.focus();showSearch();}
     searchToggle.onclick=openSearch;
     function hideSearch(){search.removeAttribute('aria-activedescendant');matches.hidden=true;searchPanel.hidden=true;searchToggle.hidden=false;searchToggle.setAttribute('aria-expanded','false');search.setAttribute('aria-expanded','false');}
+    const ICON_PAUSE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+    const ICON_PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.8v14.4a1 1 0 0 0 1.52.85l11.2-7.2a1 1 0 0 0 0-1.7L8.52 3.95A1 1 0 0 0 7 4.8z"/></svg>';
+    const ICON_ORBIT = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v5h-5"/></svg>';
+    const ICON_PAN = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M2 12h20"/><path d="m9 5 3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></svg>';
     const controls=document.createElement('div'); controls.id='camera-controls';
-    controls.innerHTML='<button id="camera-orbit" title="Rotate: drag" aria-label="Rotate camera" aria-pressed="true">↻</button><button id="camera-pan" title="Pan: Shift-drag or Shift-scroll" aria-label="Pan camera" aria-pressed="false">✥</button><button id="time-toggle" title="Pause time (Space)" aria-label="Pause time" aria-pressed="false">Ⅱ</button>';
+    controls.innerHTML =
+      '<div class="hud-seg" id="orbit-mode-group" role="group" aria-label="Orbit lines" title="Orbit lines (Key: O)">' +
+        '<button type="button" data-orbit="main" aria-pressed="true" title="Planets and dwarf planets (O)">Main</button>' +
+        '<button type="button" data-orbit="all" aria-pressed="false" title="Include comets and asteroids (O)">All</button>' +
+        '<button type="button" data-orbit="off" aria-pressed="false" title="Hide orbit lines (O)">Off</button>' +
+      '</div>' +
+      '<div class="hud-seg hud-icon-rail">' +
+        '<button id="camera-orbit" type="button" title="Rotate: drag" aria-label="Rotate camera" aria-pressed="true">' + ICON_ORBIT + '</button>' +
+        '<button id="camera-pan" type="button" title="Pan: Shift-drag or Shift-scroll" aria-label="Pan camera" aria-pressed="false">' + ICON_PAN + '</button>' +
+        '<span class="hud-rail-sep" aria-hidden="true"></span>' +
+        '<button id="time-toggle" type="button" title="Pause time (Space)" aria-label="Pause time" aria-pressed="false">' + ICON_PAUSE + '</button>' +
+      '</div>';
     document.body.append(controls);
+    const orbitModeGroup = controls.querySelector('#orbit-mode-group');
+    function updateOrbitUi() {
+      const label = orbitMode === "main" ? "Main" : orbitMode === "all" ? "All" : "Off";
+      orbitModeGroup.querySelectorAll('button').forEach(btn => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.orbit === orbitMode));
+      });
+      const navOrbits = document.getElementById("nav-orbits");
+      if (navOrbits) {
+        navOrbits.textContent = `Orbits: ${label}`;
+        navOrbits.setAttribute("aria-pressed", String(orbitMode !== "off"));
+      }
+      const dockOrbits = document.getElementById("dock-btn-orbits");
+      if (dockOrbits) {
+        dockOrbits.style.opacity = orbitMode === "off" ? "0.5" : "1";
+        dockOrbits.textContent = `Orbits: ${label}`;
+      }
+    }
+    function setOrbitMode(next) {
+      orbitMode = next;
+      orbitLinesGroup.visible = orbitMode !== "off";
+      updateOrbitUi();
+    }
+    function cycleOrbitMode() {
+      const order = ["main", "all", "off"];
+      setOrbitMode(order[(order.indexOf(orbitMode) + 1) % order.length]);
+    }
+    orbitModeGroup.querySelectorAll('button').forEach(btn => {
+      btn.onclick = () => { setOrbitMode(btn.dataset.orbit); playTone(420, 0.1, "sine", 0.04); };
+    });
     ['orbit','pan'].forEach(mode=>controls.querySelector('#camera-'+mode).onclick=()=>{navigationMode=mode;['orbit','pan'].forEach(m=>controls.querySelector('#camera-'+m).setAttribute('aria-pressed',String(m===mode)));});
-    redesign.textContent += `#telemetry-hud{top:24px!important;bottom:auto!important;left:24px!important;max-width:min(300px,55vw);max-height:45vh;overflow:auto}#navigator{top:24px!important;right:24px!important;width:auto!important;max-width:calc(100vw - 48px)}#search-panel{width:min(330px,calc(100vw - 48px));position:relative}#search-panel[hidden],#search-toggle[hidden]{display:none!important}#search-panel input{padding-right:44px}#search-toggle,#camera-controls button{width:42px;height:42px;border:1px solid #ffffff30;background:#101821;color:#e4edf5;border-radius:9px;cursor:pointer;display:grid;place-items:center}#search-toggle:hover,#camera-controls button:hover{background:#263645}#close-search{position:absolute;top:5px;right:5px;margin:0;border:0;background:transparent;font-size:22px}#camera-controls{position:fixed;bottom:24px;right:24px;display:flex;gap:6px;z-index:40}#camera-controls button{font-size:23px}#camera-controls button[aria-pressed=true]{border-color:#d5e7f5;background:#354a5a}#image-credit,#nav-brand,#search-key,.hud-title{display:none!important}`;
+    redesign.textContent += `#telemetry-hud{top:24px!important;bottom:auto!important;left:24px!important;max-width:min(300px,55vw);max-height:45vh;overflow:auto}#navigator{top:24px!important;right:24px!important;width:auto!important;max-width:calc(100vw - 48px)}#search-panel{width:min(330px,calc(100vw - 48px));position:relative}#search-panel[hidden],#search-toggle[hidden]{display:none!important}#search-panel input{padding-right:44px}#search-toggle{width:36px;height:36px;border:1px solid rgba(255,255,255,0.12);background:rgba(11,16,24,0.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:rgba(232,240,247,0.88);border-radius:10px;cursor:pointer;display:grid;place-items:center;transition:background .15s,border-color .15s,color .15s}#search-toggle:hover{background:rgba(255,255,255,0.12);color:#fff}#search-toggle svg{width:16px;height:16px}#close-search{position:absolute;top:5px;right:5px;margin:0;border:0;background:transparent;font-size:22px}#camera-controls{position:fixed;bottom:24px;right:24px;display:flex;align-items:center;gap:8px;z-index:40}.hud-seg{display:inline-flex;align-items:center;gap:2px;height:36px;padding:3px;border-radius:10px;background:rgba(11,16,24,0.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,0.12);box-shadow:0 8px 24px rgba(0,0,0,0.34)}.hud-seg button{height:28px;padding:0 11px;border:0;border-radius:7px;background:transparent;color:rgba(203,215,226,0.72);font:500 12px/1 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;letter-spacing:-0.01em;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background .14s,color .14s}.hud-seg button:hover{color:#fff;background:rgba(255,255,255,0.06)}.hud-seg button[aria-pressed=true]{background:rgba(255,255,255,0.15);color:#f5f8fb;box-shadow:0 1px 2px rgba(0,0,0,0.32)}.hud-seg button:focus-visible,#search-toggle:focus-visible{outline:1.5px solid rgba(165,214,232,0.85);outline-offset:2px}.hud-icon-rail button{width:30px;padding:0}.hud-rail-sep{width:1px;height:16px;margin:0 2px;background:rgba(255,255,255,0.12)}#image-credit,#nav-brand,#search-key,.hud-title{display:none!important}`;
     redesign.textContent += `#matches button[aria-selected=true]{background:#263d50;box-shadow:inset 3px 0 #a5d6e8}#matches button:focus-visible,#search-toggle:focus-visible,#close-search:focus-visible,#nav-actions button:focus-visible{outline:2px solid #a5d6e8;outline-offset:2px}#search-hint{display:flex;gap:14px;padding:9px 5px 0;color:#91a6b7;font:10px monospace}#search-hint span:last-child{margin-left:auto}.search-empty{padding:18px 12px;color:#aebfcb;font-size:12px;line-height:1.5}#matches{max-height:min(50vh,440px)}#matches button span{min-width:0}#matches button small{overflow-wrap:anywhere}`;
     closeSearch.onclick=()=>{hideSearch();searchToggle.focus();};
     document.addEventListener('pointerdown',e=>{if(!nav.contains(e.target))hideSearch();});
     nav.addEventListener('keydown',e=>{if(e.key==='Escape'){hideSearch();searchToggle.focus();e.stopPropagation();}});
-    document.getElementById('nav-audio').onclick=e=>{soundEnabled=!soundEnabled;e.target.textContent=soundEnabled?'Sound on':'Sound off';if(soundEnabled)playTone(440,.2);};
+    document.getElementById('nav-audio').onclick = (e) => {
+      setSoundEnabled(!soundEnabled);
+      e.target.textContent = soundEnabled ? 'Sound on' : 'Sound off';
+      if (soundEnabled) playTone(440, 0.2);
+    };
     window.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'||e.key==='/'&&!e.target.matches?.('input,textarea')){e.preventDefault();openSearch();search.select();}});
 
 
     const scaleControl=document.createElement('div');
     scaleControl.id='scale-control';
-    scaleControl.innerHTML='<div role="group" aria-label="Solar system scale"><button type="button" data-scale="true" aria-pressed="true">True Scale</button><button type="button" data-scale="illustrated" aria-pressed="false">Illustrated View</button></div><p id="scale-description">Proportional sizes and distances · original orbital motion</p>';
+    scaleControl.innerHTML='<div class="hud-seg" role="group" aria-label="Solar system scale"><button type="button" data-scale="true" aria-pressed="true" title="Proportional sizes and distances · original orbital motion">True Scale</button><button type="button" data-scale="illustrated" aria-pressed="false" title="Enlarged planets · compressed orbits · accelerated outer planets">Illustrated</button></div><p id="scale-description">Proportional sizes and distances · original orbital motion</p>';
     document.body.append(scaleControl);
-    redesign.textContent += `#scale-control{position:fixed;left:24px;bottom:24px;z-index:40;max-width:calc(100vw - 48px);font:11px 'Helvetica Neue',sans-serif;color:#aebdca}#scale-control>div{display:flex;gap:4px;padding:4px;background:#101821;border:1px solid #ffffff30;border-radius:10px;width:fit-content}#scale-control button{background:transparent;color:#aebdca;border:0;border-radius:6px;padding:10px 14px;font:inherit;cursor:pointer}#scale-control button[aria-pressed=true]{background:#354a5a;color:#f0f5f8}#scale-control p{margin:8px 0 0;max-width:310px;line-height:1.5}@media(max-width:600px){#scale-control{left:12px;bottom:78px}#scale-control p{max-width:270px}}`;
+    redesign.textContent += `#scale-control{position:fixed;left:24px;bottom:24px;z-index:40;max-width:calc(100vw - 48px)}#scale-description{display:none!important}@media(max-width:640px){#scale-control{left:14px;bottom:58px}#camera-controls{right:14px;bottom:14px}.hud-seg button{padding:0 9px;font-size:11px}}`;
     scaleControl.querySelectorAll('button').forEach(button=>button.onclick=()=>setScaleMode(button.dataset.scale==='true'));
 
-    const catalog=PLANET_CONFIGS.map(cfg=>({name:cfg.name,detail:cfg.type,texture:cfg.texFile,go:()=>flyToPlanet(cfg.id)}));
-    celestialMeshes.forEach(body=>body.moonMeshes.forEach(moon=>catalog.push({name:moon.config.name,detail:'Moon of '+body.config.name+' · illustrative orbit',go:()=>flyToMoon(body,moon)})));
-    FAMOUS_STARS.forEach(st=>catalog.push({name:st.name,detail:st.spec+' · '+st.dist,go:()=>flyToStar(st)}));
-    [['Pluto',6900,.6,0xbda997],['Ceres',490,.5,0x99938b],['Eris',11500,.6,0xddd9d1],['Makemake',8000,.5,0xb9937e],['Haumea',7600,.5,0xcfcac2]].forEach(([name,d,r,color],i)=>{
-      const position=new THREE.Vector3(Math.cos(i*1.7)*d,Math.sin(i)*d*.1,Math.sin(i*1.7)*d);
-      const body=new THREE.Mesh(new THREE.SphereGeometry(r,32,24),new THREE.MeshStandardMaterial({color,roughness:1,map:loadTexture('moon.jpg')}));body.position.copy(position);scene.add(body);
-      const destination={name,pos:position,spec:name==='Ceres'?'Dwarf planet · asteroid belt':'Dwarf planet',dist:'Schematic orbit',desc:'Illustrative surface; not a photographic map of this object.'};
-      catalog.push({name,detail:destination.spec,go:()=>{flyToStar(destination);cameraDistance=5;}});
+    // Slight visual polish to the original 4-corner UI without changing its layout or feel.
+    redesign.textContent += `#telemetry-hud{background:none!important;text-shadow:0 1px 12px rgba(0,0,0,0.75)}.hud-target{letter-spacing:-0.02em}#search-panel{background:rgba(10,16,25,0.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,0.14);border-radius:14px;padding:10px}#matches{background:transparent!important;border:0!important;box-shadow:none!important}`;
+    // Add exoplanets from star systems into catalog with tracking targets.
+    const exoCatalogColors = { ocean: "#5f9fd4", lava: "#c85a32", ice: "#cbdce8", rocky: "#a08b78" };
+    const planetSwatchColors = { ceres: "#8f8b84", pluto: "#c8a386", haumea: "#dcd8d2", makemake: "#b4785a", eris: "#e4e2dc", sun: "#fff0b8" };
+    const catalog = PLANET_CONFIGS.map(cfg => ({
+      name: cfg.name, detail: cfg.type, texture: cfg.texFile || null,
+      swatch: planetSwatchColors[cfg.id] || null, isStar: cfg.id === "sun", ringed: Boolean(cfg.hasRings || cfg.hasHaumeaRing),
+      go: () => flyToPlanet(cfg.id)
+    }));
+    celestialMeshes.forEach(body => body.moonMeshes.forEach(moon => catalog.push({
+      name: moon.config.name, detail: 'Moon of ' + body.config.name + ' · illustrative orbit',
+      swatch: moon.config.id === "charon" ? "#8b837d" : moon.config.id === "titan" ? "#cf9548" : "#b8b4ae",
+      go: () => flyToMoon(body, moon)
+    })));
+    FAMOUS_STARS.forEach(st => catalog.push({
+      name: st.name, detail: st.spec + ' · ' + st.dist, swatch: st.colorCss, isStar: true,
+      go: () => flyToStar(st)
+    }));
+    function getExoDestination(eObj) {
+      if (!eObj._exoDest) {
+        eObj._exoDest = {
+          name: eObj.cfg.name, pos: new THREE.Vector3(), isExo: true, exoRef: eObj,
+          spec: 'Exoplanet · ' + eObj.star.name, dist: eObj.star.dist,
+          desc: 'Orbiting exoplanet illuminated by ' + eObj.star.name + '.'
+        };
+      }
+      return eObj._exoDest;
+    }
+    function flyToExoplanet(eObj) {
+      const exoDest = getExoDestination(eObj);
+      eObj.mesh.getWorldPosition(exoDest.pos);
+      flyToStar(exoDest);
+      cameraDistance = Math.max(12, eObj.cfg.r * 5.2);
+    }
+    stellarGlows.forEach(stObj => {
+      stObj.exoMeshes.forEach(eObj => {
+        if (!eObj.cfg?.name) return;
+        const exoDest = getExoDestination(eObj);
+        catalog.push({
+          name: eObj.cfg.name, detail: exoDest.spec,
+          swatch: exoCatalogColors[eObj.cfg.style] || "#8fa5ba",
+          go: () => flyToExoplanet(eObj)
+        });
+      });
     });
     const spacecraft = [];
     [['Voyager 1', 22000, 0.3], ['Voyager 2', 20000, 2.1], ['Parker Solar Probe', 45, 4.2]].forEach(([name, distance, angle]) => {
@@ -1036,30 +2851,117 @@
       catalog.push({name, detail:'Spacecraft · schematic position', go:()=>{flyToStar(destination);cameraDistance=6;}});
     });
     catalog.push({name:'Milky Way · Galactic panorama',detail:'Our galaxy · ESO photographic sky',texture:'milky-way.jpg',go:()=>{flyToSystemOverview();cameraPitch=.2;cameraYaw=1.8;}});
-    catalog.push({name:"Halley’s comet",detail:'Comet · 1P/Halley',go:flyToComet});
-    let searchResults=[], activeResult=-1;
-    function setActiveResult(index){
-      if(!searchResults.length)return;
-      activeResult=(index+searchResults.length)%searchResults.length;
-      const options=matches.querySelectorAll('[role="option"]');
-      options.forEach((option,i)=>option.setAttribute('aria-selected',String(i===activeResult)));
-      const active=options[activeResult];
-      search.setAttribute('aria-activedescendant',active.id);
-      active.scrollIntoView({block:'nearest'});
+    catalog.push({name:'Asteroid Belt',detail:'Main belt · 2.2–3.2 AU between Mars & Jupiter',swatch:'#a89f94',kind:'belt',go:flyToAsteroidBelt});
+    catalog.push({name:'Jupiter Trojans',detail:'L4 Greek & L5 Trojan swarms · 5.2 AU',swatch:'#9c8875',kind:'belt',go:flyToTrojans});
+    catalog.push({name:'Kuiper Belt',detail:'Icy outer ring · 30–50 AU beyond Neptune',swatch:'#7da2c8',kind:'belt',go:flyToKuiperBelt});
+    comets.forEach(c => {
+      catalog.push({name:c.config.searchName,detail:c.config.detail,swatch:c.config.swatch,kind:'comet',go:()=>flyToComet(c)});
+    });
+    minorBodies.forEach(m => {
+      catalog.push({name:m.config.name,detail:m.config.type,swatch:'#'+m.config.color.toString(16).padStart(6,'0'),kind:'asteroid',go:()=>flyToMinor(m)});
+    });
+    redesign.textContent += `#matches button .search-dot{width:40px;height:40px;border-radius:50%;flex-shrink:0;box-shadow:inset -7px -5px 12px rgba(0,0,0,0.52);position:relative}#matches button .search-dot.star{box-shadow:0 0 10px currentColor,inset 0 0 8px rgba(255,255,255,0.85)}#matches button .search-dot.ringed::after{content:"";position:absolute;left:-6px;right:-6px;top:15px;height:10px;border:2px solid rgba(242,228,194,0.72);border-radius:50%;transform:rotate(-16deg)}#matches button .search-dot.comet{width:18px;height:18px;margin:11px;box-shadow:0 0 10px currentColor}#matches button .search-dot.comet::after{content:"";position:absolute;left:8px;top:50%;width:22px;height:8px;transform:translateY(-50%) rotate(-24deg);transform-origin:left center;background:linear-gradient(90deg,currentColor,transparent);opacity:0.78;border-radius:4px;pointer-events:none}#matches button .search-dot.asteroid{width:32px;height:30px;margin:4px;border-radius:42% 58% 51% 49% / 47% 39% 61% 53%}#matches button .search-dot.belt{background:transparent!important;border:5px dotted currentColor;box-shadow:none;width:36px;height:36px;margin:2px;opacity:0.85}#matches button:not(:has(img)):before{content:none!important}#search-count{color:#7e95a8;font:10px monospace;margin-left:auto}`;
+    // Ranked fuzzy search supporting prefixes, word starts, subsequences & small typos.
+    function editDist1(a, b) {
+      if (Math.abs(a.length - b.length) > 2) return 99;
+      const dp = Array.from({ length: a.length + 1 }, (_, i) => i);
+      for (let j = 1; j <= b.length; j++) {
+        let prev = dp[0]; dp[0] = j;
+        for (let i = 1; i <= a.length; i++) {
+          const tmp = dp[i];
+          dp[i] = Math.min(dp[i] + 1, dp[i - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+          prev = tmp;
+        }
+      }
+      return dp[a.length];
     }
-    function selectResult(index){if(!searchResults[index])return;searchResults[index].go();hideSearch();searchToggle.focus();}
-    function showSearch(){
-      matches.replaceChildren();matches.hidden=false;search.setAttribute('aria-expanded','true');
-      const query=search.value.trim().toLowerCase();
-      searchResults=catalog.filter(c=>(c.name+' '+c.detail).toLowerCase().includes(query));
-      activeResult=-1;search.removeAttribute('aria-activedescendant');
-      if(!searchResults.length){const empty=document.createElement('p');empty.className='search-empty';empty.textContent='No destinations found. Try another search.';matches.append(empty);return;}
-      searchResults.forEach((c,i)=>{
-        const button=document.createElement('button');button.type='button';button.id='destination-option-'+i;button.setAttribute('role','option');button.setAttribute('aria-selected','false');button.tabIndex=-1;
-        if(c.texture){const img=document.createElement('img');img.src=TEXTURE_LOCAL+c.texture;img.alt='';button.append(img);}
-        const label=document.createElement('span');label.textContent=c.name;const small=document.createElement('small');small.textContent=c.detail;label.append(small);button.append(label);
-        button.onpointermove=()=>{if(activeResult!==i)setActiveResult(i);};button.onclick=()=>selectResult(i);matches.append(button);
+    function fuzzyScore(rawQ, entry) {
+      const q = rawQ.trim().toLowerCase();
+      if (!q) return 1;
+      const name = entry.name.toLowerCase();
+      const hay = name + ' ' + (entry.detail || '').toLowerCase();
+      if (name === q) return 1000;
+      if (name.startsWith(q)) return 850 - name.length;
+      const wordIdx = name.split(/[\s\-·()]+/).findIndex(w => w.startsWith(q));
+      if (wordIdx >= 0) return 720 - wordIdx * 20;
+      const subIdx = name.indexOf(q);
+      if (subIdx >= 0) return 600 - subIdx * 4;
+      if (hay.includes(q)) return 460;
+      // Subsequence match (e.g. "trp1", "hlly", "plto", "acen")
+      let qi = 0, streak = 0, score = 0;
+      for (let i = 0; i < hay.length && qi < q.length; i++) {
+        if (hay[i] === q[qi]) {
+          streak++;
+          score += 12 + streak * 6 + (i < name.length ? 8 : 0);
+          qi++;
+        } else streak = 0;
+      }
+      if (qi === q.length) return 220 + score;
+      // Typo tolerance on name tokens (e.g. "satrn", "mercry", "plto")
+      if (q.length >= 3) {
+        const tokens = name.split(/[\s\-·()]+/).filter(Boolean);
+        let best = 99;
+        tokens.forEach(tok => {
+          const slice = tok.length > q.length + 1 ? tok.slice(0, q.length + 1) : tok;
+          best = Math.min(best, editDist1(q, slice));
+        });
+        if (best === 1) return 320;
+        if (best === 2 && q.length >= 5) return 180;
+      }
+      return 0;
+    }
+
+    let searchResults = [], activeResult = -1;
+    function setActiveResult(index) {
+      if (!searchResults.length) return;
+      activeResult = (index + searchResults.length) % searchResults.length;
+      const options = matches.querySelectorAll('[role="option"]');
+      options.forEach((option, i) => option.setAttribute('aria-selected', String(i === activeResult)));
+      const active = options[activeResult];
+      if (active) {
+        search.setAttribute('aria-activedescendant', active.id);
+        active.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    function selectResult(index) { if (!searchResults[index]) return; searchResults[index].go(); hideSearch(); searchToggle.focus(); }
+    function showSearch() {
+      matches.replaceChildren(); matches.hidden = false; search.setAttribute('aria-expanded', 'true');
+      const query = search.value.trim();
+      searchResults = catalog
+        .map(c => ({ c, s: fuzzyScore(query, c) }))
+        .filter(x => x.s > 0)
+        .sort((a, b) => b.s - a.s)
+        .slice(0, 28)
+        .map(x => x.c);
+      activeResult = -1; search.removeAttribute('aria-activedescendant');
+      if (!searchResults.length) {
+        const empty = document.createElement('p'); empty.className = 'search-empty';
+        empty.textContent = 'No match for “' + query + '”. Try a planet, comet, asteroid, belt, or star.';
+        matches.append(empty); return;
+      }
+      searchResults.forEach((c, i) => {
+        const button = document.createElement('button'); button.type = 'button'; button.id = 'destination-option-' + i;
+        button.setAttribute('role', 'option'); button.setAttribute('aria-selected', 'false'); button.tabIndex = -1;
+        if (c.texture) {
+          const img = document.createElement('img'); img.src = TEXTURE_LOCAL + c.texture; img.alt = '';
+          img.onerror = () => { const dot = document.createElement('span'); dot.className = 'search-dot' + (c.isStar ? ' star' : ''); dot.style.background = c.swatch || '#9ab4cc'; img.replaceWith(dot); };
+          button.append(img);
+        } else {
+          const dot = document.createElement('span');
+          dot.className = 'search-dot' + (c.isStar ? ' star' : '') + (c.ringed ? ' ringed' : '') + (c.kind ? ' ' + c.kind : '');
+          const col = c.swatch || (c.name.includes('Voyager') || c.name.includes('Parker') ? '#d8b468' : '#a8bdd2');
+          dot.style.background = col; dot.style.color = col;
+          button.append(dot);
+        }
+        const label = document.createElement('span'); label.textContent = c.name;
+        const small = document.createElement('small'); small.textContent = c.detail;
+        label.append(small); button.append(label);
+        button.onpointermove = () => { if (activeResult !== i) setActiveResult(i); };
+        button.onclick = (ev) => { ev.stopPropagation(); selectResult(i); };
+        matches.append(button);
       });
+      // Automatically highlight the best match so Enter jumps immediately.
+      setActiveResult(0);
     }
     search.oninput=showSearch;search.onfocus=()=>{if(matches.hidden)showSearch();};
     search.onkeydown=e=>{
@@ -1071,13 +2973,13 @@
     function toggleTime() {
       isOrbitPaused=!isOrbitPaused;
       const button=controls.querySelector('#time-toggle');
-      button.textContent=isOrbitPaused?'▶':'Ⅱ';
+      button.innerHTML=isOrbitPaused?ICON_PLAY:ICON_PAUSE;
       button.setAttribute('aria-pressed',String(isOrbitPaused));
       button.setAttribute('aria-label',isOrbitPaused?'Play time':'Pause time');
       button.title=(isOrbitPaused?'Play':'Pause')+' time (Space)';
     }
     controls.querySelector('#time-toggle').onclick=toggleTime;
-    document.getElementById('nav-orbits').onclick=e=>{showOrbits=!showOrbits;e.target.textContent=showOrbits?'Hide orbits':'Show orbits';e.target.setAttribute('aria-pressed',String(showOrbits));};
+    document.getElementById('nav-orbits').onclick=()=>{cycleOrbitMode();};
 
     const freeFocus=new THREE.Vector3(); let freeFlight=false, orbitGesture=false;
     const panOffset = new THREE.Vector3();
@@ -1090,12 +2992,16 @@
     const smoothStep=t=>t*t*t*(t*(t*6-15)+10);
     function beginTravel() {
       pendingStar=null;adaptationStart=-Infinity;
+      const tip = document.getElementById("hover-tooltip");
+      if (tip) tip.style.display = "none";
       panOffset.set(0,0,0);
       travel = { start: camera.position.clone(), look: curLookAt.clone(), rotation:camera.quaternion.clone(), age: 0, duration: null, phase:'aim' };
       renderPan.set(0,0,0);
     }
     function interruptTravel() {
       if(!travel)return;
+      activeTravelSpan = 0;
+      setTravelAudio(false, 0, 0);
       // Rebase the controller at the actual in-flight pose, not its destination.
       const offset=camera.position.clone().sub(curLookAt);
       cameraDistance=Math.max(.00005,offset.length());
@@ -1109,7 +3015,7 @@
       const scale = 2 * cameraDistance * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
       const offset = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).multiplyScalar(-dx*scale)
         .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,1),dy*scale);
-      if (!freeFlight && (targetBody || targetStar || targetComet)) {
+      if (!freeFlight && (targetBody || targetStar || targetComet || targetMinor)) {
         panOffset.add(offset).clampLength(0, cameraDistance * 0.45);
       } else {
         if (!freeFlight) freeFocus.copy(curLookAt);
@@ -1117,17 +3023,17 @@
       }
     }
     function focusRadius() {
-      return freeFlight ? 0 : targetBody ? targetBody.config.scaleRadius*(targetBody.currentSizeScale||1)*(targetBody.config.hasRings?2.35:1) : targetMoon ? targetMoon.config.scaleRadius : targetComet ? .4 : targetStar?.isStar ? 22 : targetStar ? 1 : 0;
+      return freeFlight ? 0 : targetBody ? (targetBody.config.id === 'sun' ? (isSizeToScale ? sunCfg.scaleRadius : sunCfg.compactRadius) * 2.0 : targetBody.config.scaleRadius * (targetBody.currentSizeScale || 1) * (targetBody.config.hasRings ? 2.35 : 1)) : targetMoon ? targetMoon.config.scaleRadius : targetComet ? targetComet.currentNucRadius * 1.4 : targetMinor ? targetMinor.currentRadius * 1.4 : targetStar?.isStar ? (targetStar.radius || 30) * 2.0 : targetStar ? 1 : 0;
     }
     function zoomView(delta, x=innerWidth/2, y=innerHeight/2) {
       const oldDistance=cameraDistance;
       const radius=focusRadius();
-      cameraDistance = Math.max(Math.max(.00005,radius*2.5), Math.min(100000,cameraDistance*Math.exp(delta*.003)));
+      cameraDistance = Math.max(Math.max(1e-7,radius*2.5), Math.min(250000,cameraDistance*Math.exp(delta*.003)));
       if (!targetMoon) {
         const scale = 2*(oldDistance-cameraDistance)*Math.tan(camera.fov*Math.PI/360)/innerHeight;
         const offset = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).multiplyScalar((x-innerWidth/2)*scale)
           .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,1),-(y-innerHeight/2)*scale);
-        if(!freeFlight&&(targetBody||targetStar||targetComet))panOffset.add(offset).clampLength(0,cameraDistance*.45);
+        if(!freeFlight&&(targetBody||targetStar||targetComet||targetMinor))panOffset.add(offset).clampLength(0,cameraDistance*.45);
         else {if(!freeFlight)freeFocus.copy(curLookAt);freeFlight=true;freeFocus.add(offset);}
       }
     }
@@ -1150,9 +3056,17 @@
         item.speedMult=trueScale?item.config.realSpeed:Math.sqrt(item.config.speed)*1.4;
         item.targetSizeScale=trueScale?1:item.config.compactRadius/item.config.scaleRadius;
       });
-      astTargetScale=trueScale?1:297.5/472.5;
-      kbTargetScale=trueScale?1:835/7000;
-      cometTargetA=trueScale?3121:280;
+      targetBeltBlend = trueScale ? 0.0 : 1.0;
+      comets.forEach(c => {
+        c.targetA = trueScale ? c.config.realA : c.config.compactA;
+        c.targetE = trueScale ? c.config.realE : c.config.compactE;
+        c.targetNucRadius = trueScale ? c.config.nucRadiusTrue : c.config.nucRadiusCompact;
+      });
+      minorBodies.forEach(m => {
+        m.targetA = trueScale ? m.config.realA : m.config.compactA;
+        m.targetE = trueScale ? m.config.realE : m.config.compactE;
+        m.targetRadius = trueScale ? m.config.radiusTrue : m.config.radiusCompact;
+      });
       scaleControl.querySelectorAll('button').forEach(button=>button.setAttribute('aria-pressed',String((button.dataset.scale==='true')===trueScale)));
       document.getElementById('scale-description').textContent=trueScale?'Proportional sizes and distances · original orbital motion':'Enlarged planets · compressed orbits · accelerated outer planets';
       updateHudScaleText();
@@ -1172,12 +3086,13 @@
       if (inLabMode) exitLabMode();
       playWarpSound();
       targetStar = null;
-      targetComet = false;
+      targetComet = null;
+      targetMinor = null;
 
       if (id === "sun") {
         targetBody = { config: PLANET_CONFIGS[0], group: sunGroup, radius: sunCfg.scaleRadius, currentDist: 0 };
-        cameraDistance = sunCfg.scaleRadius * 3.2;
-        cameraPitch = 0.25;
+        cameraDistance = Math.max(sunCfg.scaleRadius * 13, isSizeToScale ? 12 : 340);
+        cameraPitch = 0.22;
       } else {
         const match = celestialMeshes.find(function (m) { return m.config.id === id; });
         if (!match) return;
@@ -1186,7 +3101,7 @@
         cameraDistance = Math.max(0.002, curR * 4.2);
         cameraPitch = 0.22;
         const curAngle = Math.atan2(match.group.position.x, match.group.position.z);
-        cameraYaw = curAngle + 0.35;
+        cameraYaw = curAngle + Math.PI - 0.90;
       }
 
       updateDockActive(id);
@@ -1203,7 +3118,8 @@
       playWarpSound();
       targetBody = null;
       targetStar = null;
-      targetComet = false;
+      targetComet = null;
+      targetMinor = null;
       activeSystemView = "system";
       cameraDistance = isTrueScale ? 7800 : illustratedOverviewDistance();
       cameraPitch = 0.52;
@@ -1219,14 +3135,16 @@
       playWarpSound();
       targetBody = null;
       targetStar = null;
-      targetComet = false;
+      targetComet = null;
+      targetMinor = null;
       activeSystemView = "inner";
       cameraDistance = isTrueScale ? 520 : 380;
       cameraPitch = 0.44;
       updateDockActive("inner");
     }
 
-    function flyToComet() {
+    function flyToComet(cometObj) {
+      const c = cometObj && cometObj.group ? cometObj : comets[0];
       beginTravel();
       targetMoon = null;
       moonParent = null;
@@ -1235,12 +3153,66 @@
       playWarpSound();
       targetBody = null;
       targetStar = null;
-      targetComet = true;
-      cameraDistance = 8;
-      cameraPitch = 0.22;
-      const angle = Math.atan2(cometGroup.position.x, cometGroup.position.z);
-      cameraYaw = angle + Math.PI * 0.4;
+      targetMinor = null;
+      targetComet = c;
+      const ang = Math.atan2(c.group.position.x, c.group.position.z);
+      // Frame the whole comet (coma + sweeping ion & dust tails) as one cohesive object.
+      // Users can still zoom manually all the way in to inspect the true-scale nucleus.
+      const tailScale = isTrueScale ? c.config.tailScaleTrue : c.config.tailScaleCompact;
+      cameraDistance = Math.max(22, 42 * tailScale);
+      cameraPitch = 0.24;
+      cameraYaw = ang + Math.PI * 0.56;
       updateDockActive("comet");
+    }
+
+    function flyToMinor(minorObj) {
+      beginTravel();
+      targetMoon = null;
+      moonParent = null;
+      freeFlight = false;
+      if (inLabMode) exitLabMode();
+      playWarpSound();
+      targetBody = null;
+      targetStar = null;
+      targetComet = null;
+      targetMinor = minorObj;
+      const ang = Math.atan2(minorObj.group.position.x, minorObj.group.position.z);
+      cameraDistance = Math.max(1e-7, minorObj.currentRadius * 6.8);
+      cameraPitch = 0.22;
+      cameraYaw = ang + Math.PI * 0.55;
+      updateDockActive("system");
+    }
+
+    function flyToAsteroidBelt() {
+      beginTravel();
+      targetMoon = null; moonParent = null; freeFlight = false;
+      targetBody = null; targetStar = null; targetComet = null; targetMinor = null;
+      activeSystemView = "asteroid-belt";
+      cameraDistance = isTrueScale ? 1250 : 720;
+      cameraPitch = 0.68;
+      updateDockActive("system");
+    }
+
+    function flyToTrojans() {
+      const jup = celestialMeshes.find(m => m.config.id === "jupiter");
+      beginTravel();
+      targetMoon = null; moonParent = null; freeFlight = false;
+      targetBody = null; targetStar = null; targetComet = null; targetMinor = null;
+      activeSystemView = "trojans";
+      if (jup) cameraYaw = jup.angle + Math.PI * 0.15;
+      cameraDistance = isTrueScale ? 2400 : 950;
+      cameraPitch = 0.72;
+      updateDockActive("system");
+    }
+
+    function flyToKuiperBelt() {
+      beginTravel();
+      targetMoon = null; moonParent = null; freeFlight = false;
+      targetBody = null; targetStar = null; targetComet = null; targetMinor = null;
+      activeSystemView = "kuiper-belt";
+      cameraDistance = isTrueScale ? 16500 : illustratedOverviewDistance() * 1.15;
+      cameraPitch = 0.62;
+      updateDockActive("system");
     }
 
     function flyToStar(st) {
@@ -1252,8 +3224,9 @@
       playWarpSound();
       targetStar = st;
       targetBody = null;
-      targetComet = false;
-      cameraDistance = st.galaxy ? 10500 : 240;
+      targetComet = null;
+      targetMinor = null;
+      cameraDistance = st.galaxy ? 10500 : st.isStar ? Math.max(420, (st.radius || 32) * 14) : 14;
       cameraPitch = 0.15;
       cameraYaw = 0.0;
       if (st.isStar) { pendingStar = st; adaptationStart=-Infinity; }
@@ -1266,7 +3239,8 @@
       beginTravel();
       freeFlight = false;
       targetBody = null;
-      targetComet = false;
+      targetComet = null;
+      targetMinor = null;
       targetMoon = moon;
       moonParent = body;
       targetStar = { name: moon.config.name, pos: new THREE.Vector3(), spec: 'Moon of ' + body.config.name, dist: 'Circular orbit approximation', desc: 'Mean radius: ' + moon.config.radiusKm + ' km · ' + (moon.config.texFile ? 'surface map.' : 'illustrative surface.') };
@@ -1301,7 +3275,7 @@
     document.getElementById("dock-btn-neptune").onclick = function () { flyToPlanet("neptune"); };
     document.getElementById("dock-btn-scale").onclick = toggleDistanceScale;
     document.getElementById("dock-btn-size-scale").onclick = toggleSizeScale;
-    document.getElementById("dock-btn-comet").onclick = flyToComet;
+    document.getElementById("dock-btn-comet").onclick = function () { flyToComet(comets[0]); };
     document.getElementById("dock-btn-lab").onclick = enterLabMode;
 
 
@@ -1353,17 +3327,17 @@
 
     const orbitsBtn = document.getElementById("dock-btn-orbits");
     orbitsBtn.onclick = function () {
-      showOrbits = !showOrbits;
-      orbitLinesGroup.visible = showOrbits;
-      orbitsBtn.style.opacity = showOrbits ? "1" : "0.5";
+      cycleOrbitMode();
       playTone(420, 0.1, "sine", 0.04);
     };
 
     const soundBtn = document.getElementById("dock-btn-sound");
     soundBtn.onclick = function () {
-      soundEnabled = !soundEnabled;
+      setSoundEnabled(!soundEnabled);
       soundBtn.innerText = soundEnabled ? "🔊" : "🔇";
-      playTone(500, 0.1, "sine", 0.05);
+      const navAudio = document.getElementById('nav-audio');
+      if (navAudio) navAudio.textContent = soundEnabled ? 'Sound on' : 'Sound off';
+      playTone(500, 0.12);
     };
 
     window.addEventListener("keydown", function (e) {
@@ -1381,12 +3355,7 @@
         if (inLabMode) exitLabMode();
         starDrawer.style.display = "none";
       } else if (e.code === "KeyO") {
-        showOrbits = !showOrbits;
-        orbitLinesGroup.visible = showOrbits;
-        orbitsBtn.style.opacity = showOrbits ? "1" : "0.5";
-        const orbitControl = document.getElementById('nav-orbits');
-        orbitControl.textContent = showOrbits ? 'Hide orbits' : 'Show orbits';
-        orbitControl.setAttribute('aria-pressed', String(showOrbits));
+        cycleOrbitMode();
       } else if (e.code.startsWith('Arrow')) {
         e.preventDefault();
         if (e.code === 'ArrowLeft') cameraYaw += 0.1;
@@ -1407,12 +3376,15 @@
         if (e.code === 'KeyD') freeFocus.addScaledVector(right, step);
         if (e.code === 'KeyQ') freeFocus.addScaledVector(up, step);
         if (e.code === 'KeyE') freeFocus.addScaledVector(up, -step);
+      } else if (e.code === "KeyR") {
+        flyToSystemOverview();
       } else if (e.code === "KeyH") {
         hudVisible = !hudVisible;
         const op = hudVisible ? "1" : "0";
-        document.getElementById("telemetry-hud").style.opacity = op;
-        document.getElementById("flight-dock").style.opacity = op;
-        document.getElementById("hotkey-hint").style.opacity = op;
+        ["telemetry-hud", "navigator", "scale-control", "camera-controls"].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) { el.style.opacity = op; el.style.pointerEvents = hudVisible ? "" : "none"; }
+        });
       }
     });
 
@@ -1435,11 +3407,24 @@
 
       const candidates = celestialMeshes.map(function (m) { return m.mesh; });
       candidates.push(sunMesh);
+      const exoMeshesAll = [];
+      stellarGlows.forEach(function (stObj) {
+        candidates.push(stObj.core);
+        stObj.exoMeshes.forEach(function (eObj) {
+          if (eObj.cfg?.name) { candidates.push(eObj.mesh); exoMeshesAll.push(eObj); }
+        });
+      });
       const intersects = raycaster.intersectObjects(candidates);
 
       if (intersects.length > 0) {
         const hit = intersects[0].object;
-        return celestialMeshes.find(function (m) { return m.mesh === hit; }) || (hit === sunMesh ? { config: sunCfg } : null);
+        const planetHit = celestialMeshes.find(function (m) { return m.mesh === hit; });
+        if (planetHit) return planetHit;
+        const exoHit = exoMeshesAll.find(function (eObj) { return eObj.mesh === hit; });
+        if (exoHit) return { config: { name: exoHit.cfg.name }, exo: exoHit };
+        if (hit === sunMesh) return { config: sunCfg };
+        const starHit = stellarGlows.find(function (stObj) { return stObj.core === hit; });
+        if (starHit) return { config: { id: starHit.star.id, name: starHit.star.name }, star: starHit.star };
       }
 
       // Screen-space proximity search (22px radius) so small scaled terrestrial planets are easy to hover & click
@@ -1488,14 +3473,38 @@
       }
 
       if (!inLabMode && !isDragging) {
-        if(performance.now()-lastHoverCheck<70)return;
-        lastHoverCheck=performance.now();
+        if (performance.now() - lastHoverCheck < 70) return;
+        lastHoverCheck = performance.now();
         const matched = findHoveredOrClickedPlanet(e.clientX, e.clientY);
         if (matched) {
           tooltip.style.display = "block";
           tooltip.style.left = e.clientX + "px";
           tooltip.style.top = e.clientY + "px";
           tooltip.innerText = matched.config.name + " (Click to fly)";
+          document.body.style.cursor = "pointer";
+          return;
+        }
+        // Check moons, comets, asteroids/minor bodies, exoplanets, probes, and named stars for hover labels.
+        const extras = [];
+        celestialMeshes.forEach(body => body.moonMeshes.forEach(moon => extras.push({ pos: moon.mesh.getWorldPosition(new THREE.Vector3()), name: moon.config.name })));
+        FAMOUS_STARS.forEach(star => extras.push({ pos: star.pos, name: star.name }));
+        stellarGlows.forEach(stObj => stObj.exoMeshes.forEach(eObj => { if (eObj.cfg?.name) extras.push({ pos: eObj.mesh.getWorldPosition(new THREE.Vector3()), name: eObj.cfg.name }); }));
+        spacecraft.forEach(craft => { if (craft.group.visible) extras.push({ pos: craft.group.position, name: craft.destination.name }); });
+        comets.forEach(c => extras.push({ pos: c.group.position, name: c.config.name + " (Comet)" }));
+        minorBodies.forEach(m => extras.push({ pos: m.group.position, name: m.config.name }));
+        let best = null, bestD = 22;
+        const proj = new THREE.Vector3();
+        extras.forEach(ex => {
+          proj.copy(ex.pos).project(camera);
+          if (proj.z < -1 || proj.z > 1) return;
+          const d = Math.hypot((proj.x + 1) * innerWidth / 2 - e.clientX, (1 - proj.y) * innerHeight / 2 - e.clientY);
+          if (d < bestD) { bestD = d; best = ex; }
+        });
+        if (best) {
+          tooltip.style.display = "block";
+          tooltip.style.left = e.clientX + "px";
+          tooltip.style.top = e.clientY + "px";
+          tooltip.innerText = best.name + " (Click to fly)";
           document.body.style.cursor = "pointer";
           return;
         }
@@ -1512,21 +3521,29 @@
 
       const matched = findHoveredOrClickedPlanet(e.clientX, e.clientY);
       if (matched) {
-        flyToPlanet(matched.config.id);
+        if (matched.exo) flyToExoplanet(matched.exo);
+        else if (matched.star) flyToStar(matched.star);
+        else flyToPlanet(matched.config.id);
         return;
       }
       // Screen-space targets remain usable for tiny, distant bodies on touch.
       const candidates = [];
-      celestialMeshes.forEach(body => body.moonMeshes.forEach(moon => candidates.push({ position: moon.mesh.getWorldPosition(new THREE.Vector3()), go: () => flyToMoon(body, moon) })));
-      FAMOUS_STARS.forEach(star => candidates.push({position:star.pos, go:()=>flyToStar(star)}));
-      spacecraft.forEach(craft => candidates.push({position:craft.group.position, go:()=>{flyToStar(craft.destination);cameraDistance=6;}}));
-      candidates.push({position:cometGroup.position,go:flyToComet});
-      let closest = 24, selected = null;
+      celestialMeshes.forEach(body => body.moonMeshes.forEach(moon => candidates.push({ position: moon.mesh.getWorldPosition(new THREE.Vector3()), priority: 2, go: () => flyToMoon(body, moon) })));
+      stellarGlows.forEach(stObj => stObj.exoMeshes.forEach(eObj => {
+        if (eObj.cfg?.name) candidates.push({ position: eObj.mesh.getWorldPosition(new THREE.Vector3()), priority: 2, go: () => flyToExoplanet(eObj) });
+      }));
+      comets.forEach(c => candidates.push({position:c.group.position, priority: 2, go:()=>flyToComet(c)}));
+      minorBodies.forEach(m => candidates.push({position:m.group.position, priority: 2, go:()=>flyToMinor(m)}));
+      spacecraft.forEach(craft => { if (craft.group.visible) candidates.push({position:craft.group.position, priority: 2, go:()=>{flyToStar(craft.destination);cameraDistance=6;}}); });
+      FAMOUS_STARS.forEach(star => candidates.push({position:star.pos, priority: 1, go:()=>flyToStar(star)}));
+      let closest = 24, bestPrio = 0, selected = null;
       candidates.forEach(candidate => {
         const p = candidate.position.clone().project(camera);
         if (p.z < -1 || p.z > 1) return;
         const distance = Math.hypot((p.x + 1) * innerWidth / 2 - e.clientX, (1 - p.y) * innerHeight / 2 - e.clientY);
-        if (distance < closest) { closest = distance; selected = candidate; }
+        if (distance < 24 && (candidate.priority > bestPrio || (candidate.priority === bestPrio && distance < closest))) {
+          closest = distance; bestPrio = candidate.priority; selected = candidate;
+        }
       });
       if (selected) selected.go();
     });
@@ -1543,7 +3560,7 @@
 
     window.addEventListener("resize", function () {
       camera.aspect = window.innerWidth / window.innerHeight;
-      if(!isTrueScale && activeSystemView==='system' && !targetBody && !targetStar && !targetComet && !freeFlight)cameraDistance=illustratedOverviewDistance();
+      if(!isTrueScale && activeSystemView==='system' && !targetBody && !targetStar && !targetComet && !targetMinor && !freeFlight)cameraDistance=illustratedOverviewDistance();
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
@@ -1557,8 +3574,8 @@
     let pendingStar = null;
     let adaptationSource = {position:sunGroup.position, color:'#fffdf5'};
     let travelProgress = 0;
-    const brightSources = [{ position:sunGroup.position, radius:sunCfg.scaleRadius, id:'sun' }];
-    stellarGlows.forEach(star=>brightSources.push({position:star.group.position,radius:22,id:star.group.uuid}));
+    const brightSources = [{ position: sunGroup.position, radius: sunCfg.scaleRadius, id: 'sun', color: '#fff5dc' }];
+    stellarGlows.forEach(star => brightSources.push({ position: star.group.position, radius: star.starR || 28, id: star.group.uuid, color: star.star.colorCss }));
     const sourceOffset = new THREE.Vector3();
     const moonMarkers = ['moon','parent'].map(() => {
       const label=document.createElement('div');
@@ -1570,22 +3587,68 @@
     const telemetryRows = Array.from(document.querySelectorAll('.hud-metric-row'));
     const telemetryFields = ['name','radius','vol','dist','speed','flux'].map(key=>document.getElementById(key==='name'?'hud-target-name':'hud-val-'+key));
 
-    function animate() {
+      function animate() {
       requestAnimationFrame(animate);
       const dt = Math.min(0.1, clock.getDelta());
-      orbitLinesGroup.visible = true;
-      celestialMeshes.forEach(item => { item.orbitLine.visible = showOrbits || targetBody === item; });
-      cometOrbitLine.visible = false;
+      starUniforms.uTime.value += dt;
+      const showMainOrbits = orbitMode === "main" || orbitMode === "all";
+      const showAllOrbits = orbitMode === "all";
+      orbitLinesGroup.visible = orbitMode !== "off";
+      celestialMeshes.forEach(item => { item.orbitLine.visible = showMainOrbits || (orbitMode !== "off" && targetBody === item); });
 
-      // Smoothly interpolate belt and comet scales during distance scale transitions
-      currentAstScale = THREE.MathUtils.lerp(currentAstScale, astTargetScale, dt * 3.5);
-      astPoints.scale.set(currentAstScale, 1, currentAstScale);
+      // Smoothly interpolate belt blends during distance scale transitions
+      const scaleEase = 1 - Math.exp(-dt * 3.5);
+      const prevBeltBlend = currentBeltBlend;
+      currentBeltBlend = THREE.MathUtils.lerp(currentBeltBlend, targetBeltBlend, scaleEase);
+      if (Math.abs(currentBeltBlend - targetBeltBlend) < 0.0005) currentBeltBlend = targetBeltBlend;
+      const beltChanged = Math.abs(currentBeltBlend - prevBeltBlend) > 0.00001;
+      if (beltChanged) {
+        asteroidBelt.applyBlend(currentBeltBlend);
+        kuiperBelt.applyBlend(currentBeltBlend);
+      }
+      const jupItem = celestialMeshes.find(m => m.config.id === "jupiter");
+      if (jupItem) {
+        if (beltChanged || Math.abs(jupItem.currentDist - jupItem.targetDist) > 0.05) {
+          const jR = jupItem.currentDist;
+          const halfW = THREE.MathUtils.lerp(52, 16, currentBeltBlend);
+          jupiterTrojans.applyBlend(currentBeltBlend, [jR - halfW, jR + halfW], [jR - halfW, jR + halfW]);
+        }
+        jupiterTrojans.group.rotation.y = -jupItem.angle;
+      }
+      if (!isOrbitPaused) {
+        asteroidBelt.group.rotation.y += dt * 0.006 * timeScale;
+        kuiperBelt.group.rotation.y += dt * 0.0012 * timeScale;
+      }
 
-      currentKbScale = THREE.MathUtils.lerp(currentKbScale, kbTargetScale, dt * 3.5);
-      kbPoints.scale.set(currentKbScale, 1, currentKbScale);
+      comets.forEach(c => {
+        c.orbitLine.visible = showAllOrbits || (orbitMode !== "off" && targetComet === c);
+        c.orbitLine.material.opacity = targetComet === c ? 0.56 : 0.17;
+        const da = Math.abs(c.currentA - c.targetA);
+        const de = Math.abs(c.currentE - c.targetE);
+        if (da > 0.01 || de > 0.0001) {
+          c.currentA = da < 0.05 ? c.targetA : THREE.MathUtils.lerp(c.currentA, c.targetA, scaleEase);
+          c.currentE = de < 0.0002 ? c.targetE : THREE.MathUtils.lerp(c.currentE, c.targetE, scaleEase);
+          updateKeplerOrbitLine(c.orbitLine, c.currentA, c.currentE, c.frameQuat, 720);
+        }
+        c.currentNucRadius = THREE.MathUtils.lerp(c.currentNucRadius, c.targetNucRadius, scaleEase);
+        c.nucleus.scale.setScalar(c.currentNucRadius);
+        c.nucleus.material.bumpScale = c.currentNucRadius * 0.04;
+      });
 
-      currentCometA = THREE.MathUtils.lerp(currentCometA, cometTargetA, dt * 3.5);
-      cometOrbitLine.scale.set(currentCometA, 1, currentCometA);
+      minorBodies.forEach(m => {
+        m.orbitLine.visible = showAllOrbits || (orbitMode !== "off" && targetMinor === m);
+        m.orbitLine.material.opacity = targetMinor === m ? 0.56 : 0.13;
+        const da = Math.abs(m.currentA - m.targetA);
+        const de = Math.abs(m.currentE - m.targetE);
+        if (da > 0.01 || de > 0.0001) {
+          m.currentA = da < 0.05 ? m.targetA : THREE.MathUtils.lerp(m.currentA, m.targetA, scaleEase);
+          m.currentE = de < 0.0002 ? m.targetE : THREE.MathUtils.lerp(m.currentE, m.targetE, scaleEase);
+          updateKeplerOrbitLine(m.orbitLine, m.currentA, m.currentE, m.frameQuat, 180);
+        }
+        m.currentRadius = THREE.MathUtils.lerp(m.currentRadius, m.targetRadius, scaleEase);
+        m.mesh.scale.setScalar(m.currentRadius);
+        m.mesh.material.bumpScale = m.currentRadius * 0.045;
+      });
 
       // Smoothly interpolate planet object sizes
       celestialMeshes.forEach(function (item) {
@@ -1594,16 +3657,38 @@
       });
 
       const sunTargetScale = isSizeToScale ? 1.0 : (sunCfg.compactRadius / sunCfg.scaleRadius);
-      sunMesh.scale.setScalar(THREE.MathUtils.lerp(sunMesh.scale.x,sunTargetScale,1-Math.exp(-dt*4)));
-      sunMesh.rotation.y += dt * 0.025;
+      sunMesh.scale.setScalar(THREE.MathUtils.lerp(sunMesh.scale.x, sunTargetScale, 1 - Math.exp(-dt * 4)));
+      if (!isOrbitPaused) sunMesh.rotation.y += dt * 0.025;
+
+      // Animate distant named stars (pulsing supergiants, orbiting binary companions, exoplanets)
+      stellarGlows.forEach((stObj) => {
+        const pulse = stObj.star.pulse ? (1 + Math.sin(starUniforms.uTime.value * 1.6 + stObj.phase) * 0.05) : 1;
+        stObj.core.scale.setScalar(pulse);
+        if (stObj.companionObj) {
+          stObj.companionObj.angle += dt * 0.16;
+          stObj.companionObj.mesh.position.set(Math.cos(stObj.companionObj.angle) * stObj.companionObj.dist, 0, Math.sin(stObj.companionObj.angle) * stObj.companionObj.dist);
+        }
+        stObj.exoMeshes.forEach((eObj) => {
+          if (!isOrbitPaused) {
+            eObj.angle += dt * eObj.speed * Math.min(4, timeScale);
+            eObj.mesh.rotation.y += dt * 0.4;
+          }
+          eObj.mesh.position.set(Math.cos(eObj.angle) * eObj.dist, 0, Math.sin(eObj.angle) * eObj.dist);
+        });
+      });
 
       celestialMeshes.forEach(item=>{
         item.currentDist=THREE.MathUtils.lerp(item.currentDist,item.targetDist,1-Math.exp(-dt*3.5));
         item.orbitLine.scale.set(item.currentDist,1,item.currentDist);
         item.group.position.set(Math.cos(item.angle)*item.currentDist,0,Math.sin(item.angle)*item.currentDist);
+        const showMoonTracks = showMainOrbits && (targetBody === item || moonParent === item);
         item.moonMeshes.forEach((moon,i)=>{
           const displayDist=isSizeToScale?moon.config.dist:Math.max(moon.config.dist,(item.config.compactRadius*3)+(i*item.config.compactRadius*.7));
           moon.mesh.position.set(Math.cos(moon.angle)*displayDist,0,Math.sin(moon.angle)*displayDist);
+          if (moon.orbitLine) {
+            moon.orbitLine.scale.set(displayDist, 1, displayDist);
+            moon.orbitLine.visible = showMoonTracks;
+          }
         });
       });
       if (!isOrbitPaused) {
@@ -1616,8 +3701,8 @@
           const pz = Math.sin(item.angle) * item.currentDist;
           item.group.position.set(px, 0, pz);
 
-          item.mesh.rotation.y += dt * 0.5;
-          if (item.earthClouds) item.earthClouds.rotation.y += dt * 0.65;
+          item.mesh.rotation.y += dt * 0.45 * (item.config.spinRate ?? 1.0);
+          if (item.earthClouds) item.earthClouds.rotation.y += dt * 0.52;
 
           item.moonMeshes.forEach(function (m) {
             m.angle += dt * 0.8 * m.config.speed * timeScale;
@@ -1627,37 +3712,76 @@
           });
         });
 
-        // Orbit Halley's Comet
-        const cometMeanAnomaly = (simTime * 0.04) % (Math.PI * 2);
-        let cometEccAnomaly = cometMeanAnomaly;
-        for (let j = 0; j < 4; j++) {
-          cometEccAnomaly = cometMeanAnomaly + 0.967 * Math.sin(cometEccAnomaly);
-        }
-        const cometTrueAnomaly = 2 * Math.atan2(
-          Math.sqrt(1 + 0.967) * Math.sin(cometEccAnomaly / 2),
-          Math.sqrt(1 - 0.967) * Math.cos(cometEccAnomaly / 2)
-        );
-        const cometNormR = (1 - 0.967 * 0.967) / (1 + 0.967 * Math.cos(cometTrueAnomaly));
-        const cometR = currentCometA * cometNormR;
-        cometGroup.position.set(
-          Math.cos(cometTrueAnomaly) * cometR,
-          Math.sin(cometTrueAnomaly) * (currentCometA * 0.005),
-          Math.sin(cometTrueAnomaly) * cometR
-        );
-
-        const antiSolarDir = cometGroup.position.clone().normalize();
-        ionPoints.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), antiSolarDir);
-
-        const cometVel = new THREE.Vector3(-Math.sin(cometTrueAnomaly), 0, Math.cos(cometTrueAnomaly)).normalize();
-        const dustDir = antiSolarDir.clone().multiplyScalar(0.8).sub(cometVel.multiplyScalar(0.3)).normalize();
-        dustPoints.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dustDir);
-
-        const cometLuminosity = Math.max(0.1, Math.min(1.8, 220 / Math.max(30, cometR)));
-        ionPoints.scale.set(1.0, 1.0, cometLuminosity);
-        dustPoints.scale.set(1.1, 1.1, cometLuminosity * 0.85);
-        ionPoints.material.opacity = Math.min(0.55, cometLuminosity * 0.38);
-        dustPoints.material.opacity = Math.min(0.42, cometLuminosity * 0.28);
+        comets.forEach(c => {
+          c.nucleus.rotation.x += dt * 0.22;
+          c.nucleus.rotation.y += dt * 0.34;
+        });
+        minorBodies.forEach(m => {
+          m.mesh.rotation.y += dt * 0.35;
+          m.mesh.rotation.x += dt * 0.10;
+        });
       }
+
+      celestialMeshes.forEach(item => {
+        if (item.saturnRingUniforms) {
+          item.saturnRingUniforms.uPlanetPos.value.copy(item.group.position);
+          item.saturnRingUniforms.uPlanetRadius.value = item.config.scaleRadius * item.currentSizeScale;
+        }
+      });
+
+      // Sync all comets' positions & 3D tails every frame so scale toggles while paused stay aligned.
+      comets.forEach(c => {
+        const cfg = c.config;
+        const meanAnomaly = (cfg.phase + simTime * cfg.meanMotion) % (Math.PI * 2);
+        const eccAnomaly = solveKepler(meanAnomaly, c.currentE);
+        const trueAnomaly = 2 * Math.atan2(
+          Math.sqrt(1 + c.currentE) * Math.sin(eccAnomaly * 0.5),
+          Math.sqrt(1 - c.currentE) * Math.cos(eccAnomaly * 0.5)
+        );
+        const r = sampleKeplerWorld(c.currentA, c.currentE, trueAnomaly, c.frameQuat, c.group.position);
+
+        tmpVecA.copy(c.group.position).normalize(); // Anti-solar direction
+        c.ionTail.quaternion.setFromUnitVectors(tmpVecZ, tmpVecA);
+
+        sampleKeplerTangentWorld(c.currentE, trueAnomaly, c.frameQuat, tmpVecB);
+        tmpVecB.multiplyScalar(-0.32).addScaledVector(tmpVecA, 0.82).normalize();
+        c.dustTail.quaternion.setFromUnitVectors(tmpVecZ, tmpVecB);
+
+        const lumBase = Math.max(0.18, Math.min(1.65, 220 / Math.max(30, r)));
+        const tailModeScale = THREE.MathUtils.lerp(cfg.tailScaleTrue, cfg.tailScaleCompact, currentBeltBlend);
+        c.__lumBase = lumBase;
+        c.__tailModeScale = tailModeScale;
+        c.ionTail.scale.set(0.9 * tailModeScale, 0.9 * tailModeScale, lumBase * tailModeScale);
+        c.dustTail.scale.set(1.0 * tailModeScale, 1.0 * tailModeScale, lumBase * 0.85 * tailModeScale);
+        c.comaSprite.scale.setScalar((2.4 + lumBase * 2.2) * tailModeScale);
+        c.comaOuter.scale.setScalar((6.8 + lumBase * 5.6) * tailModeScale);
+        c.sparks.quaternion.setFromUnitVectors(tmpVecZ, tmpVecA);
+        if (!isOrbitPaused) {
+          for (let i = 0; i < cometSparkCount; i++) {
+            c.sparkLife[i] = (c.sparkLife[i] + dt * 0.25) % 1;
+            const lf = c.sparkLife[i];
+            const spr = (0.35 + lf * 3.4) * tailModeScale;
+            c.sparkPos[i * 3] = Math.sin(i * 12.9898 + cfg.seed) * spr;
+            c.sparkPos[i * 3 + 1] = Math.cos(i * 78.233 + cfg.seed) * spr;
+            c.sparkPos[i * 3 + 2] = lf * 52 * lumBase * tailModeScale;
+          }
+          c.sparkGeo.attributes.position.needsUpdate = true;
+        }
+        c.ionTail.material.uniforms.uTime.value = starUniforms.uTime.value * 1.4;
+        c.dustTail.material.uniforms.uTime.value = starUniforms.uTime.value * 0.8;
+      });
+
+      // Sync named asteroids, centaur, and Kuiper belt object.
+      minorBodies.forEach(m => {
+        const cfg = m.config;
+        const meanAnomaly = (cfg.phase + simTime * cfg.meanMotion) % (Math.PI * 2);
+        const eccAnomaly = solveKepler(meanAnomaly, m.currentE);
+        const trueAnomaly = 2 * Math.atan2(
+          Math.sqrt(1 + m.currentE) * Math.sin(eccAnomaly * 0.5),
+          Math.sqrt(1 - m.currentE) * Math.cos(eccAnomaly * 0.5)
+        );
+        sampleKeplerWorld(m.currentA, m.currentE, trueAnomaly, m.frameQuat, m.group.position);
+      });
 
       // Camera Look-At Target Lerp
       if(freeFlight&&!inLabMode){targetLookAt.copy(freeFocus);
@@ -1665,16 +3789,19 @@
         targetLookAt.set(-14, 0, 0);
       } else if (targetStar) {
         if (targetMoon) { moonParent.group.updateWorldMatrix(true,true); targetMoon.mesh.getWorldPosition(targetStar.pos); }
+        else if (targetStar.isExo && targetStar.exoRef) { targetStar.exoRef.mesh.getWorldPosition(targetStar.pos); }
         targetLookAt.copy(targetStar.pos);
       } else if (targetComet) {
-        targetLookAt.copy(cometGroup.position);
+        targetLookAt.copy(targetComet.group.position);
+      } else if (targetMinor) {
+        targetLookAt.copy(targetMinor.group.position);
       } else if (targetBody) {
         targetLookAt.copy(targetBody.group.position);
       } else {
         targetLookAt.set(0, 0, 0);
       }
 
-      if (travel && targetBody && targetBody.config.id !== 'sun') cameraYaw = Math.atan2(targetBody.group.position.x,targetBody.group.position.z) + 0.35;
+      if (travel && targetBody && targetBody.config.id !== 'sun') cameraYaw = Math.atan2(targetBody.group.position.x, targetBody.group.position.z) + Math.PI - 0.90;
       const response=1-Math.exp(-dt*14);
       renderPan.lerp(panOffset,response);
       const desiredLook = targetLookAt.clone().add(renderPan);
@@ -1695,30 +3822,38 @@
           travelProgress=0;
           if(t===1){travel.phase='move';travel.age=0;}
         } else {
-          if(travel.duration===null)travel.duration=Math.min(9,1.5+Math.log1p(travel.start.distanceTo(destinationEye)/100)*1.05);
-          const t=Math.min(1,travel.age/travel.duration),eased=smoothStep(t);
-          travelProgress=t;
-          if (targetBody && targetBody.config.id !== 'sun') {
-            // Approach around the planet, rather than crossing through it on a
-            // straight line and revealing the opposite hemisphere in one frame.
-            const from = travel.start.clone().sub(desiredLook);
-            const startDistance = from.length();
-            if (startDistance > 0.000001) {
-              const direction = from.normalize();
-              const endDirection = desiredOffset.clone().normalize();
-              const arc = new THREE.Quaternion().setFromUnitVectors(direction, endDirection);
-              direction.applyQuaternion(new THREE.Quaternion().slerp(arc, eased));
-              const distance = THREE.MathUtils.lerp(startDistance, cameraDistance, eased);
-              camera.position.copy(desiredLook).addScaledVector(direction, distance);
+          if(travel.duration===null){
+            activeTravelSpan = travel.start.distanceTo(destinationEye);
+            if (targetStar?.isStar) {
+              // Interstellar journeys breathe slowly so you feel distance and watch the star brighten before arriving.
+              travel.duration = Math.min(18.0, 9.5 + Math.log1p(activeTravelSpan / 20000) * 3.8);
             } else {
-              camera.position.lerpVectors(travel.start, destinationEye, eased);
+              travel.duration = Math.min(11.5, 2.2 + Math.log1p(activeTravelSpan / 100) * 1.12);
             }
+          }
+          const t = Math.min(1, travel.age / travel.duration);
+          // Blend smoothStep with gentle ease-out settle so final approach slows gracefully.
+          const settle = smoothStep(t) * 0.45 + (1 - Math.pow(1 - t, 2.8)) * 0.55;
+          travelProgress = t;
+          const from = travel.start.clone().sub(desiredLook);
+          const startDistance = from.length();
+          if (startDistance > 1e-8 && cameraDistance > 1e-8) {
+            const direction = from.normalize();
+            const endDirection = desiredOffset.clone().normalize();
+            const arc = new THREE.Quaternion().setFromUnitVectors(direction, endDirection);
+            direction.applyQuaternion(new THREE.Quaternion().slerp(arc, settle));
+            // Logarithmic radial interpolation eliminates the exponentially fast end-slam.
+            const logDist = THREE.MathUtils.lerp(Math.log(startDistance), Math.log(cameraDistance), settle);
+            camera.position.copy(desiredLook).addScaledVector(direction, Math.exp(logDist));
           } else {
-            camera.position.lerpVectors(travel.start,destinationEye,eased);
+            camera.position.lerpVectors(travel.start, destinationEye, settle);
           }
           curLookAt.copy(desiredLook);
           if(t===1){
             travel=null;orbitOffset.copy(desiredOffset);
+            activeTravelSpan = 0;
+            setTravelAudio(false, 0, 0);
+            playArrivalSound();
             if(pendingStar&&!adaptedStars.has(pendingStar.id)){
               adaptedStars.add(pendingStar.id);adaptationStart=performance.now();
               adaptationSource={position:pendingStar.pos,color:pendingStar.colorCss};
@@ -1743,7 +3878,7 @@
         const cos = Math.cos(angle), sin = Math.sin(angle);
         const anchorX = radius * cos, anchorZ = radius * sin;
         const distance = Math.hypot(camera.position.x - anchorX, camera.position.y, camera.position.z - anchorZ);
-        const enabled = showOrbits || targetBody === body;
+        const enabled = showMainOrbits || (orbitMode !== "off" && targetBody === body);
         local.line.visible = enabled && distance < radius * 0.5;
         if (!local.line.visible) return;
         body.orbitLine.visible = false;
@@ -1774,8 +3909,8 @@
         const ratio = distance / source.radius;
         if (ratio < nearestRatio) { nearestRatio = ratio; nearestBright = source; }
       });
-      // Keep the near plane in front of tiny bodies when zoomed in.
-      const near = Math.max(0.000001, Math.min(0.0001, cameraDistance * 0.01));
+      // Keep the near plane in front of tiny true-scale bodies when zoomed in.
+      const near = Math.max(1e-9, Math.min(0.0001, cameraDistance * 0.01));
       if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
       if(!travel || travel.phase!=='aim')camera.lookAt(curLookAt);
       camera.updateMatrixWorld();
@@ -1790,17 +3925,29 @@
       const minHaloPixels = 8 + 20 * Math.min(1, 520 / Math.max(1, distToSun));
       const minHaloSize = viewHeightAtSun * minHaloPixels / Math.max(1, window.innerHeight);
       const visibleSunRadius = sunCfg.scaleRadius * sunMesh.scale.x;
-      const haloSize = Math.max(visibleSunRadius * (isTrueScale?8:3), minHaloSize);
-      sunCoreGlare.scale.set(haloSize * 0.65, haloSize * 0.65, 1);
-      sunOuterCorona.scale.set(haloSize, haloSize, 1);
-      sunCoreGlare.material.opacity = 0.9;
-      sunOuterCorona.material.opacity = 0.7;
+      const haloSize = Math.max(visibleSunRadius * (isTrueScale ? 18 : 11), minHaloSize * 1.45);
+      sunCoreGlare.scale.set(haloSize * 0.55, haloSize * 0.55, 1);
+      sunOuterCorona.scale.set(haloSize * 1.25, haloSize * 1.25, 1);
+      sunCrossGlare.scale.set(haloSize * 0.9, haloSize * 0.9, 1);
+      sunCoreGlare.material.opacity = 0.98;
+      sunOuterCorona.material.opacity = 0.82;
       stellarGlows.forEach(function (star) {
         const distance = star.group.position.distanceTo(camera.position);
         const viewHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-        const minimum = viewHeight * (8 + 20 * Math.min(1, 520 / Math.max(1, distance))) / Math.max(1, window.innerHeight);
-        const size = Math.max(176, minimum);
+        const minimum = viewHeight * (8 + 14 * Math.min(1, 3000 / Math.max(1, distance))) / Math.max(1, window.innerHeight);
+        const size = Math.max(star.starR * 15, minimum);
         star.glow.scale.set(size, size, 1);
+        star.hotCore.scale.set(size * 0.72, size * 0.72, 1);
+        star.outerBlaze.scale.set(size * 1.85, size * 1.85, 1);
+        if (star.companionObj && star.companionObj.glow) {
+          const cDist = star.companionObj.mesh.getWorldPosition(markerPoint).distanceTo(camera.position);
+          const cViewH = 2 * cDist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+          const cMin = cViewH * (8 + 14 * Math.min(1, 3000 / Math.max(1, cDist))) / Math.max(1, window.innerHeight);
+          const cSize = Math.max(star.companionObj.radius * 15, cMin);
+          star.companionObj.glow.scale.set(cSize, cSize, 1);
+          star.companionObj.hotCore.scale.set(cSize * 0.72, cSize * 0.72, 1);
+          star.companionObj.outerBlaze.scale.set(cSize * 1.85, cSize * 1.85, 1);
+        }
       });
 
       // Telemetry HUD Update
@@ -1822,13 +3969,24 @@
           vel = "—";
           fluxText = "< 0.001%";
         } else if (targetComet) {
-          name = "1P/Halley (Comet)";
-          radiusText = "11 × 8 × 8 km Nucleus";
-          volText = "Dirty Snowball (0.00000001× Earth)";
-          const liveCometDist = cometGroup.position.length();
+          const cfg = targetComet.config;
+          name = cfg.name + " (Comet)";
+          radiusText = cfg.nucleusText;
+          volText = cfg.volText;
+          const liveCometDist = targetComet.group.position.length();
           const auVal = liveCometDist / 175;
           distAu = auVal.toFixed(3) + " AU (" + (auVal * 149.6).toFixed(1) + "M km)";
-          vel = (54.5 * (150 / Math.max(50, liveCometDist))).toFixed(1) + " km/s";
+          vel = (cfg.speedRef * (150 / Math.max(50, liveCometDist))).toFixed(1) + " km/s";
+          fluxText = auVal > 0 ? (100 / (auVal * auVal)).toFixed(1) + "%" : "100%";
+        } else if (targetMinor) {
+          const cfg = targetMinor.config;
+          name = cfg.name;
+          radiusText = cfg.sizeText;
+          volText = cfg.volText;
+          const liveDist = targetMinor.group.position.length();
+          const auVal = liveDist / 175;
+          distAu = auVal.toFixed(3) + " AU (" + (auVal * 149.6).toFixed(1) + "M km)";
+          vel = (29.8 / Math.sqrt(Math.max(0.2, auVal))).toFixed(2) + " km/s";
           fluxText = auVal > 0 ? (100 / (auVal * auVal)).toFixed(1) + "%" : "100%";
         } else if (targetBody) {
           name = targetBody.config.name;
@@ -1856,7 +4014,39 @@
         telemetryFields[5].textContent = fluxText;
       }
 
-      sky.position.copy(camera.position);
+      deepFieldUniforms.uTime.value = starUniforms.uTime.value;
+      // Quiet occasional shooting star across the distant sky dome
+      const nowS = starUniforms.uTime.value;
+      if (!meteor.active && nowS >= meteor.nextAt) {
+        meteor.active = true;
+        meteor.age = 0;
+        meteor.dur = 1.1 + Math.random() * 0.7;
+        const th = Math.random() * Math.PI * 2;
+        const ph = 0.25 + Math.random() * 1.1;
+        meteor.origin.set(Math.sin(ph) * Math.cos(th), Math.cos(ph), Math.sin(ph) * Math.sin(th)).multiplyScalar(1150000);
+        meteor.dir.set(Math.random() - 0.5, -0.35 - Math.random() * 0.3, Math.random() - 0.5).normalize();
+      }
+      if (meteor.active) {
+        meteor.age += dt;
+        const mt = meteor.age / meteor.dur;
+        if (mt >= 1) {
+          meteor.active = false;
+          meteor.nextAt = nowS + 9 + Math.random() * 10;
+          meteorMat.opacity = 0;
+        } else {
+          const head = meteor.origin.clone().addScaledVector(meteor.dir, mt * 320000);
+          const tail = meteor.origin.clone().addScaledVector(meteor.dir, Math.max(0, mt - 0.14) * 320000);
+          const mp = meteorGeo.attributes.position;
+          mp.setXYZ(0, tail.x, tail.y, tail.z);
+          mp.setXYZ(1, head.x, head.y, head.z);
+          mp.needsUpdate = true;
+          meteorMat.opacity = Math.sin(mt * Math.PI) * 0.48;
+        }
+      }
+      skyRoot.position.copy(camera.position);
+      updateSpacePresence(distToSun);
+      const isStarTrip = Boolean(targetStar?.isStar || targetBody?.config?.id === 'sun');
+      setTravelAudio(Boolean(travel && travel.phase === 'move'), travelProgress, activeTravelSpan, isStarTrip);
       moonMarkers.forEach((label,i)=>{
         if(!targetMoon || travel){label.style.display='none';return;}
         markerPoint.copy(i===0?targetStar.pos:moonParent.group.position).project(camera);
@@ -1871,32 +4061,115 @@
         for(let i=0;i<120;i++){transitPositions[i*3+2]+=dt*22;if(transitPositions[i*3+2]>-2)transitPositions[i*3+2]=-105;}
         transitGeo.attributes.position.needsUpdate=true;
       }
+      // Evaluate comet coma/tail fade against the updated same-frame camera position
+      // so fast-moving comets never flash an additive white sprite over the lens.
+      comets.forEach(c => {
+        const lumBase = c.__lumBase || 0.5;
+        const tailModeScale = c.__tailModeScale || 1.0;
+        const camDistToComet = camera.position.distanceTo(c.group.position);
+        const comaOuterRadius = (3.4 + lumBase * 2.8) * tailModeScale;
+        const fadeStart = Math.max(0.6 * tailModeScale, comaOuterRadius * 0.45);
+        const fadeEnd = Math.max(6.0 * tailModeScale, comaOuterRadius * 1.35);
+        const comaFade = THREE.MathUtils.clamp((camDistToComet - fadeStart) / (fadeEnd - fadeStart), 0, 1);
+        const comaVis = comaFade > 0.005;
+        c.comaSprite.visible = comaVis;
+        c.comaOuter.visible = comaVis;
+        c.ionTail.visible = comaVis;
+        c.dustTail.visible = comaVis;
+        c.sparks.visible = comaVis;
+        c.comaSprite.material.opacity = 0.86 * comaFade;
+        c.comaOuter.material.opacity = 0.54 * comaFade;
+        c.ionTail.material.uniforms.uOpacity.value = Math.max(0.45, Math.min(0.85, lumBase * 0.62)) * comaFade;
+        c.dustTail.material.uniforms.uOpacity.value = Math.max(0.28, Math.min(0.62, lumBase * 0.44)) * comaFade;
+        c.sparks.material.opacity = 0.28 * comaFade;
+      });
       renderer.render(scene, camera);
 
-      // Artistic eye adaptation: begin saturated, then reveal the scene from
-      // the edges inward as the bright area contracts around the Sun.
+      // Distance-driven starlight approach: real stars blind you as a bright point
+      // long before the disk resolves, then your eyes adapt mid-flight as you glide into orbit.
+      const adaptStatusEl = document.getElementById('adaptation-status');
+      const adaptLabelEl = document.getElementById('adaptation-label');
+      const adaptFillEl = document.getElementById('adaptation-bar-fill');
+      if (typeof window.__adaptedGlare !== 'number') window.__adaptedGlare = 0;
+
+      const expCurve = (u, k) => (Math.exp(u * k) - 1) / (Math.exp(k) - 1);
+      const approachingNewStar = travel && travel.phase === 'move' && pendingStar && !adaptedStars.has(pendingStar.id);
+      let preAdaptGlare = 0;
+      if (approachingNewStar) {
+        const starR = pendingStar.radius || 28;
+        const liveRatio = camera.position.distanceTo(pendingStar.pos) / starR;
+        // Slowly brighten across the long mid-to-late approach (900 R -> 115 R) before the disk resolves.
+        const dNorm = THREE.MathUtils.clamp((Math.log(900) - Math.log(Math.max(115, liveRatio))) / (Math.log(900) - Math.log(115)), 0, 1);
+        preAdaptGlare = Math.pow(dNorm, 2.15) * 0.96;
+        // Trigger eye adaptation while still approaching — NOT after stopping in front of the disk.
+        if (liveRatio <= 115 || travelProgress >= 0.78) {
+          adaptedStars.add(pendingStar.id);
+          adaptationStart = performance.now();
+          adaptationSource = { position: pendingStar.pos, color: pendingStar.colorCss };
+        }
+      }
+
+      const isInitialLoad = adaptationSource.position === sunGroup.position && adaptedStars.size === 1 && !pendingStar;
       const age = (performance.now() - adaptationStart) / 1000;
-      const progress = THREE.MathUtils.clamp((age - 0.5) / 5, 0, 1);
-      const approachingNewStar=travel && travel.phase==='move' && pendingStar && !adaptedStars.has(pendingStar.id);
-      const approachGlare=approachingNewStar ? Math.pow(travelProgress,3)*.98 : 0;
-      const proximityGlare = Math.max(approachGlare,(!freeFlight && !travel && (targetStar?.isStar || targetBody?.config.id==='sun') ? THREE.MathUtils.clamp((4 - nearestRatio) / 2.4, 0, 1) * 0.94 : 0));
-      if ((progress < 1 || proximityGlare > 0) && !inLabMode) {
+      const holdDur = isInitialLoad ? 0.45 : 0.95;
+      const adaptDur = isInitialLoad ? 4.2 : 5.4;
+      const progress = THREE.MathUtils.clamp((age - holdDur) / adaptDur, 0, 1);
+      const isAdapting = age >= 0 && age < holdDur + adaptDur;
+
+      // Exponential brightness surge when zooming too close to any star (ratio 13.0 → 5.2)
+      const proxT = THREE.MathUtils.clamp((13.0 - nearestRatio) / (13.0 - 5.2), 0, 1);
+      const rawProx = proxT > 0 ? expCurve(proxT, 3.8) : 0;
+      const targetProx = Math.max(preAdaptGlare, rawProx);
+
+      // Fast pupil dazzle upward (~0.20s), slow unhurried eye recovery downward (~2.6s)
+      const adaptRate = targetProx > window.__adaptedGlare ? (1 - Math.exp(-dt * 5.2)) : (1 - Math.exp(-dt * 1.1));
+      window.__adaptedGlare += (targetProx - window.__adaptedGlare) * adaptRate;
+      const proximityGlare = window.__adaptedGlare < 0.004 ? 0 : window.__adaptedGlare;
+
+      const adaptWave = isAdapting ? (1 - Math.pow(progress, 2.6)) * (isInitialLoad ? 0.85 : 1.0) : 0;
+      const opacity = THREE.MathUtils.clamp(Math.max(adaptWave, proximityGlare), 0, 1);
+
+      if (opacity > 0.008 && !inLabMode) {
         camera.updateMatrixWorld();
-        projectedSun.copy(approachingNewStar ? pendingStar.pos : proximityGlare > 0 ? nearestBright.position : adaptationSource.position).project(camera);
+        const glareSource = approachingNewStar ? pendingStar.pos : (proximityGlare > 0.008 && nearestBright) ? nearestBright.position : adaptationSource.position;
+        projectedSun.copy(glareSource).project(camera);
         if (projectedSun.z >= -1 && projectedSun.z <= 1) {
           const x = (projectedSun.x * 0.5 + 0.5) * window.innerWidth;
           const y = (0.5 - projectedSun.y * 0.5) * window.innerHeight;
           const eased = progress * progress * (3 - 2 * progress);
-          const tint = approachingNewStar ? pendingStar.colorCss : adaptationSource.color;
-          const radius = Math.max(window.innerWidth, window.innerHeight) * Math.max(2.6 - 2.25 * eased, 0.35 + proximityGlare * 2);
-          const opacity = Math.max(1 - Math.pow(progress, 3), proximityGlare);
-          adaptationOverlay.style.opacity = opacity;
-          adaptationOverlay.style.background = `radial-gradient(circle ${radius}px at ${x}px ${y}px, #fff 0%, ${tint} 28%, rgba(255,239,205,.88) 48%, rgba(255,220,160,.3) 72%, transparent 100%)`;
+          const tintRgb = parseCssRgb(approachingNewStar ? pendingStar.colorCss : (proximityGlare > 0.008 && nearestBright?.color) ? nearestBright.color : adaptationSource.color);
+          const maxDim = Math.max(window.innerWidth, window.innerHeight);
+          const radius = maxDim * Math.max(isAdapting ? (2.5 - 2.1 * eased) : 0.32, 0.32 + Math.pow(opacity, 1.05) * 2.25);
+          const whiteStop = Math.round(4 + Math.pow(opacity, 1.4) * 58);
+          const tintStop = Math.min(92, Math.round(whiteStop + 22));
+          const midAlpha = (0.55 + opacity * 0.35).toFixed(3);
+          adaptationOverlay.style.opacity = opacity.toFixed(3);
+          adaptationOverlay.style.background = `radial-gradient(circle ${radius}px at ${x}px ${y}px, rgba(255,255,255,1.0) ${whiteStop}%, rgba(${tintRgb[0]},${tintRgb[1]},${tintRgb[2]},${midAlpha}) ${tintStop}%, rgba(${tintRgb[0]},${tintRgb[1]},${tintRgb[2]},0.16) 84%, rgba(${tintRgb[0]},${tintRgb[1]},${tintRgb[2]},0) 100%)`;
+
+          // Smooth hysteresis prevents any jarring color-flip flicker
+          if (opacity > 0.58) document.body.classList.add('glare-bright');
+          else if (opacity < 0.40) document.body.classList.remove('glare-bright');
+
+          if (adaptStatusEl && adaptLabelEl && adaptFillEl) {
+            const showCue = (isAdapting && opacity > 0.14 && !isInitialLoad) || rawProx > 0.35 || preAdaptGlare > 0.45;
+            adaptStatusEl.style.opacity = showCue ? '1' : '0';
+            if (showCue) {
+              const isSun = !approachingNewStar && ((nearestBright?.id === 'sun' && rawProx > 0.35) || (isAdapting && adaptationSource.position === sunGroup.position));
+              adaptLabelEl.textContent = rawProx > 0.65
+                ? (isSun ? 'Too close · solar glare saturating' : 'Too close · starlight saturating')
+                : (isSun ? 'Adapting to solar glare' : 'Adapting to starlight');
+              adaptFillEl.style.width = isAdapting ? `${Math.round(progress * 100)}%` : `${Math.round(Math.min(1, preAdaptGlare) * 100)}%`;
+            }
+          }
         } else {
           adaptationOverlay.style.opacity = 0;
+          document.body.classList.remove('glare-bright');
+          if (adaptStatusEl) adaptStatusEl.style.opacity = '0';
         }
       } else {
         adaptationOverlay.style.opacity = 0;
+        document.body.classList.remove('glare-bright');
+        if (adaptStatusEl) adaptStatusEl.style.opacity = '0';
       }
     }
 
