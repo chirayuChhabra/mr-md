@@ -1,4 +1,4 @@
-import { escapeHtml } from "../shared/fallback-highlight.js";
+import { escapeHtml } from "../../highlighter.js";
 import { getCaretCoordinates } from "./caret.js";
 import { getCompletions } from "./completion-engine.js";
 import type { AutocompleteItem, AutocompleteKind } from "./language-dicts.js";

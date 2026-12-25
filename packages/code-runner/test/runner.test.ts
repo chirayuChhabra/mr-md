@@ -1,10 +1,31 @@
 import { describe, expect, test } from "bun:test";
-import { mdToHtml } from "../src/renderer/markdown/index.js";
-import { highlightCode } from "../src/renderer/markdown/runner-highlighter.js";
+import {
+	initHighlighter,
+	mdToHtml as coreMdToHtml,
+	renderCodeBlock,
+} from "../../../src/renderer/markdown/index.js";
+import { highlightCode } from "../src/highlighter.js";
+import codeRunnerEngine, { createCodeRunner } from "../src/index.js";
+
+const configuredRunner = createCodeRunner({
+	remote: {
+		url: "https://run.example.com/execute",
+	},
+});
+
+function mdToHtml(md: string, engine = configuredRunner) {
+	return coreMdToHtml(md, {
+		codeRenderer: ({ code, language }) =>
+			engine.render({
+				code,
+				language,
+				renderDefault: () => renderCodeBlock(code, language),
+			}).html,
+	});
+}
 
 describe("Runnable Code Blocks", () => {
 	test("standard code block without run flag renders as .bk-code-block with unified header", async () => {
-		const { initHighlighter } = await import("../src/renderer/markdown/index.js");
 		await initHighlighter();
 		const md = "```javascript\nconsole.log(42);\n```";
 		const { html } = mdToHtml(md);
@@ -69,6 +90,14 @@ describe("Runnable Code Blocks", () => {
 		expect(html).toContain('data-title="Benchmark Test"');
 		expect(html).toContain('data-stdin="input_data"');
 		expect(html).toContain("Benchmark Test");
+	});
+
+	test("compiled languages stay static when no server is configured", () => {
+		const md = "```cpp run\nint main() { return 0; }\n```";
+		const { html } = mdToHtml(md, codeRunnerEngine);
+
+		expect(html).toContain("bk-code-block");
+		expect(html).not.toContain("bk-code-runner");
 	});
 
 	test("compiled languages default to two-step mode with Compile button", () => {

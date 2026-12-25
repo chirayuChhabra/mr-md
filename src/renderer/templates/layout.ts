@@ -2,12 +2,7 @@ import { sanitizeExtensionIcon } from "../../extensions/security.js";
 import type { BuildOptions, Chapter, Lesson } from "../../types.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { escapeScriptJson } from "../markdown/chrome.js";
-import {
-	assetVersion,
-	clientScript,
-	cmEditorScript,
-	pageCSS,
-} from "./assets.js";
+import { assetVersion, clientScript, pageCSS } from "./assets.js";
 
 function renderThemePanelContent(
 	theme: string,
@@ -281,7 +276,6 @@ ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=$
     ${renderExtensionBar(opts)}
   </div>
 </div>
-${contentHtml.includes("bk-code-runner") ? (opts.standalone === false ? `<script defer src="assets/cm-editor.bundle.js?v=${assetVersion("cm")}"></script>` : `<script>\n${cmEditorScript()}\n</script>`) : ""}
 ${opts.standalone === false ? `<script type="module" src="assets/app.bundle.js?v=${assetVersion("client")}"></script>` : `<script type="module">\n${clientScript()}\n</script>`}
 ${(opts.extensionAssets ?? [])
 	.filter((a) => a.kind === "script")

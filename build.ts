@@ -37,13 +37,6 @@ await Promise.all([
 		naming: "[dir]/app.bundle.[ext]",
 		minify: true,
 	}),
-	Bun.build({
-		entrypoints: ["./src/client/cm-editor-entry.ts"],
-		outdir: "./dist/client",
-		naming: "[dir]/cm-editor.bundle.[ext]",
-		format: "iife",
-		minify: true,
-	}),
 ]);
 
 console.log("Build complete.");

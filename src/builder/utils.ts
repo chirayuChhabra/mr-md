@@ -88,11 +88,7 @@ export function copyAssets(outDir: string) {
 		fs.writeFileSync(themeDest, css);
 	}
 
-	for (const asset of [
-		"app.bundle.js",
-		"cm-editor.bundle.js",
-		"pixel-portal-frame.png",
-	]) {
+	for (const asset of ["app.bundle.js", "pixel-portal-frame.png"]) {
 		const distAsset = path.join(distClientDir, asset);
 		const srcAsset = path.join(srcClientDir, asset);
 		if (fs.existsSync(distAsset)) {

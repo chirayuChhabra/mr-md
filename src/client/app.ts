@@ -16,7 +16,6 @@ import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
 import { bkWireQuizzes } from "./quiz.js";
 import { bkInitRouter } from "./router.js";
-import { bkInitCodeRunners, bkWireCodeRunners } from "./runner.js";
 import type { MrMdWindow } from "./shared/contracts.js";
 import { bkInitSimControls, bkWireSimControls } from "./simulation.js";
 import { bkInitSteps, bkWireSteps } from "./steps.js";
@@ -55,7 +54,6 @@ function wireOnce(): void {
 	bkWireInteractiveFrames();
 	bkWireCodeCopy();
 	bkWireCodeVariants();
-	bkWireCodeRunners();
 	bkWireQuizzes();
 	bkWireWorldPortals();
 	bkWireSteps();
@@ -86,7 +84,6 @@ function initOnPageLoad(): void {
 	bkInitMedia();
 	bkInitCodeCopy();
 	bkInitCodeVariants();
-	bkInitCodeRunners();
 	bkInitSimControls();
 	bkInitTelemetry();
 	bkInitInspectors();

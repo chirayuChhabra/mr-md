@@ -2,7 +2,6 @@ import { bkIsPhone } from "./device.js";
 import { applyLessonDocument } from "./lesson-document.js";
 import { lessonHistory } from "./lesson-history.js";
 import { bkInitPhoneApp } from "./phone-app.js";
-import { resolveClientAssetHref } from "./shared/contracts.js";
 
 interface RouterWindow extends Window {
 	__bk_router_initialized?: boolean;
@@ -231,25 +230,7 @@ export function bkInitRouter(): void {
 		) {
 			return;
 		}
-		loadPage(url.href)
-			.then((doc) => {
-				if (
-					!doc.querySelector(".bk-code-runner") ||
-					(window as { __bkCreateCodeMirrorEditor?: unknown })
-						.__bkCreateCodeMirrorEditor ||
-					document.querySelector(
-						'link[href*="cm-editor.bundle.js"], script[src*="cm-editor.bundle.js"]',
-					)
-				) {
-					return;
-				}
-				const link = document.createElement("link");
-				link.rel = "prefetch";
-				link.as = "script";
-				link.href = resolveClientAssetHref("cm-editor.bundle.js");
-				document.head.appendChild(link);
-			})
-			.catch(() => {});
+		loadPage(url.href).catch(() => {});
 	};
 	let nearbyLinks: IntersectionObserver | undefined;
 	let prefetchGeneration = 0;

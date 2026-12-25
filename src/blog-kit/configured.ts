@@ -9,6 +9,7 @@ import {
 	resolveSettings,
 } from "../config.js";
 import { renderChapterContent } from "../renderer/chapter.js";
+import { renderCodeBlock } from "../renderer/markdown/index.js";
 import type { BuildOptions } from "../types.js";
 import { createBlogKit, defaultBlogKitEngines } from "./engine.js";
 import type { EngineOutput, SectionEngines } from "./sections.js";
@@ -153,6 +154,11 @@ export function configuredBuildOptions(
 		);
 	}
 
+	const allSpaCompatible = sections.every((section) => {
+		const engine = selected[section];
+		return !engine || engine.spaCompatible === true;
+	});
+
 	function page(value: BuildOptions, overrides: SectionSettings = {}) {
 		const settings = { ...chapterSettings };
 		for (const section of sections) {
@@ -177,6 +183,15 @@ export function configuredBuildOptions(
 		}
 		const styles = new Set<string>();
 		const scripts = new Set<string>();
+		if (allSpaCompatible) {
+			for (const section of sections) {
+				const engine = selected[section];
+				if (!engine?.assets) continue;
+				const shared = engine.assets(settings[section] ?? {});
+				if (shared.css) styles.add(shared.css);
+				if (shared.js) scripts.add(shared.js);
+			}
+		}
 		function collect(result: EngineOutput) {
 			if (result.css) styles.add(result.css);
 			if (result.js) scripts.add(result.js);
@@ -196,12 +211,15 @@ export function configuredBuildOptions(
 							`<script type="module" data-bk-engine>${js.replace(/<\/script/gi, "<\\/script")}</script>`,
 					)
 					.join("\n");
-			const marker = html.includes('name="bk-engine-navigation"')
-				? ""
-				: '<meta name="bk-engine-navigation" content="document">';
+			const marker =
+				allSpaCompatible || html.includes('name="bk-engine-navigation"')
+					? ""
+					: '<meta name="bk-engine-navigation" content="document">';
+			const injected = `${marker}${assets}`;
+			if (!injected) return html;
 			return html.includes("</head>")
-				? html.replace("</head>", () => `${marker}${assets}</head>`)
-				: `${marker}${html}${assets}`;
+				? html.replace("</head>", () => `${injected}</head>`)
+				: `${injected}${html}`;
 		}
 		const replacements: Partial<import("./contracts.js").BlogKitEngines> = {};
 		for (const [section, slots] of [
@@ -264,14 +282,20 @@ export function configuredBuildOptions(
 			? {
 					...value,
 					codeRenderer: (context) =>
-						collect(renderSection("code", context)).html,
+						collect(
+							renderSection("code", {
+								...context,
+								renderDefault: () =>
+									renderCodeBlock(context.code, context.language),
+							}),
+						).html,
 				}
 			: value;
 		return { kit, pageOptions };
 	}
 	return {
 		...options,
-		engineNavigation: "document",
+		...(allSpaCompatible ? {} : { engineNavigation: "document" as const }),
 		blogKit: {
 			apiVersion: 1,
 			renderLesson(lesson, value = {}) {

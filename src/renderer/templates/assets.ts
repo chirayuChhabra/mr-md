@@ -220,12 +220,7 @@ export function clientScript(): string {
 	return readCachedBundle("app.bundle.js").value;
 }
 
-export function cmEditorScript(): string {
-	return readCachedBundle("cm-editor.bundle.js").value;
-}
-
-export function assetVersion(asset: "styles" | "client" | "cm"): string {
+export function assetVersion(asset: "styles" | "client"): string {
 	if (asset === "styles") return getCssEntry().hash;
-	if (asset === "cm") return readCachedBundle("cm-editor.bundle.js").hash;
 	return readCachedBundle("app.bundle.js").hash;
 }

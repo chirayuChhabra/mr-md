@@ -10,6 +10,31 @@ tags: [code, programming, runners, challenges]
 
 Use a code fence to show an example, add `run` to let learners experiment, or use `challenge` to check their output. Choose the lightest option that helps the lesson.
 
+## Enable runnable code
+
+Plain `mr-md` renders static syntax-highlighted blocks. Enable `@mr-md/code-runner` in `mrmd.config.json` to turn `run` and `challenge` fences into interactive editors:
+
+```json
+{
+  "code": {
+    "engine": "@mr-md/code-runner"
+  }
+}
+```
+
+JavaScript, TypeScript, and Python run in the browser with no extra config. For compiled languages (C, C++, Rust, Go, Java, and more), set `remote` to `"wandbox"`, a server URL string, or a custom JSON endpoint:
+
+```json
+{
+  "code": {
+    "engine": "@mr-md/code-runner",
+    "settings": {
+      "remote": "wandbox"
+    }
+  }
+}
+```
+
 ## Highlight an example
 
 A language after the opening fence enables syntax highlighting. This is a display-only example:
@@ -210,7 +235,7 @@ Options may be written on the fence; `title`, `stdin`, `timeout`, `expected`, `m
 | `readonly` or `editable=false` | Disable editing. |
 | `autorun` | Run when the page loads. |
 | `stdin="input"` | Supply standard input. |
-| `timeout=3000` | Set the timeout in milliseconds; the default is 3000. Remote execution uses at least 35 seconds. |
+| `timeout=3000` | Set the timeout in milliseconds; the default is 3000. Remote execution uses at least 15 seconds. |
 | `expected="5"` | Set the expected output. |
 | `match="exact"`, `match="contains"`, or `match="regex"` | Choose the output comparison. |
 | `hint="Try dividing"` | Give learners a hint. |
