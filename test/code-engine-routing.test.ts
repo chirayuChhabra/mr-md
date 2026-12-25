@@ -32,13 +32,12 @@ test("code replacement also receives nested and unlabelled code", () => {
 	expect(languages).toEqual(["python", ""]);
 });
 
-test("default code rendering retains runner metadata and escapes source", () => {
+test("default code rendering emits static code blocks and escapes source", () => {
 	const source = 'console.log("<script>")';
-	const runner = renderCodeBlock(source, "js run readonly");
-	expect(runner).toContain('class="bk-code-runner"');
-	expect(runner).toContain('data-lang="javascript"');
-	expect(runner).toContain('data-editable="false"');
-	expect(runner).not.toContain('console.log("<script>")');
+	const block = renderCodeBlock(source, "js run readonly");
+	expect(block).toContain('class="bk-code-block"');
+	expect(block).not.toContain('class="bk-code-runner"');
+	expect(block).not.toContain('console.log("<script>")');
 	expect(mdToHtml('```js\nalert("<script>")\n```').html).toContain("bk-code-block");
 });
 
@@ -49,4 +48,14 @@ test("custom code HTML uses the existing sanitization boundary", () => {
 	expect(html).toContain("Safe");
 	expect(html).not.toContain("onclick");
 	expect(html).not.toContain("<script>");
+});
+
+test("core theme.css keeps .bk-object base styles independent of code-runner", async () => {
+	const themeCss = await Bun.file("src/styles/theme.css").text();
+	const runnerCss = await Bun.file(
+		"packages/code-runner/src/styles/runner.css",
+	).text();
+	expect(themeCss).toContain(".bk-object {");
+	expect(themeCss).toContain(".bk-object--maximized {");
+	expect(runnerCss).not.toContain(".bk-object {");
 });

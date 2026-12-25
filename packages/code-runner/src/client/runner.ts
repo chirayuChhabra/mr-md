@@ -2,7 +2,11 @@
 import {
 	escapeHtml,
 	highlightCode,
-} from "../renderer/markdown/runner-highlighter.js";
+} from "../highlighter.js";
+import {
+	buildRemotePayload,
+	parseRemoteResponse,
+} from "../remote.js";
 import { BkAutocomplete, isInsideStringOrComment } from "./autocomplete.js";
 import { createCodeMirrorEditor } from "./cm-editor.js";
 import { bkIsPhone } from "./device.js";
@@ -11,42 +15,6 @@ import { bkIsPhone } from "./device.js";
  * Shared policy: phone if matchMedia("(max-width: 767px), (max-height: 500px) and (pointer: coarse)").
  */
 export const isPhone = bkIsPhone;
-
-// Wandbox compiler mapping for compiled languages
-const WANDBOX_COMPILERS: Record<string, string> = {
-	cpp: "gcc-head",
-	"c++": "gcc-head",
-	c: "gcc-head-c",
-	rust: "rust-1.82.0",
-	rs: "rust-1.82.0",
-	go: "go-head",
-	golang: "go-head",
-	java: "openjdk-head",
-	csharp: "dotnetcore-head",
-	cs: "dotnetcore-head",
-	"c#": "dotnetcore-head",
-	bash: "bash",
-	sh: "bash",
-	shell: "bash",
-	zsh: "bash",
-	ruby: "ruby-head",
-	rb: "ruby-head",
-	php: "php-head",
-	lua: "lua-5.4.0",
-	zig: "zig-head",
-	swift: "swift-head",
-	r: "r-head",
-	haskell: "ghc-head",
-	hs: "ghc-head",
-	perl: "perl-head",
-};
-
-// Compiler options for Wandbox
-const WANDBOX_OPTIONS: Record<string, string> = {
-	cpp: "c++23,warning",
-	"c++": "c++23,warning",
-	c: "c11,warning",
-};
 
 // Language comment tokens for Cmd+/ line commenting
 const COMMENT_TOKENS: Record<string, string> = {
@@ -353,7 +321,7 @@ async function runPython(
 	}
 }
 
-// Free Cloud Compilation via Wandbox with abort signal
+// Remote execution configured in mrmd.config.json via { url, headers?, body?, result? }.
 async function runCompiled(
 	lang: string,
 	code: string,
@@ -364,10 +332,39 @@ async function runCompiled(
 ): Promise<{ success: boolean; duration: number; error?: string }> {
 	const startTime = performance.now();
 	const langKey = lang.toLowerCase();
-	const compiler = WANDBOX_COMPILERS[langKey] || "gcc-head";
-	const options = WANDBOX_OPTIONS[langKey] || "";
-	const controller = new AbortController();
+	const remote =
+		typeof window !== "undefined"
+			? (
+					window as unknown as {
+						__MRMD_CODE_RUNNER__?: {
+							remote?: {
+								url: string;
+								headers?: Record<string, string>;
+								body?: Record<string, unknown>;
+								result?: {
+									stdout?: string;
+									stderr?: string;
+									exitCode?: string;
+								};
+							};
+						};
+					}
+				).__MRMD_CODE_RUNNER__?.remote
+			: undefined;
 
+	if (!remote?.url) {
+		onLog({
+			level: "error",
+			text: `No execution server configured for ${lang.toUpperCase()}.`,
+		});
+		return {
+			success: false,
+			duration: Math.round(performance.now() - startTime),
+			error: "No execution server configured",
+		};
+	}
+
+	const controller = new AbortController();
 	let abortedByUser = false;
 	let timedOut = false;
 
@@ -376,8 +373,7 @@ async function runCompiled(
 		controller.abort();
 	});
 
-	// Remote compilation requires a generous threshold (at least 35s)
-	const timeoutLimit = Math.max(timeoutMs, 35000);
+	const timeoutLimit = Math.max(timeoutMs, 15000);
 	const timeoutId = setTimeout(() => {
 		timedOut = true;
 		controller.abort();
@@ -386,57 +382,48 @@ async function runCompiled(
 	try {
 		onLog({
 			level: "status",
-			text: `Compiling and running ${lang.toUpperCase()} via ${compiler}...`,
+			text: `Running ${lang.toUpperCase()}...`,
 		});
 
-		const requestBody: Record<string, string> = {
-			compiler,
+		const payload = buildRemotePayload(remote, {
+			language: langKey,
 			code,
 			stdin: stdin || "",
-		};
-		if (options) {
-			requestBody.options = options;
-		}
+		});
 
-		const response = await fetch("https://wandbox.org/api/compile.json", {
+		const response = await fetch(remote.url, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: {
+				"Content-Type": "application/json",
+				Accept: "application/json",
+				...(remote.headers || {}),
+			},
 			signal: controller.signal,
-			body: JSON.stringify(requestBody),
+			body: JSON.stringify(payload),
 		});
 
 		clearTimeout(timeoutId);
 
 		if (!response.ok) {
-			throw new Error(`Compilation server returned HTTP ${response.status}`);
+			throw new Error(`Execution server returned HTTP ${response.status}`);
 		}
 
 		const data = await response.json();
 		const duration = Math.round(performance.now() - startTime);
+		const { stdout, stderr, exitCode } = parseRemoteResponse(remote, data);
 
-		// 1. Compiler error output
-		if (data.compiler_error?.trim()) {
+		if (stdout.trimEnd()) {
+			onLog({ level: "info", text: stdout.trimEnd() });
+		}
+
+		if (stderr.trimEnd()) {
 			onLog({
-				level: "error",
-				text: data.compiler_error.trim(),
+				level: exitCode === 0 ? "warn" : "error",
+				text: stderr.trimEnd(),
 			});
-			if (data.status !== "0") {
-				return { success: false, duration, error: "Compilation failed" };
-			}
 		}
 
-		// 2. Program standard output
-		if (data.program_output?.trimEnd()) {
-			onLog({ level: "info", text: data.program_output.trimEnd() });
-		}
-
-		// 3. Program standard error
-		if (data.program_error?.trimEnd()) {
-			onLog({ level: "warn", text: data.program_error.trimEnd() });
-		}
-
-		const success = data.status === "0";
-		return { success, duration };
+		return { success: exitCode === 0, duration };
 	} catch (err: unknown) {
 		clearTimeout(timeoutId);
 		const duration = Math.round(performance.now() - startTime);
@@ -447,14 +434,14 @@ async function runCompiled(
 		if (timedOut) {
 			onLog({
 				level: "error",
-				text: `Compilation timed out after ${Math.round(timeoutLimit / 1000)}s. Remote compiler may be under heavy load. Please try again.`,
+				text: `Execution timed out after ${Math.round(timeoutLimit / 1000)}s.`,
 			});
-			return { success: false, duration, error: "Compilation timed out" };
+			return { success: false, duration, error: "Execution timed out" };
 		}
 		const msg = err instanceof Error ? err.message : String(err);
 		onLog({
 			level: "error",
-			text: `Network error: ${msg}\nPlease check your internet connection.`,
+			text: `Network error: ${msg}`,
 		});
 		return { success: false, duration, error: msg };
 	}
@@ -857,22 +844,28 @@ async function executeRunnerBlock(runner: HTMLElement): Promise<void> {
 
 	let result: { success: boolean; duration: number; error?: string };
 
+	const webEnabled =
+		typeof window === "undefined" ||
+		window.__MRMD_CODE_RUNNER__?.web !== false;
+
 	try {
 		if (
-			lang === "javascript" ||
-			lang === "js" ||
-			lang === "node" ||
-			lang === "mjs"
+			webEnabled &&
+			(lang === "javascript" ||
+				lang === "js" ||
+				lang === "node" ||
+				lang === "mjs")
 		) {
 			result = await runJavaScript(code, timeout, appendLog, registerAbort);
-		} else if (lang === "typescript" || lang === "ts") {
+		} else if (webEnabled && (lang === "typescript" || lang === "ts")) {
 			const stripped = stripTypeScript(code);
 			result = await runJavaScript(stripped, timeout, appendLog, registerAbort);
 		} else if (
-			lang === "python" ||
-			lang === "py" ||
-			lang === "py3" ||
-			lang === "python3"
+			webEnabled &&
+			(lang === "python" ||
+				lang === "py" ||
+				lang === "py3" ||
+				lang === "python3")
 		) {
 			result = await runPython(code, timeout, appendLog, registerAbort);
 		} else {
@@ -907,7 +900,7 @@ async function executeRunnerBlock(runner: HTMLElement): Promise<void> {
 			runner.__bk_compiled_cache = {
 				success: true,
 				duration: result.duration,
-				entries: capturedEntries.filter((e) => !e.text.startsWith("Compiling")),
+				entries: capturedEntries.filter((e) => e.level !== "status"),
 			};
 
 			logsEl.innerHTML = "";

@@ -9,6 +9,7 @@ import {
 	resolveSettings,
 } from "../config.js";
 import { renderChapterContent } from "../renderer/chapter.js";
+import { renderCodeBlock } from "../renderer/markdown/index.js";
 import type { BuildOptions } from "../types.js";
 import { createBlogKit, defaultBlogKitEngines } from "./engine.js";
 import type { EngineOutput, SectionEngines } from "./sections.js";
@@ -262,7 +263,13 @@ export function configuredBuildOptions(
 			? {
 					...value,
 					codeRenderer: (context) =>
-						collect(renderSection("code", context)).html,
+						collect(
+							renderSection("code", {
+								...context,
+								renderDefault: () =>
+									renderCodeBlock(context.code, context.language),
+							}),
+						).html,
 				}
 			: value;
 		return { kit, pageOptions };

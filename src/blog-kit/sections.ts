@@ -30,7 +30,11 @@ export type ContentEngine = SectionEngine<
 export type TestingEngine = ContentEngine;
 export type SimulationEngine = ContentEngine;
 export type CodeEngine = SectionEngine<
-	EngineContext & { code: string; language: string }
+	EngineContext & {
+		code: string;
+		language: string;
+		renderDefault?: () => string;
+	}
 >;
 export type ThemeEngine = SectionEngine<
 	EngineContext & {

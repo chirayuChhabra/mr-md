@@ -10,7 +10,6 @@ import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
 import { bkWireQuizzes } from "./quiz.js";
 import { bkInitRouter } from "./router.js";
-import { bkInitCodeRunners, bkWireCodeRunners } from "./runner.js";
 import { bkInitSimControls, bkWireSimControls } from "./simulation.js";
 import { bkInitSteps, bkWireSteps } from "./steps.js";
 import { bkInitTelemetry, bkWireTelemetry } from "./telemetry.js";
@@ -44,7 +43,6 @@ function wireOnce() {
 	bkWireTelemetry();
 	bkWireInteractiveFrames();
 	bkWireCodeCopy();
-	bkWireCodeRunners();
 	bkWireQuizzes();
 	bkWireWorldPortals();
 	bkWireSteps();
@@ -73,7 +71,6 @@ function initOnPageLoad() {
 	bkApplyPageSettings();
 	bkInitMedia();
 	bkInitCodeCopy();
-	bkInitCodeRunners();
 	bkInitSimControls();
 	bkInitTelemetry();
 	bkInitInspectors();
