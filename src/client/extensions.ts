@@ -12,6 +12,15 @@ export type ClientExtensionLifecycle = {
 	) => undefined | (() => void);
 	unmount?: (el: HTMLElement) => void;
 	onActivate?: (ctx: ClientExtensionActionContext) => void;
+	beforeSwap?: (
+		nextDocument: Document,
+		reason: "navigation" | "reload",
+	) => void | Promise<void>;
+	patchDocument?: (
+		targetMain: HTMLElement,
+		sourceMain: HTMLElement,
+		nextDocument: Document,
+	) => boolean;
 };
 
 export type MrMarkdownClientApi = {
@@ -136,6 +145,38 @@ export function unmountClientExtensions(root: ParentNode = document): void {
 	for (const el of nodes) {
 		unmountElement(el);
 	}
+}
+
+export async function runBeforeSwapExtensions(
+	nextDocument: Document,
+	reason: "navigation" | "reload",
+): Promise<void> {
+	for (const lifecycle of clientExtensionRegistry.values()) {
+		if (!lifecycle.beforeSwap) continue;
+		try {
+			await lifecycle.beforeSwap(nextDocument, reason);
+		} catch (error) {
+			console.error("Extension beforeSwap failed:", error);
+		}
+	}
+}
+
+export function tryPatchDocumentExtensions(
+	targetMain: HTMLElement,
+	sourceMain: HTMLElement,
+	nextDocument: Document,
+): boolean {
+	for (const lifecycle of clientExtensionRegistry.values()) {
+		if (!lifecycle.patchDocument) continue;
+		try {
+			if (lifecycle.patchDocument(targetMain, sourceMain, nextDocument)) {
+				return true;
+			}
+		} catch (error) {
+			console.error("Extension patchDocument failed:", error);
+		}
+	}
+	return false;
 }
 
 export function registerClientExtension(

@@ -1,0 +1,69 @@
+{
+  "name": "@mr-md/marimo",
+  "version": "0.1.0",
+  "description": "Reactive Python notebooks and islands powered by Marimo WebAssembly for mr-md.",
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "import": "./dist/client.bundle.js"
+    },
+    "./styles.css": "./dist/styles/marimo.css",
+    "./package.json": "./package.json"
+  },
+  "mr-md": {
+    "extension": true
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "bun build.ts",
+    "prepublishOnly": "bun run build",
+    "typecheck": "bunx tsc --noEmit"
+  },
+  "keywords": [
+    "mr-md",
+    "markdown",
+    "marimo",
+    "python",
+    "pyodide",
+    "interactive",
+    "education"
+  ],
+  "author": "Chirayu Chhabra",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chirayuChhabra/mr-md.git",
+    "directory": "packages/marimo"
+  },
+  "homepage": "https://github.com/chirayuChhabra/mr-md#readme",
+  "peerDependencies": {
+    "mr-md": ">=4.0.0-alpha.1"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15",
+    "@lezer/highlight": "^1.2.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2"
+  },
+  "license": "Apache-2.0"
+}

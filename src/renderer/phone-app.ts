@@ -31,9 +31,18 @@ function prune(node: Node) {
 		if (!("tagName" in child)) return true;
 		if (child.tagName === "template") return false;
 		if (
+			child.attrs.some(
+				(attr) => attr.name === "data-bk-phone-prune" && attr.value === "true",
+			)
+		)
+			return false;
+		if (
 			child.tagName === "iframe" &&
 			(hasClass(node, "bk-embed-interactive") ||
-				child.attrs.some((attr) => attr.name === "srcdoc"))
+				child.attrs.some(
+					(attr) =>
+						attr.name === "srcdoc" || attr.name === "data-bk-iframe-srcdoc",
+				))
 		)
 			return false;
 		if (

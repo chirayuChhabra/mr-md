@@ -13,6 +13,15 @@ const PRIVILEGED_PERMISSIONS = new Set<string>(
 	PRIVILEGED_EXTENSION_PERMISSIONS,
 );
 
+/**
+ * First-party `@mr-md/*` packages shipped from this workspace that may register
+ * as external extensions and use their declared permissions in `restricted` mode.
+ */
+export const OFFICIAL_EXTENSION_NAMES = new Set<string>([
+	"@mr-md/code-runner",
+	"@mr-md/marimo",
+]);
+
 const EXT_DOM_PURIFY_CONFIG = {
 	USE_PROFILES: { html: true, mathMl: true, svg: true },
 	FORBID_TAGS: ["script", "iframe", "object", "embed", "base", "meta"],
@@ -91,8 +100,9 @@ export function resolveEffectivePermissions(
 			: [];
 
 	if (mode === "restricted") {
+		const isOfficial = OFFICIAL_EXTENSION_NAMES.has(name);
 		for (const perm of extension.permissions ?? []) {
-			if (!PRIVILEGED_PERMISSIONS.has(perm)) {
+			if (isOfficial || !PRIVILEGED_PERMISSIONS.has(perm)) {
 				effective.add(perm);
 			}
 		}

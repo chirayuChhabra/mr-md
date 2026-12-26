@@ -38,14 +38,22 @@ export function bkBroadcastTheme(targetWindow?: Window | null): void {
 		theme: root.dataset.theme || "light",
 		palette: root.dataset.palette || "ink",
 		ui: root.dataset.ui || "standard",
-		colors: bkThemeColors(styles),
+		colors: {
+			...bkThemeColors(styles),
+			"accent-fg": styles.getPropertyValue("--accent-foreground").trim(),
+		},
+		fonts: {
+			sans: styles.getPropertyValue("--font-sans").trim(),
+			display: styles.getPropertyValue("--font-display").trim(),
+			mono: styles.getPropertyValue("--font-mono").trim(),
+		},
 	};
 	if (targetWindow) {
 		targetWindow.postMessage({ type: "bk:theme-sync", state }, "*");
 	} else {
 		document
 			.querySelectorAll<HTMLIFrameElement>(
-				".bk-embed-interactive iframe, .bk-steps-frame iframe, .bk-world-fullscreen iframe",
+				".bk-embed-interactive iframe, .bk-steps-frame iframe, .bk-world-fullscreen iframe, iframe[data-bk-theme-frame]",
 			)
 			.forEach((iframe) => {
 				if (iframe.contentWindow)
@@ -54,6 +62,7 @@ export function bkBroadcastTheme(targetWindow?: Window | null): void {
 						"*",
 					);
 			});
+		window.dispatchEvent(new CustomEvent("bk:theme-change", { detail: state }));
 	}
 }
 
@@ -205,9 +214,13 @@ export function bkWireThemeControls(): void {
 				}
 				writeThemeStorage("bk-palette", newVal);
 				updatePaletteBtn(newVal);
+				root.style.removeProperty("--accent");
 				root.setAttribute("data-palette", newVal);
 				const shellEl = document.querySelector(".bk-shell");
-				if (shellEl) shellEl.setAttribute("data-palette", newVal);
+				if (shellEl) {
+					(shellEl as HTMLElement).style.removeProperty("--accent");
+					shellEl.setAttribute("data-palette", newVal);
+				}
 				bkBroadcastTheme();
 			}
 			return;

@@ -162,6 +162,11 @@ export interface ExtensionParseContext {
 export interface ExtensionMarkdownContext {
 	marked: Marked;
 	options: BuildOptions;
+	/**
+	 * Mark an HTML fragment produced by a `markdown()` renderer as trusted so
+	 * `mdToHtml`'s DOMPurify pass preserves it verbatim (requires `rawHtml` permission).
+	 */
+	trustHtml: (html: string) => string;
 }
 
 export interface MrmdExtension {
@@ -268,6 +273,20 @@ export interface ClientExtensionLifecycle {
 	) => undefined | (() => void);
 	unmount?: (el: HTMLElement) => void;
 	onActivate?: (ctx: ClientExtensionActionContext) => void;
+	/** Called before SPA navigation or dev hot-reload swaps `.bk-main`. */
+	beforeSwap?: (
+		nextDocument: Document,
+		reason: "navigation" | "reload",
+	) => void | Promise<void>;
+	/**
+	 * Optional live-node patcher called during dev hot-reload before replacing `.bk-main`.
+	 * Return `true` if the extension handled patching `targetMain` from `sourceMain`.
+	 */
+	patchDocument?: (
+		targetMain: HTMLElement,
+		sourceMain: HTMLElement,
+		nextDocument: Document,
+	) => boolean;
 }
 
 export interface MrMarkdownClientApi {

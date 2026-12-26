@@ -291,11 +291,13 @@ export async function runDev(args: string[]) {
 				await buildProjectAsync(targetPath, {
 					outDir,
 					extensionRegistry: registry,
+					isDev: true,
 				});
 			} else {
 				const result = await buildFileAsync(filePath, {
 					outDir,
 					extensionRegistry: registry,
+					isDev: true,
 				});
 				if (result.slug) {
 					if (previousFileSlug && previousFileSlug !== result.slug) {

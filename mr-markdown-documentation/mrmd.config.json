@@ -1,12 +1,14 @@
 {
   "$schema": "../dist/config.schema.json",
   "title": "Mr. Markdown",
-  "code": {
-    "engine": "@mr-md/code-runner",
-    "settings": {
-      "remote": "wandbox"
-    }
-  },
+  "extensions": [
+    [
+      "@mr-md/code-runner",
+      {
+        "remote": "wandbox"
+      }
+    ]
+  ],
   "content": {
     "lessons": [
       "01-showcase.md",

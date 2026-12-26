@@ -131,5 +131,77 @@ export function createCodeRunner(
 	};
 }
 
-const codeRunnerEngine = createCodeRunner();
-export default codeRunnerEngine;
+export interface CodeRunnerExtension {
+	readonly name: string;
+	readonly apiVersion: 1;
+	readonly permissions: readonly (
+		| "parse"
+		| "slots"
+		| "assets"
+		| "scripts"
+		| "rawHtml"
+	)[];
+	styles: string[];
+	clientEntry: string;
+	slots: {
+		head: () => string;
+	};
+	markdown: (ctx: { trustHtml: (html: string) => string }) => {
+		renderer: {
+			code: (token: { text: string; lang?: string }) => string | false;
+		};
+	};
+}
+
+function serializeClientConfig(
+	settings: CodeRunnerSettingsInput,
+	remote?: ResolvedCodeRunnerRemote,
+): string {
+	const clientConfig: CodeRunnerClientConfig = {
+		web: settings.web ?? true,
+		...(settings.languages ? { languages: settings.languages } : {}),
+		...(remote ? { remote } : {}),
+	};
+	return JSON.stringify(clientConfig).replace(/</g, "\\u003c");
+}
+
+/**
+ * Create the `@mr-md/code-runner` Mr. Markdown extension.
+ * Configure in `mrmd.config.json` under `extensions`:
+ *   `"extensions": [["@mr-md/code-runner", { "remote": "wandbox" }]]`
+ */
+export function codeRunnerExtension(
+	rawSettings: CodeRunnerSettingsInput = {},
+): CodeRunnerExtension {
+	const parsed = codeRunnerSettingsSchema.parse(rawSettings ?? {});
+	const resolvedRemote = resolveRemoteConfig(parsed.remote);
+	const serializedConfig = serializeClientConfig(parsed, resolvedRemote);
+
+	return {
+		name: "@mr-md/code-runner",
+		apiVersion: 1,
+		permissions: ["parse", "slots", "assets", "scripts", "rawHtml"],
+		styles: ["./dist/styles/runner.css"],
+		clientEntry: "./dist/client.bundle.js",
+		slots: {
+			head: () =>
+				`<script>window.__MRMD_CODE_RUNNER__=${serializedConfig};</script>`,
+		},
+		markdown({ trustHtml }) {
+			return {
+				renderer: {
+					code({ text, lang }: { text: string; lang?: string }) {
+						const html = renderRunnableCodeBlock(text, lang ?? "", {
+							...parsed,
+							hasRemote: Boolean(resolvedRemote?.url),
+						});
+						if (html === null) return false;
+						return trustHtml(html);
+					},
+				},
+			};
+		},
+	};
+}
+
+export default codeRunnerExtension;

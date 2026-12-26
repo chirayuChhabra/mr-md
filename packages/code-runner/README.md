@@ -14,15 +14,13 @@ npm install mr-md @mr-md/code-runner
 
 ## Configure
 
-Add `@mr-md/code-runner` to `mrmd.config.json`:
+Add `@mr-md/code-runner` to `extensions` in `mrmd.config.json`:
 
 ### Browser only (JS, TS, Python)
 
 ```json
 {
-  "code": {
-    "engine": "@mr-md/code-runner"
-  }
+  "extensions": ["@mr-md/code-runner"]
 }
 ```
 
@@ -30,12 +28,9 @@ Add `@mr-md/code-runner` to `mrmd.config.json`:
 
 ```json
 {
-  "code": {
-    "engine": "@mr-md/code-runner",
-    "settings": {
-      "remote": "wandbox"
-    }
-  }
+  "extensions": [
+    ["@mr-md/code-runner", { "remote": "wandbox" }]
+  ]
 }
 ```
 
@@ -43,12 +38,9 @@ Add `@mr-md/code-runner` to `mrmd.config.json`:
 
 ```json
 {
-  "code": {
-    "engine": "@mr-md/code-runner",
-    "settings": {
-      "remote": "https://run.yoursite.com/execute"
-    }
-  }
+  "extensions": [
+    ["@mr-md/code-runner", { "remote": "https://run.yoursite.com/execute" }]
+  ]
 }
 ```
 
@@ -58,25 +50,27 @@ Your endpoint receives `POST { "language", "code", "stdin" }` and returns `{ "st
 
 ```json
 {
-  "code": {
-    "engine": "@mr-md/code-runner",
-    "settings": {
-      "remote": {
-        "url": "https://piston.yoursite.com/api/v2/execute",
-        "body": {
-          "language": "{{language}}",
-          "version": "*",
-          "files": [{ "content": "{{code}}" }],
-          "stdin": "{{stdin}}"
-        },
-        "result": {
-          "stdout": "run.stdout",
-          "stderr": ["compile.stderr", "run.stderr"],
-          "exitCode": "run.code"
+  "extensions": [
+    [
+      "@mr-md/code-runner",
+      {
+        "remote": {
+          "url": "https://piston.yoursite.com/api/v2/execute",
+          "body": {
+            "language": "{{language}}",
+            "version": "*",
+            "files": [{ "content": "{{code}}" }],
+            "stdin": "{{stdin}}"
+          },
+          "result": {
+            "stdout": "run.stdout",
+            "stderr": ["compile.stderr", "run.stderr"],
+            "exitCode": "run.code"
+          }
         }
       }
-    }
-  }
+    ]
+  ]
 }
 ```
 

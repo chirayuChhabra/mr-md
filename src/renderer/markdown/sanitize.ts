@@ -44,6 +44,7 @@ const domPurifyConfig = {
 		"data-variant-label",
 		"data-variant-lang",
 		"data-variant-lang-display",
+		"data-mrmd-trusted",
 		"hidden",
 		"points",
 		"stroke",
@@ -522,22 +523,32 @@ export function mdToHtml(
 
 	const hasMdExts =
 		options?.extensionRegistry?.hasMarkdownExtensions() ?? false;
-	let htmlRaw: string;
-	if (hasMdExts && options) {
-		htmlRaw = withExtensionParser(
-			options,
-			state,
-			(parser) => parser.parse(processedMd) as string,
-		);
+	let html: string;
+	if (hasMdExts && options?.extensionRegistry) {
+		const registry = options.extensionRegistry;
+		registry.beginMarkdownTrustScope(options);
+		try {
+			const htmlRaw = withExtensionParser(
+				options,
+				state,
+				(parser) => parser.parse(processedMd) as string,
+			);
+			html = registry.restoreMarkdownTrustedHtml(
+				options,
+				sanitizeHtml(htmlRaw),
+			);
+		} finally {
+			registry.endMarkdownTrustScope(options);
+		}
 	} else {
 		const renderer = new marked.Renderer();
 		Object.assign(
 			renderer,
 			makeRendererOverrides(() => state),
 		);
-		htmlRaw = marked.parse(processedMd, { renderer }) as string;
+		const htmlRaw = marked.parse(processedMd, { renderer }) as string;
+		html = sanitizeHtml(htmlRaw);
 	}
-	const html = sanitizeHtml(htmlRaw);
 
 	return { html, title: state.title, headings: state.headings };
 }
@@ -545,19 +556,28 @@ export function mdToHtml(
 export function mdInline(text: string, options?: BuildOptions): string {
 	const hasMdExts =
 		options?.extensionRegistry?.hasMarkdownExtensions() ?? false;
-	if (hasMdExts && options) {
+	if (hasMdExts && options?.extensionRegistry) {
+		const registry = options.extensionRegistry;
 		const state: ActiveMarkdownRenderState = {
 			title: "",
 			headings: [],
 			headingIdCounter: { value: 0 },
 			options,
 		};
-		const htmlRaw = withExtensionParser(
-			options,
-			state,
-			(parser) => parser.parseInline(text) as string,
-		);
-		return sanitizeHtml(htmlRaw);
+		registry.beginMarkdownTrustScope(options);
+		try {
+			const htmlRaw = withExtensionParser(
+				options,
+				state,
+				(parser) => parser.parseInline(text) as string,
+			);
+			return registry.restoreMarkdownTrustedHtml(
+				options,
+				sanitizeHtml(htmlRaw),
+			);
+		} finally {
+			registry.endMarkdownTrustScope(options);
+		}
 	}
 	const htmlRaw = marked.parseInline(text) as string;
 	return sanitizeHtml(htmlRaw);

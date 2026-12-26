@@ -12,26 +12,29 @@ Use a code fence to show an example, add `run` to let learners experiment, or us
 
 ## Enable runnable code
 
-Plain `mr-md` renders static syntax-highlighted blocks. Enable `@mr-md/code-runner` in `mrmd.config.json` to turn `run` and `challenge` fences into interactive editors:
+Plain `mr-md` renders static syntax-highlighted blocks. Enable `@mr-md/code-runner` under `extensions` in `mrmd.config.json` to turn `run` and `challenge` fences into interactive editors:
 
 ```json
 {
-  "code": {
-    "engine": "@mr-md/code-runner"
-  }
+  "extensions": ["@mr-md/code-runner"]
 }
 ```
 
-JavaScript, TypeScript, and Python run in the browser with no extra config. For compiled languages (C, C++, Rust, Go, Java, and more), set `remote` to `"wandbox"`, a server URL string, or a custom JSON endpoint:
+JavaScript, TypeScript, and Python run in the browser with no extra config. For compiled languages (C, C++, Rust, Go, Java, and more), pass `remote` as `"wandbox"`, a server URL string, or a custom JSON endpoint:
 
 ```json
 {
-  "code": {
-    "engine": "@mr-md/code-runner",
-    "settings": {
-      "remote": "wandbox"
-    }
-  }
+  "extensions": [
+    ["@mr-md/code-runner", { "remote": "wandbox" }]
+  ]
+}
+```
+
+For reactive Python notebooks and WebAssembly Marimo islands (` ```python marimo ` fences and `.py` embeds), add `@mr-md/marimo` to `extensions`:
+
+```json
+{
+  "extensions": ["@mr-md/marimo"]
 }
 ```
 
