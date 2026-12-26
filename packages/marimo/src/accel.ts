@@ -495,11 +495,20 @@ export const MARIMO_SW_REWRITE_HELPER_JS = `function rewriteWorkerSource(source)
  * (before `app.bundle.js` and `main.js` finish downloading/parsing) and hands
  * it off seamlessly when `@marimo-team/islands` constructs its Worker.
  */
+function escapeScriptJson(value: unknown): string {
+	return JSON.stringify(value)
+		.replace(/</g, "\\u003c")
+		.replace(/>/g, "\\u003e")
+		.replace(/&/g, "\\u0026")
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
+}
+
 export function buildMarimoWorkerPrebootScript(jsUrl: string): string {
 	return `<script>(function(){
-window.__MARIMO_MOUNT_CONFIG__=window.__MARIMO_MOUNT_CONFIG__||{version:${JSON.stringify(MARIMO_ISLANDS_VERSION)}};
+window.__MARIMO_MOUNT_CONFIG__=window.__MARIMO_MOUNT_CONFIG__||{version:${escapeScriptJson(MARIMO_ISLANDS_VERSION)}};
 var W=window.Worker;if(!W)return;
-var jsUrl=${JSON.stringify(jsUrl)};
+var jsUrl=${escapeScriptJson(jsUrl)};
 var workerUrl=new URL("./assets/worker-cHYZNFD4.js",new URL(jsUrl,document.baseURI)).href;
 var pre=null,buf=[],errEv=null,consumed=false;
 try{

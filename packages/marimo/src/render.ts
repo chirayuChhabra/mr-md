@@ -178,8 +178,19 @@ export function coordinateMarimoFileCells(
 	};
 }
 
+function trimTrailingNewlines(text: string): string {
+	let end = text.length;
+	while (
+		end > 0 &&
+		(text.charCodeAt(end - 1) === 10 || text.charCodeAt(end - 1) === 13)
+	) {
+		end--;
+	}
+	return text.slice(0, end);
+}
+
 export function renderMarimoSourceCode(rawSource: string): string {
-	const normalized = rawSource.replace(/\r?\n+$/, "");
+	const normalized = trimTrailingNewlines(rawSource);
 	return `<pre><code>${escHtml(normalized)}</code></pre>`;
 }
 
@@ -195,7 +206,7 @@ export interface RenderedMarimoSource {
 const CELL_PREVIEW_THRESHOLD = 18;
 
 function countLines(text: string): number {
-	const trimmed = text.replace(/\r?\n+$/, "");
+	const trimmed = trimTrailingNewlines(text);
 	return trimmed ? trimmed.split(/\r?\n/).length : 0;
 }
 
@@ -209,7 +220,7 @@ export function renderMarimoSourceBody(
 	rawSource: string,
 	editable = false,
 ): RenderedMarimoSource {
-	const normalizedFull = rawSource.replace(/\r?\n+$/, "");
+	const normalizedFull = trimTrailingNewlines(rawSource);
 	const lineCount = countLines(normalizedFull);
 	const isNotebook = hasMarimoAppCells(normalizedFull);
 	const cellInfos = isNotebook ? extractMarimoCellInfos(normalizedFull) : [];

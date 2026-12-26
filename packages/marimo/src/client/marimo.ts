@@ -722,15 +722,33 @@ function ensureMarimoServiceWorker(): void {
 	navigator.serviceWorker.register(swUrl).catch(() => {});
 }
 
+function trimTrailingSlashes(value: string): string {
+	let end = value.length;
+	while (end > 0 && value.charCodeAt(end - 1) === 47) {
+		end--;
+	}
+	return value.slice(0, end);
+}
+
+function trimTrailingNewlines(value: string): string {
+	let end = value.length;
+	while (
+		end > 0 &&
+		(value.charCodeAt(end - 1) === 10 || value.charCodeAt(end - 1) === 13)
+	) {
+		end--;
+	}
+	return value.slice(0, end);
+}
+
 function getMarimoAssetUrls(): { cssUrl: string; jsUrl: string } {
 	const rawBase = document
 		.querySelector<HTMLMetaElement>('meta[name="bk-marimo-cdn-base"]')
 		?.getAttribute("content");
 	if (rawBase) {
-		const resolvedBase = new URL(
-			rawBase.replace(/\/+$/, ""),
-			document.baseURI,
-		).href.replace(/\/+$/, "");
+		const resolvedBase = trimTrailingSlashes(
+			new URL(trimTrailingSlashes(rawBase), document.baseURI).href,
+		);
 		return resolveMarimoAssetUrls(resolvedBase);
 	}
 	return resolveMarimoAssetUrls();
@@ -1127,7 +1145,7 @@ const MARIMO_CHECK_ICON =
 	'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 
 function countLines(text: string): number {
-	const trimmed = text.replace(/\r?\n+$/, "");
+	const trimmed = trimTrailingNewlines(text);
 	return trimmed ? trimmed.split(/\r?\n/).length : 0;
 }
 
@@ -1153,17 +1171,17 @@ function destroyNotebookEditors(island: HTMLElement): void {
 }
 
 function getCardStaticCode(card: HTMLElement): string {
-	return (
+	return trimTrailingNewlines(
 		card.querySelector<HTMLElement>(".bk-code-scroll pre > code")
-			?.textContent ?? ""
-	).replace(/\r?\n+$/, "");
+			?.textContent ?? "",
+	);
 }
 
 function getCellCode(island: HTMLElement, card: HTMLElement): string {
 	const state = notebookStates.get(island);
 	const editor = state?.cellEditors.get(card);
 	if (editor) {
-		return editor.state.doc.toString().replace(/\r?\n+$/, "");
+		return trimTrailingNewlines(editor.state.doc.toString());
 	}
 	return getCardStaticCode(card);
 }
@@ -1184,15 +1202,15 @@ function getCurrentCells(island: HTMLElement): string[] {
 function getFullPanelCode(island: HTMLElement): string {
 	const state = notebookStates.get(island);
 	if (state?.fullEditor) {
-		return state.fullEditor.state.doc.toString().replace(/\r?\n+$/, "");
+		return trimTrailingNewlines(state.fullEditor.state.doc.toString());
 	}
 	const fullPanel = island.querySelector<HTMLElement>(
 		".bk-marimo-code-panel--full",
 	);
-	return (
+	return trimTrailingNewlines(
 		fullPanel?.querySelector<HTMLElement>(".bk-code-scroll pre > code")
-			?.textContent ?? ""
-	).replace(/\r?\n+$/, "");
+			?.textContent ?? "",
+	);
 }
 
 function arraysEqual(a: string[], b: string[]): boolean {
@@ -1375,9 +1393,9 @@ function mountFullPanelEditor(
 	if (!codeScroll) return null;
 	const code =
 		initialCode ??
-		(
-			codeScroll.querySelector<HTMLElement>("pre > code")?.textContent ?? ""
-		).replace(/\r?\n+$/, "");
+		trimTrailingNewlines(
+			codeScroll.querySelector<HTMLElement>("pre > code")?.textContent ?? "",
+		);
 
 	let editorHost = fullPanel.querySelector<HTMLElement>(
 		".bk-marimo-cell-editor",
@@ -1460,11 +1478,11 @@ function initEditableNotebookForIsland(
 	const hasCellSplit = Boolean(
 		sourceEl.querySelector(".bk-marimo-code-panel--cells"),
 	);
-	const originalFullSource = (
+	const originalFullSource = trimTrailingNewlines(
 		sourceEl.querySelector<HTMLElement>(
 			".bk-marimo-code-panel--full pre > code",
-		)?.textContent ?? ""
-	).replace(/\r?\n+$/, "");
+		)?.textContent ?? "",
+	);
 	const originalCells = hasCellSplit
 		? cards.map((card) => getCardStaticCode(card))
 		: [originalFullSource];
@@ -1792,9 +1810,8 @@ function getResolvedMarimoAssetBase(): string | undefined {
 		.querySelector<HTMLMetaElement>('meta[name="bk-marimo-cdn-base"]')
 		?.getAttribute("content");
 	if (!rawBase) return undefined;
-	return new URL(rawBase.replace(/\/+$/, ""), document.baseURI).href.replace(
-		/\/+$/,
-		"",
+	return trimTrailingSlashes(
+		new URL(trimTrailingSlashes(rawBase), document.baseURI).href,
 	);
 }
 

@@ -3,13 +3,21 @@ export const MARIMO_ISLANDS_CDN_BASE = `https://cdn.jsdelivr.net/npm/@marimo-tea
 export const MARIMO_ISLANDS_CSS_URL = `${MARIMO_ISLANDS_CDN_BASE}/dist/style.css`;
 export const MARIMO_ISLANDS_JS_URL = `${MARIMO_ISLANDS_CDN_BASE}/dist/main.js`;
 
+function trimTrailingSlashes(value: string): string {
+	let end = value.length;
+	while (end > 0 && value.charCodeAt(end - 1) === 47) {
+		end--;
+	}
+	return value.slice(0, end);
+}
+
 export function resolveMarimoAssetUrls(assetBase?: string): {
 	base: string;
 	cssUrl: string;
 	jsUrl: string;
 	isCustom: boolean;
 } {
-	const cleaned = assetBase?.trim().replace(/\/+$/, "");
+	const cleaned = assetBase ? trimTrailingSlashes(assetBase.trim()) : "";
 	if (cleaned) {
 		return {
 			base: cleaned,

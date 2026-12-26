@@ -1138,8 +1138,19 @@ function isAppCellDecorator(tokens: PyToken[]): {
 	return { matched: true, hideCode };
 }
 
+function trimTrailingNewlines(text: string): string {
+	let end = text.length;
+	while (
+		end > 0 &&
+		(text.charCodeAt(end - 1) === 10 || text.charCodeAt(end - 1) === 13)
+	) {
+		end--;
+	}
+	return text.slice(0, end);
+}
+
 function countLines(text: string): number {
-	const trimmed = text.replace(/\r?\n+$/, "");
+	const trimmed = trimTrailingNewlines(text);
 	return trimmed ? trimmed.split(/\r?\n/).length : 0;
 }
 
@@ -1158,7 +1169,7 @@ export function extractMarimoCellInfos(source: string): MarimoCellInfo[] {
 		(l) => l.indent === 0 && isAppCellDecorator(l.tokens).matched,
 	);
 	if (!hasAppCell) {
-		const normalized = source.replace(/\r?\n+$/, "");
+		const normalized = trimTrailingNewlines(source);
 		return [
 			{
 				code: normalized,
@@ -1251,7 +1262,7 @@ export function extractMarimoCellInfos(source: string): MarimoCellInfo[] {
 	}
 
 	if (cells.length === 0) {
-		const normalized = source.replace(/\r?\n+$/, "");
+		const normalized = trimTrailingNewlines(source);
 		return [
 			{
 				code: normalized,
@@ -1340,7 +1351,7 @@ export function stripDuplicateImportsFromCell(
  */
 export function serializeMarimoNotebook(cells: string[]): string {
 	const cellBlocks = cells.map((raw) => {
-		const body = raw.replace(/\r?\n+$/, "");
+		const body = trimTrailingNewlines(raw);
 		const lines = body ? body.split(/\r?\n/) : ["pass"];
 		const indented = lines
 			.map((line) => (line ? `    ${line}` : ""))

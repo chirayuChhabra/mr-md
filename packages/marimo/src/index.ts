@@ -107,6 +107,15 @@ export function isMarimoCodeFence(lang?: string): boolean {
 	);
 }
 
+function escapeScriptJson(value: unknown): string {
+	return JSON.stringify(value)
+		.replace(/</g, "\\u003c")
+		.replace(/>/g, "\\u003e")
+		.replace(/&/g, "\\u0026")
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
+}
+
 function escAttr(s: string): string {
 	return s
 		.replace(/&/g, "&amp;")
@@ -468,7 +477,7 @@ export function marimoExtension(
 				const jsUrl = resolveMarimoAssetUrls(
 					resolveEffectiveAssetBase(assetBase, options.isDev),
 				).jsUrl;
-				return `<script>(function(){var u=new URL(${JSON.stringify(jsUrl)},document.baseURI).href;window.__bkMarimoPreloadUrl=u;var p=import(u);p.catch(function(){});window.__bkMarimoModulePromise=p;})();</script>`;
+				return `<script>(function(){var u=new URL(${escapeScriptJson(jsUrl)},document.baseURI).href;window.__bkMarimoPreloadUrl=u;var p=import(u);p.catch(function(){});window.__bkMarimoModulePromise=p;})();</script>`;
 			},
 		},
 
