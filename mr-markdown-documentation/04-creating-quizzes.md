@@ -8,7 +8,27 @@ tags: [assessment, interactive, quizzes, education]
 
 # Creating Quizzes
 
-Mr Markdown supports interactive multiple-choice quizzes out of the box. A quiz can be written in Markdown or JSON and embedded in a lesson.
+Interactive multiple-choice quizzes ship as the official `@mr-md/quiz` extension. Install it and add it to `mrmd.config.json`:
+
+```bash
+bun add @mr-md/quiz
+```
+
+```json
+{
+  "extensions": ["@mr-md/quiz"]
+}
+```
+
+Pass `{ "retry": true, "explanations": true }` as a tuple entry if you want to configure retry buttons or explanations at the extension level:
+
+```json
+{
+  "extensions": [["@mr-md/quiz", { "retry": true }]]
+}
+```
+
+A quiz can be written in Markdown or JSON and embedded in a lesson.
 
 ## The Quiz Syntax
 

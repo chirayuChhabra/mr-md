@@ -32,7 +32,7 @@ Learn how to build and interact with these sandboxes in the [Creating Simulation
 
 ## Quizzes
 
-To embed an interactive quiz, create a `.quiz.md` file containing the quiz configuration, and link to it like an image:
+With the `@mr-md/quiz` extension enabled in `mrmd.config.json`, create a `.quiz.md` file containing the quiz configuration, and link to it like an image:
 
 ```markdown
 ![Test your knowledge](./quizzes/sample.quiz.md)

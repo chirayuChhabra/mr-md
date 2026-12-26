@@ -43,7 +43,7 @@ markdown / mdx + sibling configs (src/parser/)
 
 ## Extensions (`src/extensions/`, `src/stdlib/`, `src/client/extensions.ts`)
 
-`mr-md` exposes a versioned extension API (`MRMD_EXTENSION_API_VERSION = 1`) exported from `mr-md/extensions`, with built-in blocks (`stdlibExtension`, `quizExtension`, `simulationExtension`) exported from `mr-md/stdlib`.
+`mr-md` exposes a versioned extension API (`MRMD_EXTENSION_API_VERSION = 1`) exported from `mr-md/extensions`, with built-in blocks (`stdlibExtension`, `simulationExtension`) exported from `mr-md/stdlib`. Interactive quizzes ship as the official `@mr-md/quiz` extension under `packages/quiz`.
 
 - `extensions/types.ts` defines `MrmdExtension` hooks (`setup`, `beforeParse`, `markdown`, `blocks`, `transformLesson`, `transformChapter`, `slots`, `layout`, `chapterLayout`, `transformHtml`, `buildEnd`, `configureServer`) and `defineExtension()`.
 - `extensions/loader.ts` loads built-ins, `mrmd.config.json` `extensions`, programmatic `extra` entries (overriding matching config specifiers), and opt-in auto-discovered `mr-md-ext-*` packages (`autoDiscoverExtensions` defaults to `false`). Local paths accept files or directories (`package.json` `exports`/`module`/`main` or `index.*`, confined via `realpathSync`).
