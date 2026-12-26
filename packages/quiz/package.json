@@ -1,0 +1,61 @@
+{
+  "name": "@mr-md/quiz",
+  "version": "0.1.0",
+  "description": "Interactive multiple-choice quiz extension for mr-md (.quiz.md and .json quizzes).",
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "import": "./dist/client.bundle.js"
+    },
+    "./styles.css": "./dist/styles/quiz.css",
+    "./package.json": "./package.json"
+  },
+  "mr-md": {
+    "extension": true
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "bun build.ts",
+    "prepublishOnly": "bun run build",
+    "typecheck": "bunx tsc --noEmit"
+  },
+  "keywords": [
+    "mr-md",
+    "markdown",
+    "quiz",
+    "assessment",
+    "interactive",
+    "education"
+  ],
+  "author": "Chirayu Chhabra",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chirayuChhabra/mr-md.git",
+    "directory": "packages/quiz"
+  },
+  "homepage": "https://github.com/chirayuChhabra/mr-md#readme",
+  "peerDependencies": {
+    "mr-md": ">=4.0.0-alpha.4"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2"
+  },
+  "license": "Apache-2.0"
+}

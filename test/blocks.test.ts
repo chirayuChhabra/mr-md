@@ -3,7 +3,6 @@ import { rm, mkdir } from "node:fs/promises";
 import * as fs from "fs";
 import * as path from "path";
 
-import { renderQuiz } from "../src/renderer/blocks/quiz.js";
 import { renderSimulation } from "../src/renderer/blocks/simulation.js";
 import { renderWorld } from "../src/renderer/blocks/world.js";
 import { iframeDoc } from "../src/renderer/blocks/iframe.js";
@@ -12,7 +11,7 @@ import { renderMedia } from "../src/renderer/blocks/media.js";
 import { renderHeading } from "../src/renderer/blocks/heading.js";
 import { renderSection } from "../src/renderer/blocks/section.js";
 import { renderImage } from "../src/renderer/blocks/image.js";
-import type { BuildOptions, QuizBlock, SimulationBlock, WorldBlock, AnimationBlock, MediaBlock, HeadingBlock, SectionBlock, ImageBlock } from "../src/types.js";
+import type { BuildOptions, SimulationBlock, WorldBlock, AnimationBlock, MediaBlock, HeadingBlock, SectionBlock, ImageBlock } from "../src/types.js";
 
 describe("Block Renderers", () => {
 	let testDir: string;
@@ -28,66 +27,6 @@ describe("Block Renderers", () => {
 		if (testDir) {
 			await rm(testDir, { recursive: true, force: true }).catch(() => {});
 		}
-	});
-
-	describe("renderQuiz", () => {
-		test("should render a valid JSON quiz", () => {
-			const quizPath = path.join(testDir, "test.quiz.json");
-			const quizData = {
-				questions: [
-					{
-						q: "What is 2+2?",
-						options: ["3", "4", "5"],
-						answer: 1,
-					}
-				]
-			};
-			fs.writeFileSync(quizPath, JSON.stringify(quizData));
-
-			const block: QuizBlock = { type: "quiz", src: "test.quiz.json" };
-			const result = renderQuiz(block, 0, options);
-
-			expect(result.html).toContain("What is 2+2?");
-			expect(result.html).toContain("data-opt-idx=\"0\"");
-			expect(result.html).toContain("bk-quiz-data");
-			expect(result.html).toContain(Buffer.from(JSON.stringify([1])).toString("base64"));
-		});
-
-		test("should render a valid MD quiz", () => {
-			const quizPath = path.join(testDir, "test.quiz.md");
-			const mdData = `
-## Markdown quiz?
--- No
-++ Yes
--- Maybe
-`;
-			fs.writeFileSync(quizPath, mdData);
-
-			const block: QuizBlock = { type: "quiz", src: "test.quiz.md" };
-			const result = renderQuiz(block, 0, options);
-
-			expect(result.html).toContain("Markdown quiz?");
-			expect(result.html).toContain("Yes");
-			expect(result.html).toContain(Buffer.from(JSON.stringify([1])).toString("base64"));
-		});
-
-		test("should throw in strict mode on invalid JSON", () => {
-			const quizPath = path.join(testDir, "bad.quiz.json");
-			fs.writeFileSync(quizPath, "{ bad json }");
-
-			const block: QuizBlock = { type: "quiz", src: "bad.quiz.json" };
-			expect(() => renderQuiz(block, 0, options)).toThrow();
-		});
-
-		test("should return fallback HTML in non-strict mode on invalid JSON", () => {
-			const quizPath = path.join(testDir, "bad.quiz.json");
-			fs.writeFileSync(quizPath, "{ bad json }");
-
-			const block: QuizBlock = { type: "quiz", src: "bad.quiz.json" };
-			const result = renderQuiz(block, 0, { ...options, strict: false });
-			expect(result.html).toContain("bk-callout--warning");
-			expect(result.html).toContain("Quiz Error");
-		});
 	});
 
 	describe("renderSimulation", () => {

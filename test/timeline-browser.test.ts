@@ -196,6 +196,7 @@ const sim=window.defineSimulation({});let time=0;window.bkRegisterSnapshot({capt
   await page.waitForFunction(()=>document.querySelector('.bk-saved-status')?.textContent==='State saved.');
   await page.locator('input[aria-label="Saved moment name"]').fill("Oscillator checkpoint");
   await page.keyboard.press("Enter");
+  await page.waitForFunction(()=>!document.querySelector('.bk-saved-rename'));
   const oscillatorSaved=await page.evaluate(()=>(window as any).__measurementRuntime.timeline.getSavedMoments()[0].snapshot);
   await page.evaluate(()=>{(window as any).__measurementRuntime.started-=90000;});
   await page.locator('.bk-saved-card:first-child .bk-saved-open').click();

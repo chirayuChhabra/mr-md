@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import puppeteer from "puppeteer";
@@ -8,7 +8,14 @@ import { render } from "../src/renderer/index.js";
 
 test("configuration flows through CLI, navigation, quizzes, phone views, and live reload", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "mrmd-browser-"));
+	mkdirSync(join(directory, "node_modules", "@mr-md"), { recursive: true });
+	symlinkSync(
+		resolve("packages/quiz"),
+		join(directory, "node_modules", "@mr-md", "quiz"),
+		"dir",
+	);
 	const config = {
+		extensions: ["@mr-md/quiz"],
 		lessons: ["first.md", { file: "second.md", theme: { accent: "#abcdef" }, density: "compact" }],
 		theme: { mode: "dark", accent: "#123456" }, layout: "wide", learning: { retry: true },
 	};
