@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildProjectAsync } from "../../../src/compiler.js";
@@ -35,14 +43,20 @@ describe("@mr-md/code-runner as MrmdExtension", () => {
 		const projectDir = makeTempDir("mrmd-code-runner-ext-");
 		const outDir = path.join(projectDir, "out");
 		mkdirSync(projectDir, { recursive: true });
+		mkdirSync(path.join(projectDir, "node_modules", "@mr-md"), {
+			recursive: true,
+		});
+		symlinkSync(
+			path.resolve("packages/code-runner"),
+			path.join(projectDir, "node_modules", "@mr-md", "code-runner"),
+			"junction",
+		);
 		writeFileSync(
 			path.join(projectDir, "mrmd.config.json"),
 			JSON.stringify(
 				{
 					title: "Code Runner Ext Test",
-					extensions: [
-						[path.resolve("packages/code-runner"), { remote: "wandbox" }],
-					],
+					extensions: [["@mr-md/code-runner", { remote: "wandbox" }]],
 				},
 				null,
 				2,

@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
@@ -105,6 +111,13 @@ export function isMarimoCodeFence(lang?: string): boolean {
 			lowerLang === "python3") &&
 			flags.some((f) => f === "marimo"))
 	);
+}
+
+function isWithinBaseDir(baseDir: string, candidate: string): boolean {
+	const realBase = realpathSync(baseDir);
+	const realCandidate = realpathSync(candidate);
+	const rel = path.relative(realBase, realCandidate);
+	return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
 function escapeScriptJson(value: unknown): string {
@@ -383,10 +396,20 @@ export function marimoExtension(
 						const resolved = path.resolve(baseDir, cleanSrc);
 						sourceName = path.basename(cleanSrc);
 						if (existsSync(resolved)) {
+							if (!isWithinBaseDir(baseDir, resolved)) {
+								throw new Error(
+									`Marimo source path escapes lesson directory: "${cleanSrc}"`,
+								);
+							}
 							rawPython = readFileSync(resolved, "utf-8");
 						}
 						const configPath = `${resolved.slice(0, -3)}.config.json`;
 						if (existsSync(configPath)) {
+							if (!isWithinBaseDir(baseDir, configPath)) {
+								throw new Error(
+									`Marimo config path escapes lesson directory: "${cleanSrc}"`,
+								);
+							}
 							fileConfig = readMarimoConfig(configPath);
 						}
 					} else if (typeof block.body === "string" && block.body.trim()) {

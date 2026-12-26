@@ -31,6 +31,8 @@ export interface LoadedExtension {
 	/** Base directory on disk where this extension lives (for resolving styles/clientEntry). */
 	baseDir?: string;
 	builtin?: boolean;
+	/** Verified first-party `@mr-md/*` package loaded by non-local package specifier. */
+	official?: boolean;
 }
 
 export interface ResolvedExtensionActivityItem {
@@ -151,7 +153,10 @@ export class ExtensionRegistry {
 
 	assertValidExtension(
 		extension: MrmdExtension,
-		{ builtin = false }: { builtin?: boolean } = {},
+		{
+			builtin = false,
+			official = false,
+		}: { builtin?: boolean; official?: boolean } = {},
 	): string {
 		if (typeof extension.name !== "string") {
 			throw new Error("Extension name must be a non-empty string");
@@ -163,7 +168,7 @@ export class ExtensionRegistry {
 		if (
 			!builtin &&
 			trimmedName.startsWith("@mr-md/") &&
-			!OFFICIAL_EXTENSION_NAMES.has(trimmedName)
+			!(official && OFFICIAL_EXTENSION_NAMES.has(trimmedName))
 		) {
 			throw new Error(
 				`Extension name prefix "@mr-md/" is reserved for built-in extensions: "${trimmedName}"`,
@@ -185,9 +190,15 @@ export class ExtensionRegistry {
 	register(
 		extension: MrmdExtension,
 		baseDir?: string,
-		options: { builtin?: boolean } = {},
+		options: { builtin?: boolean; official?: boolean } = {},
 	): void {
-		const trimmedName = this.assertValidExtension(extension, options);
+		const isOfficial =
+			options.official === true &&
+			OFFICIAL_EXTENSION_NAMES.has(extension.name.trim());
+		const trimmedName = this.assertValidExtension(extension, {
+			builtin: options.builtin,
+			official: isOfficial,
+		});
 		const normalizedExt =
 			extension.name === trimmedName
 				? extension
@@ -197,6 +208,7 @@ export class ExtensionRegistry {
 			extension: normalizedExt,
 			baseDir,
 			builtin: options.builtin === true,
+			official: isOfficial,
 		});
 		this.markdownParserCache = new WeakMap();
 		if (normalizedExt.blocks) {
@@ -208,6 +220,7 @@ export class ExtensionRegistry {
 						`blocks.${blockName}`,
 						this.securityPolicy,
 						false,
+						isOfficial,
 					);
 				}
 				if (options.builtin) {
@@ -294,7 +307,7 @@ export class ExtensionRegistry {
 		ctx: ExtensionParseContext,
 	): Promise<string> {
 		let current = source;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.beforeParse) continue;
 			try {
 				assertPermission(
@@ -303,6 +316,7 @@ export class ExtensionRegistry {
 					"beforeParse",
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 				const next = await extension.beforeParse(current, ctx);
 				if (typeof next === "string") current = next;
@@ -345,7 +359,7 @@ export class ExtensionRegistry {
 		const cached = this.markdownExtCache.get(markedInstance);
 		if (cached) return cached;
 		const collected: MarkedExtension[] = [];
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.markdown) continue;
 			try {
 				assertPermission(
@@ -354,6 +368,7 @@ export class ExtensionRegistry {
 					"markdown",
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 				const trustHtml = (rawHtml: string): string => {
 					assertPermission(
@@ -362,6 +377,7 @@ export class ExtensionRegistry {
 						"markdown.trustHtml",
 						this.securityPolicy,
 						builtin,
+						official,
 					);
 					const stack = this.trustedMarkdownStack.get(options);
 					const store = stack?.[stack.length - 1];
@@ -451,6 +467,7 @@ export class ExtensionRegistry {
 					ownerLoaded.extension,
 					this.securityPolicy,
 					ownerLoaded.builtin,
+					ownerLoaded.official,
 				);
 			const result = sanitize
 				? {
@@ -483,7 +500,7 @@ export class ExtensionRegistry {
 		options: BuildOptions,
 	): Promise<Lesson> {
 		let current = lesson;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.transformLesson) continue;
 			try {
 				assertPermission(
@@ -492,6 +509,7 @@ export class ExtensionRegistry {
 					"transformLesson",
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 				const next = await extension.transformLesson(current, { options });
 				if (next) current = next;
@@ -507,7 +525,7 @@ export class ExtensionRegistry {
 		options: BuildOptions,
 	): Promise<Chapter> {
 		let current = chapter;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.transformChapter) continue;
 			try {
 				assertPermission(
@@ -516,6 +534,7 @@ export class ExtensionRegistry {
 					"transformChapter",
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 				const next = await extension.transformChapter(current, { options });
 				if (next) current = next;
@@ -529,7 +548,7 @@ export class ExtensionRegistry {
 	getActivityBarItems(): ResolvedExtensionActivityItem[] {
 		const resolved: ResolvedExtensionActivityItem[] = [];
 		const seen = new Set<string>();
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			// Built-in @mr-md/* extensions never appear in the user extension bar.
 			if (builtin || extension.name.startsWith("@mr-md/")) continue;
 			if (!extension.activityBar) continue;
@@ -540,6 +559,7 @@ export class ExtensionRegistry {
 					"activityBar",
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 			} catch (error) {
 				throw wrapExtensionError(extension.name, "activityBar", error);
@@ -588,7 +608,7 @@ export class ExtensionRegistry {
 
 	renderSlot(slot: ExtensionSlotName, ctx: ExtensionSlotContext): string {
 		const parts: string[] = [];
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			const fn = extension.slots?.[slot];
 			if (!fn) continue;
 			try {
@@ -598,6 +618,7 @@ export class ExtensionRegistry {
 					`slots.${slot}`,
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 				const html = fn(ctx);
 				if (html) {
@@ -605,6 +626,7 @@ export class ExtensionRegistry {
 						extension,
 						this.securityPolicy,
 						builtin,
+						official,
 					);
 					parts.push(
 						sanitize
@@ -629,7 +651,7 @@ export class ExtensionRegistry {
 		defaultRender: () => string,
 	): string {
 		let current = defaultRender;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.layout) continue;
 			const prev = current;
 			const layoutFn = extension.layout.bind(extension);
@@ -642,6 +664,7 @@ export class ExtensionRegistry {
 						"layout",
 						this.securityPolicy,
 						builtin,
+						official,
 					);
 					return layoutFn({
 						lesson,
@@ -664,7 +687,7 @@ export class ExtensionRegistry {
 		defaultRender: () => string,
 	): string {
 		let current = defaultRender;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.chapterLayout) continue;
 			const prev = current;
 			const layoutFn = extension.chapterLayout.bind(extension);
@@ -677,6 +700,7 @@ export class ExtensionRegistry {
 						"chapterLayout",
 						this.securityPolicy,
 						builtin,
+						official,
 					);
 					return layoutFn({
 						chapter,
@@ -696,7 +720,7 @@ export class ExtensionRegistry {
 		ctx: ExtensionHtmlContext,
 	): Promise<string> {
 		let current = html;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.transformHtml) continue;
 			try {
 				assertPermission(
@@ -705,6 +729,7 @@ export class ExtensionRegistry {
 					"transformHtml",
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 				current = await extension.transformHtml(current, ctx);
 			} catch (error) {
@@ -715,7 +740,7 @@ export class ExtensionRegistry {
 	}
 
 	async buildEnd(ctx: ExtensionBuildContext): Promise<void> {
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.buildEnd) continue;
 			try {
 				assertPermission(
@@ -724,6 +749,7 @@ export class ExtensionRegistry {
 					"buildEnd",
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 				await extension.buildEnd(ctx);
 			} catch (error) {
@@ -733,7 +759,7 @@ export class ExtensionRegistry {
 	}
 
 	async configureServer(server: ExtensionDevServer): Promise<void> {
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, official } of this.extensions) {
 			if (!extension.configureServer) continue;
 			try {
 				assertPermission(
@@ -742,6 +768,7 @@ export class ExtensionRegistry {
 					"configureServer",
 					this.securityPolicy,
 					builtin,
+					official,
 				);
 				const cleanup = await extension.configureServer(server);
 				if (typeof cleanup === "function") {
