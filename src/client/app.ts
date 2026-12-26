@@ -14,7 +14,6 @@ import {
 import { reloadLessonDocument } from "./lesson-document.js";
 import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
-import { bkWireQuizzes } from "./quiz.js";
 import { bkInitRouter } from "./router.js";
 import type { MrMdWindow } from "./shared/contracts.js";
 import { bkInitSimControls, bkWireSimControls } from "./simulation.js";
@@ -54,7 +53,6 @@ function wireOnce(): void {
 	bkWireInteractiveFrames();
 	bkWireCodeCopy();
 	bkWireCodeVariants();
-	bkWireQuizzes();
 	bkWireWorldPortals();
 	bkWireSteps();
 	wireExtensionBar();

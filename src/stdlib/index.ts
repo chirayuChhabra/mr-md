@@ -6,7 +6,6 @@ import { renderHeading } from "../renderer/blocks/heading.js";
 import { renderImage } from "../renderer/blocks/image.js";
 import { renderMarkdown } from "../renderer/blocks/markdown.js";
 import { renderMedia } from "../renderer/blocks/media.js";
-import { renderQuiz } from "../renderer/blocks/quiz.js";
 import { renderSection } from "../renderer/blocks/section.js";
 import { renderSimulation } from "../renderer/blocks/simulation.js";
 import { renderSteps } from "../renderer/blocks/steps.js";
@@ -130,23 +129,9 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 });
 
 /**
- * Built-in interactive extensions (quiz, steps, simulation, world, animation).
+ * Built-in interactive extensions (steps, simulation, world, animation).
  * Implemented on top of the public extension contract.
  */
-export const quizExtension: MrmdExtension = defineExtension({
-	name: "@mr-md/ext-quiz",
-	blocks: {
-		quiz: {
-			render: (block, ctx) =>
-				renderQuiz(
-					block as Extract<Block, { type: "quiz" }>,
-					ctx.index,
-					ctx.options,
-				),
-		},
-	},
-});
-
 export const simulationExtension: MrmdExtension = defineExtension({
 	name: "@mr-md/ext-simulation",
 	blocks: {
@@ -187,6 +172,5 @@ export const simulationExtension: MrmdExtension = defineExtension({
 
 export const defaultExtensions: MrmdExtension[] = [
 	stdlibExtension,
-	quizExtension,
 	simulationExtension,
 ];

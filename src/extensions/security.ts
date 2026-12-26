@@ -20,6 +20,7 @@ const PRIVILEGED_PERMISSIONS = new Set<string>(
 export const OFFICIAL_EXTENSION_NAMES = new Set<string>([
 	"@mr-md/code-runner",
 	"@mr-md/marimo",
+	"@mr-md/quiz",
 ]);
 
 const EXT_DOM_PURIFY_CONFIG = {

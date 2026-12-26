@@ -24,6 +24,7 @@
         "@biomejs/cli-darwin-arm64": "2.6.3",
         "@mr-md/code-runner": "workspace:*",
         "@mr-md/marimo": "workspace:*",
+        "@mr-md/quiz": "workspace:*",
         "@types/katex": "^0.16.8",
         "@types/node": "^26.6.5",
         "husky": "^9.1.7",
@@ -72,6 +73,20 @@
         "@codemirror/state": "^6.7.6",
         "@codemirror/view": "^6.43.15",
         "@lezer/highlight": "^1.2.1",
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@types/node": "^26.6.5",
+        "typescript": "^7.0.2",
+      },
+      "peerDependencies": {
+        "mr-md": ">=4.0.0-alpha.4",
+      },
+    },
+    "packages/quiz": {
+      "name": "@mr-md/quiz",
+      "version": "0.1.0",
+      "dependencies": {
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -172,6 +187,8 @@
     "@mr-md/code-runner": ["@mr-md/code-runner@workspace:packages/code-runner"],
 
     "@mr-md/marimo": ["@mr-md/marimo@workspace:packages/marimo"],
+
+    "@mr-md/quiz": ["@mr-md/quiz@workspace:packages/quiz"],
 
     "@puppeteer/browsers": ["@puppeteer/browsers@3.2.6", "", { "dependencies": { "modern-tar": "^0.8.6", "yargs": "^18.0.0" }, "peerDependencies": { "proxy-agent": ">=8.0.1", "yauzl": "^2.10.0 || ^3.4.0" }, "optionalPeers": ["proxy-agent", "yauzl"], "bin": { "browsers": "lib/main-cli.js" } }, "sha512-MJP29gVoHznmqmwhH1tlZqzfeQ3aylTpSSa6WKZXtkwYUH02i9imBmWGTyZrbnAou5paX78SE4jMAUqnEPf8ug=="],
 
