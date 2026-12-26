@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { logger } from "../cli/logger.js";
 import type { MrmdConfig } from "../config.js";
 import { ExtensionRegistry } from "./registry.js";
+import { OFFICIAL_EXTENSION_NAMES } from "./security.js";
 import type { MrmdExtension } from "./types.js";
 
 export type ExtensionConfigEntry =
@@ -243,6 +244,30 @@ async function runSetup(
 
 let cacheBustSeq = 0;
 
+function isVerifiedOfficialPackage(
+	specifier: string,
+	isLocal: boolean,
+	baseDir: string,
+	extension: MrmdExtension,
+): boolean {
+	if (isLocal) return false;
+	const extName = extension.name.trim();
+	if (specifier !== extName || !OFFICIAL_EXTENSION_NAMES.has(specifier)) {
+		return false;
+	}
+	const pkgPath = path.join(baseDir, "package.json");
+	if (!existsSync(pkgPath)) return false;
+	try {
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+			name?: string;
+			"mr-md"?: { extension?: boolean };
+		};
+		return pkg.name === specifier && pkg["mr-md"]?.extension === true;
+	} catch {
+		return false;
+	}
+}
+
 export async function loadExtensionRegistry(
 	opts: LoadExtensionsOptions,
 ): Promise<ExtensionRegistry> {
@@ -345,9 +370,15 @@ export async function loadExtensionRegistry(
 				: pathToFileURL(entryPath).href;
 		const mod = await import(importUrl);
 		const extension = await unwrapExtensionModule(mod, specifier, settings);
-		registry.assertValidExtension(extension);
+		const official = isVerifiedOfficialPackage(
+			specifier,
+			isLocal,
+			baseDir,
+			extension,
+		);
+		registry.assertValidExtension(extension, { official });
 		await runSetup(extension, projectRoot, settings);
-		registry.register(extension, baseDir);
+		registry.register(extension, baseDir, { official });
 		logger.info?.(`Loaded extension: ${extension.name}`);
 	}
 

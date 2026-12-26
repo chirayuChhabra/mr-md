@@ -86,7 +86,12 @@ export async function emitExtensionAssets(
 	const standalone = options.standalone === true;
 	const usedExtIds = new Set<string>();
 
-	for (const { extension, baseDir, builtin } of registry.getLoaded()) {
+	for (const {
+		extension,
+		baseDir,
+		builtin,
+		official,
+	} of registry.getLoaded()) {
 		const hasStyles = Boolean(extension.styles?.length);
 		const hasClient = Boolean(extension.clientEntry);
 		if (!hasStyles && !hasClient) continue;
@@ -97,6 +102,7 @@ export async function emitExtensionAssets(
 				"styles",
 				registry.getSecurityPolicy(),
 				builtin,
+				official,
 			);
 		}
 		if (hasClient) {
@@ -106,6 +112,7 @@ export async function emitExtensionAssets(
 				"clientEntry",
 				registry.getSecurityPolicy(),
 				builtin,
+				official,
 			);
 		}
 		if (!baseDir) {

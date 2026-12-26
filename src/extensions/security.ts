@@ -88,6 +88,7 @@ export function validateDeclaredPermissions(extension: MrmdExtension): void {
 export function resolveEffectivePermissions(
 	extension: MrmdExtension,
 	policy?: ExtensionSecurityPolicy,
+	official = false,
 ): Set<ExtensionPermission> | "all" {
 	const mode = getSecurityMode(policy);
 	if (mode === "trusted") return "all";
@@ -100,7 +101,7 @@ export function resolveEffectivePermissions(
 			: [];
 
 	if (mode === "restricted") {
-		const isOfficial = OFFICIAL_EXTENSION_NAMES.has(name);
+		const isOfficial = official && OFFICIAL_EXTENSION_NAMES.has(name);
 		for (const perm of extension.permissions ?? []) {
 			if (isOfficial || !PRIVILEGED_PERMISSIONS.has(perm)) {
 				effective.add(perm);
@@ -124,6 +125,7 @@ export function hasPermission(
 	permission: ExtensionPermission,
 	policy?: ExtensionSecurityPolicy,
 	builtin = false,
+	official = false,
 ): boolean {
 	if (builtin) return true;
 	const mode = getSecurityMode(policy);
@@ -133,7 +135,7 @@ export function hasPermission(
 		}
 		return true;
 	}
-	const effective = resolveEffectivePermissions(extension, policy);
+	const effective = resolveEffectivePermissions(extension, policy, official);
 	if (effective === "all") return true;
 	return effective.has(permission);
 }
@@ -144,8 +146,9 @@ export function assertPermission(
 	hook: string,
 	policy?: ExtensionSecurityPolicy,
 	builtin = false,
+	official = false,
 ): void {
-	if (hasPermission(extension, permission, policy, builtin)) return;
+	if (hasPermission(extension, permission, policy, builtin, official)) return;
 	const mode = getSecurityMode(policy);
 	const hint =
 		mode === "restricted" && PRIVILEGED_PERMISSIONS.has(permission)
@@ -160,9 +163,10 @@ export function shouldSanitizeExtensionHtml(
 	extension: MrmdExtension,
 	policy?: ExtensionSecurityPolicy,
 	builtin = false,
+	official = false,
 ): boolean {
 	if (builtin) return false;
-	return !hasPermission(extension, "rawHtml", policy, false);
+	return !hasPermission(extension, "rawHtml", policy, false, official);
 }
 
 export function sanitizeExtensionHtml(html: string): string {

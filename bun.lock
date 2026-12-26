@@ -58,7 +58,7 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "mr-md": ">=4.0.0-alpha.1",
+        "mr-md": ">=4.0.0-alpha.4",
       },
     },
     "packages/marimo": {
@@ -79,7 +79,7 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "mr-md": ">=4.0.0-alpha.1",
+        "mr-md": ">=4.0.0-alpha.4",
       },
     },
   },
@@ -368,8 +368,6 @@
     "mitt": ["mitt@3.0.1", "", {}, "sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw=="],
 
     "modern-tar": ["modern-tar@0.8.6", "", {}, "sha512-LYSks0tNVqbtez/9OB0YFP6qLRSqkdAxJWOQpVaR67lNTbj2zNLyYpowkRMia5lXLCZKzxwoxkxH2MbbBR2aEg=="],
-
-    "mr-md": ["mr-md@4.0.0-alpha.3", "", { "dependencies": { "@11ty/gray-matter": "^3.0.0", "@codemirror/autocomplete": "^6.20.4", "@codemirror/commands": "^6.11.1", "@codemirror/lang-cpp": "^6.0.3", "@codemirror/lang-javascript": "^6.2.5", "@codemirror/lang-python": "^6.2.1", "@codemirror/lang-rust": "^6.0.2", "@codemirror/language": "^6.13.1", "@codemirror/state": "^6.7.6", "@codemirror/view": "^6.43.15", "boxen": "^9.0.0", "consola": "^3.4.2", "isomorphic-dompurify": "^4.6.0", "katex": "^0.19.1", "marked": "^18.1.2", "ora": "^9.4.1", "parse5": "^8.0.1", "picocolors": "^1.1.1", "prismjs": "^1.30.0", "shiki": "^4.5.0", "tinyclip": "^1.0.3", "zod": "^4.6.7" }, "bin": { "mr-md": "dist/cli.js" } }, "sha512-6hsypqzXtF9RNhoU2CWZsL+guC30X21g+MHHzsq/FCc+JpwpcmJfAXKPpUYJIgWl13YLrbBQB/KiKIzKMjyPKA=="],
 
     "onetime": ["onetime@7.0.0", "", { "dependencies": { "mimic-function": "^5.0.0" } }, "sha512-VXJjc87FScF88uafS3JllDgvAm+c/Slfz06lorj2uAY34rlUu0Nt+v8wreiImcrgAjjIHp1rXpTDlLOGw29WwQ=="],
 

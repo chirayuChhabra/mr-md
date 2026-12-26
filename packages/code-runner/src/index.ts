@@ -66,6 +66,15 @@ function getClientAssets(): { css: string; js: string } {
 	return { css: cachedCss, js: cachedJs };
 }
 
+function escapeScriptJson(value: unknown): string {
+	return JSON.stringify(value)
+		.replace(/</g, "\\u003c")
+		.replace(/>/g, "\\u003e")
+		.replace(/&/g, "\\u0026")
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
+}
+
 function buildClientScript(
 	settings: CodeRunnerSettingsInput,
 	remote?: ResolvedCodeRunnerRemote,
@@ -76,7 +85,7 @@ function buildClientScript(
 		...(settings.languages ? { languages: settings.languages } : {}),
 		...(remote ? { remote } : {}),
 	};
-	return `window.__MRMD_CODE_RUNNER__=${JSON.stringify(clientConfig)};\n${js}`;
+	return `window.__MRMD_CODE_RUNNER__=${escapeScriptJson(clientConfig)};\n${js}`;
 }
 
 export interface CodeEngineContext {
@@ -162,7 +171,7 @@ function serializeClientConfig(
 		...(settings.languages ? { languages: settings.languages } : {}),
 		...(remote ? { remote } : {}),
 	};
-	return JSON.stringify(clientConfig).replace(/</g, "\\u003c");
+	return escapeScriptJson(clientConfig);
 }
 
 /**

@@ -5,6 +5,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -61,12 +62,21 @@ describe("@mr-md/marimo extension", () => {
 		const outDir = path.join(projectDir, "out");
 		mkdirSync(projectDir, { recursive: true });
 
+		mkdirSync(path.join(projectDir, "node_modules", "@mr-md"), {
+			recursive: true,
+		});
+		symlinkSync(
+			path.resolve("packages/marimo"),
+			path.join(projectDir, "node_modules", "@mr-md", "marimo"),
+			"junction",
+		);
+
 		writeFileSync(
 			path.join(projectDir, "mrmd.config.json"),
 			JSON.stringify(
 				{
 					title: "Marimo Ext Test",
-					extensions: [path.resolve("packages/marimo")],
+					extensions: ["@mr-md/marimo"],
 				},
 				null,
 				2,
@@ -164,14 +174,28 @@ describe("@mr-md/marimo extension", () => {
 		const outDir = path.join(projectDir, "out");
 		mkdirSync(projectDir, { recursive: true });
 
+		mkdirSync(path.join(projectDir, "node_modules", "@mr-md"), {
+			recursive: true,
+		});
+		symlinkSync(
+			path.resolve("packages/code-runner"),
+			path.join(projectDir, "node_modules", "@mr-md", "code-runner"),
+			"junction",
+		);
+		symlinkSync(
+			path.resolve("packages/marimo"),
+			path.join(projectDir, "node_modules", "@mr-md", "marimo"),
+			"junction",
+		);
+
 		writeFileSync(
 			path.join(projectDir, "mrmd.config.json"),
 			JSON.stringify(
 				{
 					title: "Combined Extensions",
 					extensions: [
-						[path.resolve("packages/code-runner"), { remote: "wandbox" }],
-						path.resolve("packages/marimo"),
+						["@mr-md/code-runner", { remote: "wandbox" }],
+						"@mr-md/marimo",
 					],
 				},
 				null,
@@ -208,5 +232,26 @@ describe("@mr-md/marimo extension", () => {
 		expect(html).toContain("bk-code-block");
 		expect(html).toContain("assets/ext/mr-md-code-runner/runner.css");
 		expect(html).toContain("assets/ext/mr-md-marimo/marimo.css");
+	});
+
+	test("rejects .py paths that escape contentBase", () => {
+		const outerDir = makeTempDir("mrmd-marimo-outer-");
+		const lessonDir = path.join(outerDir, "lesson");
+		mkdirSync(lessonDir, { recursive: true });
+		writeFileSync(path.join(outerDir, "secret.py"), "secret = 'nope'\n");
+
+		const ext = marimoExtension();
+		expect(() =>
+			ext.blocks.marimo.render(
+				{
+					type: "extension",
+					name: "marimo",
+					src: "../secret.py",
+					props: { src: "../secret.py" },
+					body: "",
+				},
+				{ index: 0, options: { contentBase: lessonDir } },
+			),
+		).toThrow(/escapes lesson directory/);
 	});
 });

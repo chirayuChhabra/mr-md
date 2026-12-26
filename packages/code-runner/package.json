@@ -47,7 +47,7 @@
   },
   "homepage": "https://github.com/chirayuChhabra/mr-md#readme",
   "peerDependencies": {
-    "mr-md": ">=4.0.0-alpha.1"
+    "mr-md": ">=4.0.0-alpha.4"
   },
   "dependencies": {
     "@11ty/gray-matter": "^3.0.0",

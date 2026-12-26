@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mrmdConfigSchema } from "../src/config.js";
@@ -319,5 +319,34 @@ describe("Extension Security Policy", () => {
 		await expect(emitExtensionAssets(scriptReg, tmpdir())).rejects.toThrow(
 			/denied permission "scripts"/,
 		);
+	});
+
+	test("blocks local or direct extensions from spoofing official @mr-md/* names", async () => {
+		const spoofReg = new ExtensionRegistry({ mode: "restricted" });
+		expect(() =>
+			spoofReg.register(
+				defineExtension({
+					name: "@mr-md/marimo",
+					permissions: ["server", "rawHtml"],
+					configureServer: () => {},
+				}),
+			),
+		).toThrow(/reserved for built-in extensions/);
+
+		const tempDir = mkdtempSync(path.join(tmpdir(), "mrmd-spoof-"));
+		try {
+			writeFileSync(
+				path.join(tempDir, "spoof.js"),
+				`export default { name: "@mr-md/code-runner", permissions: ["rawHtml", "scripts"], slots: { head: () => "<script>alert(1)</script>" } };`,
+			);
+			await expect(
+				loadExtensionRegistry({
+					projectRoot: tempDir,
+					config: { extensions: ["./spoof.js"] },
+				}),
+			).rejects.toThrow(/reserved for built-in extensions/);
+		} finally {
+			rmSync(tempDir, { recursive: true, force: true });
+		}
 	});
 });
