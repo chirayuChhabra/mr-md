@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Marked, MarkedExtension } from "marked";
 import { logger } from "../cli/logger.js";
 import { renderMarkdown } from "../renderer/blocks/markdown.js";
@@ -5,6 +6,7 @@ import type { NavItem } from "../renderer/utils.js";
 import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
 import {
 	assertPermission,
+	OFFICIAL_EXTENSION_NAMES,
 	sanitizeExtensionHeadHtml,
 	sanitizeExtensionHtml,
 	shouldSanitizeExtensionHtml,
@@ -133,6 +135,10 @@ export class ExtensionRegistry {
 		{ value: number }
 	>();
 	private markdownParserCache = new WeakMap<BuildOptions, Marked>();
+	private readonly trustedMarkdownStack = new WeakMap<
+		BuildOptions,
+		Map<string, string>[]
+	>();
 	private readonly securityPolicy: ExtensionSecurityPolicy | undefined;
 
 	constructor(securityPolicy?: ExtensionSecurityPolicy) {
@@ -154,7 +160,11 @@ export class ExtensionRegistry {
 		if (!trimmedName) {
 			throw new Error("Extension name must be a non-empty string");
 		}
-		if (!builtin && trimmedName.startsWith("@mr-md/")) {
+		if (
+			!builtin &&
+			trimmedName.startsWith("@mr-md/") &&
+			!OFFICIAL_EXTENSION_NAMES.has(trimmedName)
+		) {
 			throw new Error(
 				`Extension name prefix "@mr-md/" is reserved for built-in extensions: "${trimmedName}"`,
 			);
@@ -303,6 +313,31 @@ export class ExtensionRegistry {
 		return current;
 	}
 
+	beginMarkdownTrustScope(options: BuildOptions): void {
+		let stack = this.trustedMarkdownStack.get(options);
+		if (!stack) {
+			stack = [];
+			this.trustedMarkdownStack.set(options, stack);
+		}
+		stack.push(new Map());
+	}
+
+	restoreMarkdownTrustedHtml(options: BuildOptions, html: string): string {
+		const stack = this.trustedMarkdownStack.get(options);
+		const store = stack?.[stack.length - 1];
+		if (!store || store.size === 0) return html;
+		let output = html;
+		for (const [token, rawHtml] of store.entries()) {
+			output = output.replace(token, () => rawHtml);
+		}
+		return output;
+	}
+
+	endMarkdownTrustScope(options: BuildOptions): void {
+		const stack = this.trustedMarkdownStack.get(options);
+		stack?.pop();
+	}
+
 	getMarkdownExtensions(
 		markedInstance: Marked,
 		options: BuildOptions,
@@ -320,7 +355,27 @@ export class ExtensionRegistry {
 					this.securityPolicy,
 					builtin,
 				);
-				const result = extension.markdown({ marked: markedInstance, options });
+				const trustHtml = (rawHtml: string): string => {
+					assertPermission(
+						extension,
+						"rawHtml",
+						"markdown.trustHtml",
+						this.securityPolicy,
+						builtin,
+					);
+					const stack = this.trustedMarkdownStack.get(options);
+					const store = stack?.[stack.length - 1];
+					if (!store) return rawHtml;
+					const id = `${store.size}-${randomUUID()}`;
+					const placeholder = `<span data-mrmd-trusted="${id}"></span>`;
+					store.set(placeholder, rawHtml);
+					return placeholder;
+				};
+				const result = extension.markdown({
+					marked: markedInstance,
+					options,
+					trustHtml,
+				});
 				if (!result) continue;
 				if (Array.isArray(result)) {
 					for (const item of result) {

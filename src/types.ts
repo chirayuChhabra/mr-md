@@ -290,6 +290,8 @@ export interface BuildOptions {
 	phoneApp?: string;
 	/** @internal Course-root base for shared pages, relative to the output page. */
 	documentBase?: string;
+	/** @internal True when building inside `mr-md dev`. */
+	isDev?: boolean;
 	/** Directory where the generated HTML file will be written. Default: `'./out'` */
 	outDir?: string;
 	/** Base path for resolving local files like `.md`, `.js`, `.json`. Default: `'.'` */

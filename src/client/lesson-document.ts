@@ -1,4 +1,8 @@
-import { unmountClientExtensions } from "./extensions.js";
+import {
+	runBeforeSwapExtensions,
+	tryPatchDocumentExtensions,
+	unmountClientExtensions,
+} from "./extensions.js";
 import { lessonHistory } from "./lesson-history.js";
 import { bkUnmountSteps } from "./steps/lifecycle.js";
 import type { StepsCardElement } from "./steps/state.js";
@@ -11,11 +15,12 @@ const shellParts = [".bk-main", ".bk-nav", ".bk-sidebar-header", ".bk-topbar"];
 interface LessonUpdate {
 	reason: "navigation" | "reload";
 	commit: (main: HTMLElement | null, replacedTransient: boolean) => void;
+	prepared?: boolean;
 }
 
 export function applyLessonDocument(
 	next: Document,
-	{ reason, commit }: LessonUpdate,
+	{ reason, commit, prepared }: LessonUpdate,
 ): "applied" | "full-document" {
 	if (
 		document.querySelector(engineNavigation) ||
@@ -29,6 +34,9 @@ export function applyLessonDocument(
 	if (!incoming[0] || !incoming[1] || !incoming[2]) return "full-document";
 
 	const replacedTransient = lessonHistory().closeForNavigation();
+	if (!prepared) {
+		void runBeforeSwapExtensions(next, reason);
+	}
 	bkCollapseLab(true);
 	bkExitWorld(undefined, { fromPopstate: true, immediate: true });
 	for (const card of document.querySelectorAll<StepsCardElement>(
@@ -41,8 +49,28 @@ export function applyLessonDocument(
 		const source = incoming[index];
 		const target = document.querySelector(selector);
 		if (source && target) {
+			if (
+				reason === "reload" &&
+				selector === ".bk-main" &&
+				target instanceof HTMLElement &&
+				source instanceof HTMLElement &&
+				tryPatchDocumentExtensions(target, source, next)
+			) {
+				continue;
+			}
 			unmountClientExtensions(target);
 			target.innerHTML = source.innerHTML;
+		}
+	}
+	for (const nextMeta of next.head?.querySelectorAll(
+		'meta[data-mrmd-sync="true"]',
+	) ?? []) {
+		const name = nextMeta.getAttribute("name");
+		if (
+			name &&
+			!document.head.querySelector(`meta[name="${CSS.escape(name)}"]`)
+		) {
+			document.head.append(document.importNode(nextMeta, true));
 		}
 	}
 	const shell = document.querySelector(".bk-shell");
@@ -62,6 +90,7 @@ let liveStyles: Element[] | undefined;
 
 export async function reloadLessonDocument(next: Document): Promise<boolean> {
 	await lessonHistory().closeForReload();
+	await runBeforeSwapExtensions(next, "reload");
 	const scroll = {
 		main: document.querySelector(".bk-main")?.scrollTop ?? 0,
 		nav: document.querySelector(".bk-nav")?.scrollTop ?? 0,
@@ -71,6 +100,7 @@ export async function reloadLessonDocument(next: Document): Promise<boolean> {
 	return (
 		applyLessonDocument(next, {
 			reason: "reload",
+			prepared: true,
 			commit(main) {
 				if (main) main.scrollTop = scroll.main;
 				const nav = document.querySelector(".bk-nav");
