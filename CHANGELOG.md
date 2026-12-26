@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0-alpha.4] - 2026-12-26
+
 ### Added
+- **`@mr-md/code-runner` (`0.1.0`)**: extracted runnable code blocks into a standalone workspace extension with browser JS/TS/Python execution, configurable remote HTTP runner endpoints, and a Wandbox preset ([#78](https://github.com/chirayuChhabra/mr-md/pull/78), [#79](https://github.com/chirayuChhabra/mr-md/pull/79)).
+- **`@mr-md/marimo` (`0.1.0`)**: added reactive Python notebook and island extension backed by Marimo WebAssembly, warm snapshots, a service worker, and a caching dev proxy ([#79](https://github.com/chirayuChhabra/mr-md/pull/79)).
+- Client extension swap lifecycle hooks (`beforeSwap` and `patchDocument`) and verified first-party package support for `@mr-md/code-runner` and `@mr-md/marimo` ([#79](https://github.com/chirayuChhabra/mr-md/pull/79)).
+- Dedicated npm publish workflows for `@mr-md/code-runner` (`code-runner-v*`) and `@mr-md/marimo` (`marimo-v*`) ([#78](https://github.com/chirayuChhabra/mr-md/pull/78), [#79](https://github.com/chirayuChhabra/mr-md/pull/79)).
 - **Modular extension system (`mr-md/extensions`) and standard library (`mr-md/stdlib`)**: versioned extension API (`MRMD_EXTENSION_API_VERSION = 1`) with `setup`, `beforeParse`, `markdown`, `blocks`, `transformLesson`, `transformChapter`, `slots`, `layout`, `chapterLayout`, `transformHtml`, `buildEnd`, and `configureServer` hooks, plus `defineExtension()`.
 - **Custom block syntax**: `<custom-tag>` and `:::directive` blocks parsed via `src/parser/extension-syntax.ts` with nesting depth tracking, escaped-quote attribute parsing, fenced-code-block awareness, and trailing-text preservation.
 - **Extension asset pipeline and client lifecycle**: `styles` and `clientEntry` (`.ts`/`.tsx`/`.mts`/`.cts`/`.jsx`/`.js`) bundled with `Bun.build`, emitted with hashed names in multi-page mode or inlined in standalone single-file builds, with `realpathSync` import/load confinement (blocking `file:` URLs and directory escapes). Browser runtime exposes typed `window.MrMarkdown` (`registerExtension`, `mountExtensions`, `unmountExtensions`, `setActivityActive`).
@@ -20,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository module map and architecture overview in `ARCHITECTURE.md`.
 
 ### Fixed
+- Verify official `@mr-md/*` extension identity in `src/extensions/loader.ts` (non-local specifier, matching `package.json` `name`, and `"mr-md": { "extension": true }`) before granting privileged permissions in `restricted` mode; reject spoofed `@mr-md/*` names on local files and direct objects.
+- Confine `@mr-md/marimo` `.py` and `.config.json` reads inside `contentBase` with `realpathSync`, and unify `escapeScriptJson()` (`<`, `>`, `&`, `\u2028`, `\u2029`) across `@mr-md/code-runner` client config serialization.
+- Remove double top offset on the world portal flight canvas ([#76](https://github.com/chirayuChhabra/mr-md/pull/76)) and overhaul solar system comets, asteroid belts, stars, and HUD ([#77](https://github.com/chirayuChhabra/mr-md/pull/77)).
 - Enforce canonical path confinement (`realpathSync`), HTML/attribute escaping, and symlink/traversal guards across asset copying, chapter markdown links, companion `.config.json` loading, Blog Kit custom engines, and `mr-md dev`.
 - Serialize concurrent dev rebuilds, preserve accumulated reload flags, validate detached dev server PIDs on stop, and deduplicate concurrent Shiki language grammar loads.
 - Fix View Transitions navigation cancellation, PJAX step-simulation unmounting, iframe fallback reset non-`srcdoc` handling, phone overlay back-navigation recovery, mobile drawer collapse, and `localStorage` error guards.

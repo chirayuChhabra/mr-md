@@ -49,7 +49,7 @@
   },
   "homepage": "https://github.com/chirayuChhabra/mr-md#readme",
   "peerDependencies": {
-    "mr-md": ">=4.0.0-alpha.1"
+    "mr-md": ">=4.0.0-alpha.4"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
