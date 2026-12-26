@@ -17,7 +17,11 @@
     "./client": {
       "import": "./dist/client.bundle.js"
     },
-    "./styles.css": "./dist/styles/runner.css"
+    "./styles.css": "./dist/styles/runner.css",
+    "./package.json": "./package.json"
+  },
+  "mr-md": {
+    "extension": true
   },
   "files": [
     "dist",

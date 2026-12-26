@@ -5,7 +5,9 @@ import {
 	renderCodeBlock,
 } from "../../../src/renderer/markdown/index.js";
 import { highlightCode } from "../src/highlighter.js";
-import codeRunnerEngine, { createCodeRunner } from "../src/index.js";
+import { createCodeRunner } from "../src/index.js";
+
+const codeRunnerEngine = createCodeRunner();
 
 const configuredRunner = createCodeRunner({
 	remote: {
