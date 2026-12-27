@@ -975,12 +975,16 @@ window.bkSetup(800, 450, (ctx, W, H, frame) => {
     ctx.lineTo(primaryBody.x, primaryBody.y + primaryBody.r * 5.8);
     ctx.stroke();
 
-    // Small range markers
+    // Small range markers (skip inner label when body radius shrinks enough that labels would collide)
     ctx.fillStyle = isDark ? "rgba(148, 163, 184, 0.35)" : "rgba(100, 116, 139, 0.45)";
     ctx.font = "8px monospace";
     ctx.textAlign = "left";
-    ctx.fillText("10,000 KM", primaryBody.x + primaryBody.r * 2.2 + 4, primaryBody.y - 3);
-    ctx.fillText("25,000 KM", primaryBody.x + primaryBody.r * 3.8 + 4, primaryBody.y - 3);
+    const innerLabelX = primaryBody.x + primaryBody.r * 2.2 + 4;
+    const outerLabelX = primaryBody.x + primaryBody.r * 3.8 + 4;
+    if (outerLabelX - innerLabelX >= ctx.measureText("10,000 KM").width + 6) {
+      ctx.fillText("10,000 KM", innerLabelX, primaryBody.y - 3);
+    }
+    ctx.fillText("25,000 KM", outerLabelX, primaryBody.y - 3);
     ctx.restore();
   }
 
