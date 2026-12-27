@@ -23,6 +23,15 @@ export type ClientExtensionLifecycle = {
 	) => boolean;
 };
 
+export type MrMarkdownHistoryApi = {
+	openTransient: (view: {
+		kind: string;
+		close: (reason: "back" | "navigation") => void;
+	}) => void;
+	dismissTransient: (kind: string) => void;
+	forgetTransient: (kind: string) => void;
+};
+
 export type MrMarkdownClientApi = {
 	registerExtension: (
 		name: string,
@@ -35,6 +44,7 @@ export type MrMarkdownClientApi = {
 		id: string,
 		active: boolean,
 	) => boolean;
+	history?: MrMarkdownHistoryApi;
 };
 
 const clientExtensionRegistry = new Map<string, ClientExtensionLifecycle>();

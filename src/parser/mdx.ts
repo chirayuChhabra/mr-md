@@ -9,14 +9,8 @@ import {
 	extractYouTubeId,
 	extractYouTubeStart,
 	isYouTubeUrl,
-	normalizeSimulationOptions,
-	normalizeWorldOptions,
 } from "../builder/utils.js";
 import { logger } from "../cli/logger.js";
-import {
-	readSimulationConfig,
-	SimulationConfigError,
-} from "../simulation-config.js";
 import type {
 	Block,
 	BuildOptions,
@@ -155,85 +149,6 @@ export function parseLesson(
 
 				const cleanSrc = src.split(/[?#]/, 1)[0];
 				const ext = path.extname(cleanSrc).toLowerCase();
-
-				// Simulation or Step-by-Step Simulation
-				if (ext === ".ts" || ext === ".js") {
-					let fileConfig = null;
-					try {
-						const configBase = options.contentBase || callerDir;
-						const rootBound = path.resolve(options.contentRoot ?? configBase);
-						const resolved = path.resolve(configBase, cleanSrc);
-						const configPath = `${resolved.slice(0, -ext.length)}.config.json`;
-						if (fs.existsSync(configPath)) {
-							const relCfg = path.relative(
-								fs.realpathSync(rootBound),
-								fs.realpathSync(configPath),
-							);
-							if (!relCfg.startsWith("..") && !path.isAbsolute(relCfg)) {
-								fileConfig = readSimulationConfig(configPath);
-							}
-						}
-					} catch (e: unknown) {
-						if (e instanceof SimulationConfigError) throw e;
-						logger.warn(
-							`Failed to load config for ${src}: ${e instanceof Error ? e.message : String(e)}`,
-						);
-					}
-
-					const isWorld = fileConfig?.type === "world";
-
-					if (isWorld) {
-						const normalized = normalizeWorldOptions({ caption }, 480, {
-							...fileConfig,
-							type: "world",
-						});
-						blocks.push({
-							type: "world",
-							src,
-							dependencies: fileConfig?.dependencies,
-							...normalized,
-						} as Extract<Block, { type: "world" }>);
-						continue;
-					}
-
-					// Opinionated: exactly ONE way to define a step-by-step simulation ("type": "steps")
-					if (fileConfig?.type === "steps") {
-						blocks.push({
-							type: "steps",
-							src,
-							label: fileConfig?.label || caption,
-							caption: fileConfig?.caption,
-							steps: fileConfig?.steps || [],
-							props: fileConfig?.props,
-							tunables: fileConfig?.tunables,
-							actions: fileConfig?.actions,
-							presets: fileConfig?.presets,
-							advancedControls: fileConfig?.advancedControls,
-							telemetry: fileConfig?.telemetry,
-							measurements: fileConfig?.measurements,
-							height: fileConfig?.height,
-							accent: fileConfig?.accent ?? "blue",
-							dependencies: fileConfig?.dependencies,
-							kicker: fileConfig?.kicker,
-							voice: fileConfig?.voice,
-							audio: fileConfig?.audio,
-						});
-						continue;
-					}
-
-					const normalized = normalizeSimulationOptions(
-						{ caption },
-						undefined,
-						fileConfig,
-					);
-					blocks.push({
-						type: "simulation",
-						src,
-						dependencies: fileConfig?.dependencies,
-						...normalized,
-					});
-					continue;
-				}
 
 				// Quiz
 				if (ext === ".json" || src.endsWith(".quiz.md")) {

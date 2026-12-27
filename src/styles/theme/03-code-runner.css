@@ -32,35 +32,6 @@
 	align-items: center;
 	gap: 8px;
 }
-.bk-sim-telemetry-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	height: 26px;
-	padding: 0 10px;
-	border-radius: 6px;
-	font-size: 11px;
-	font-weight: 650;
-	letter-spacing: 0.04em;
-	color: var(--muted);
-	background: color-mix(in srgb, var(--paper) 92%, var(--line));
-	border: 1px solid var(--line);
-	cursor: pointer;
-	transition: all 0.15s ease;
-	line-height: 1;
-	user-select: none;
-}
-.bk-sim-telemetry-btn:hover {
-	color: var(--ink);
-	background: var(--line);
-	border-color: var(--line-strong);
-}
-.bk-sim-telemetry-btn[aria-expanded="true"],
-.bk-sim-telemetry-btn.is-active {
-	color: var(--object-accent, var(--accent));
-	background: var(--accent-soft);
-	border-color: var(--object-accent, var(--accent));
-}
 .bk-object-maximize {
 	margin-left: auto;
 	width: 28px;

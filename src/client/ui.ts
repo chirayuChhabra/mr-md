@@ -1,5 +1,3 @@
-import { bkWireWorkspace } from "./workspace.js";
-
 export {
 	BK_PHONE_MEDIA_QUERY,
 	BK_TOUCH_MEDIA_QUERY,
@@ -23,7 +21,3 @@ export {
 	bkWireSidebarToggle,
 	type PhoneDrawerPanel,
 } from "./ui/sidebar.js";
-
-export function bkWireMaximizeControls(): void {
-	bkWireWorkspace();
-}

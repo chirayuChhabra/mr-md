@@ -14,8 +14,13 @@ test("configuration flows through CLI, navigation, quizzes, phone views, and liv
 		join(directory, "node_modules", "@mr-md", "quiz"),
 		"dir",
 	);
+	symlinkSync(
+		resolve("packages/simulations"),
+		join(directory, "node_modules", "@mr-md", "simulations"),
+		"dir",
+	);
 	const config = {
-		extensions: ["@mr-md/quiz"],
+		extensions: ["@mr-md/quiz", "@mr-md/simulations"],
 		lessons: ["first.md", { file: "second.md", theme: { accent: "#abcdef" }, density: "compact" }],
 		theme: { mode: "dark", accent: "#123456" }, layout: "wide", learning: { retry: true },
 	};

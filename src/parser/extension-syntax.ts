@@ -49,10 +49,6 @@ export const BUILTIN_BLOCK_NAMES = new Set([
 	"youtube",
 	"columns",
 	"quiz",
-	"simulation",
-	"world",
-	"animation",
-	"steps",
 ]);
 
 export const STANDARD_HTML_TAGS = new Set([

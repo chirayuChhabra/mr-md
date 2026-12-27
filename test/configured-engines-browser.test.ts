@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import puppeteer from "puppeteer";
@@ -20,7 +20,10 @@ function testingModule(updated = false): string {
 
 test("configured testing engines keep behavior across desktop and mobile navigation and reload edits", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "mrmd-engines-browser-"));
+	mkdirSync(join(directory, "node_modules", "@mr-md"), { recursive: true });
+	symlinkSync(resolve("packages/simulations"), join(directory, "node_modules", "@mr-md", "simulations"), "junction");
 	const config = {
+		extensions: ["@mr-md/simulations"],
 		content: { lessons: ["first.md", "second.md"] },
 		testing: { engine: "./testing.cjs", settings: { label: "Check knowledge" } },
 	};

@@ -92,8 +92,6 @@ export function renderLayout(
 	breadcrumbsHtml: string = "",
 	_isChapter: boolean = false,
 	sidebarTitle?: string,
-	docTelemetryButtonHtml: string = "",
-	docTelemetryPanelHtml: string = "",
 	slotSubject: { lesson?: Lesson; chapter?: Chapter } = {},
 ): string {
 	const slotCtx = { ...slotSubject, options: opts };
@@ -161,6 +159,8 @@ ${description ? `<meta name="description" content="${escHtml(description)}">` : 
 
 ${opts.head ?? ""}
 ${opts.extensionRegistry?.renderSlot("head", slotCtx) ?? ""}
+${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=${assetVersion("styles")}">` : `<style>\n${pageCSS()}\n</style>`}
+${safeFont ? `<style>:root { --font-sans: ${safeFont}, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }</style>` : ""}
 ${(opts.extensionAssets ?? [])
 	.filter((a) => a.kind === "style")
 	.map((a) =>
@@ -169,8 +169,6 @@ ${(opts.extensionAssets ?? [])
 			: `<link rel="stylesheet" href="${escAttr(a.href)}">`,
 	)
 	.join("\n")}
-${safeFont && opts.standalone === false ? `<style>:root { --font-sans: ${safeFont}, sans-serif; }</style>` : ""}
-${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=${assetVersion("styles")}">` : `<style>\n${safeFont ? `:root { --font-sans: ${safeFont}, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }` : ""}\n${pageCSS()}\n</style>`}
 
 </head>
 <body class="bk-layout-${escAttr(layout)} bk-density-${escAttr(density)} bk-tone-${escAttr(tone)}">
@@ -206,14 +204,6 @@ ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=$
       </nav>
     </div>
     <div class="bk-topbar-right">
-      <button class="bk-icon-btn bk-topbar-btn bk-world-exit-topbar-btn" id="bk-world-exit-topbar-btn" type="button" aria-label="Exit Simulation" title="Exit Simulation (Esc)" hidden>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="18" y1="6" x2="6" y2="18"></line>
-          <line x1="6" y1="6" x2="18" y2="18"></line>
-        </svg>
-        <span class="bk-sr-only">Exit Simulation</span>
-      </button>
-      ${docTelemetryButtonHtml}
       ${opts.extensionRegistry?.renderSlot("topBar", slotCtx) ?? ""}
       ${!opts.phoneApp ? appearanceButtonHtml : ""}
     </div>
@@ -237,7 +227,6 @@ ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=$
   <button class="bk-sidebar-collapse" id="bk-sidebar-collapse" type="button" aria-label="Collapse sidebar" title="Collapse sidebar" style="display:none" aria-hidden="true">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
   </button>
-  ${docTelemetryPanelHtml}
   <div class="bk-body" id="bk-body">
     <aside class="bk-sidebar" id="bk-sidebar" aria-label="Contents">
       <div class="bk-sidebar-inner">

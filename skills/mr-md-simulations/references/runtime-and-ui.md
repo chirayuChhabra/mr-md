@@ -280,14 +280,14 @@ Inside the mr-md repository:
 | Config merge behavior | `src/builder/utils.ts` |
 | Builder entry points | `src/builder/LessonBlocks.ts` |
 | Markdown image detection | `src/parser/mdx.ts` |
-| Host block and iframe creation | `src/renderer/blocks/simulation.ts` |
-| World block creation & portal | `src/renderer/blocks/world.ts` |
-| Injected canvas/runtime API | `src/renderer/blocks/iframe.ts`, `canvas-framing.ts`, `simulation-runtime.ts` in the same directory |
-| Companion schema and cross-field validation | `src/simulation-config.ts` |
-| Expanded lab and device policy | `src/client/workspace.ts`, `src/client/device.ts` |
-| Generated controls | `src/renderer/markdown/controls.ts` |
-| Control-to-prop messages | `src/client/simulation.ts` |
-| World portal expansion controller | `src/client/world.ts` |
+| Host block and iframe creation | `packages/simulations/src/renderer/simulation.ts` |
+| World block creation & portal | `packages/simulations/src/renderer/world.ts` |
+| Injected canvas/runtime API | `packages/simulations/src/renderer/iframe.ts`, `canvas-framing.ts`, `simulation-runtime.ts` in the same directory |
+| Companion schema and cross-field validation | `packages/simulations/src/simulation-config.ts` |
+| Expanded lab and device policy | `packages/simulations/src/client/workspace.ts`, `src/client/device.ts` |
+| Generated controls | `packages/simulations/src/renderer/controls.ts` |
+| Control-to-prop messages | `packages/simulations/src/client/simulation.ts` |
+| World portal expansion controller | `packages/simulations/src/client/world.ts` |
 | Activation and pause behavior | `src/client/interactive.ts` |
 | Synchronized token names | `src/client/theme.ts` |
 
@@ -331,7 +331,7 @@ also use arrow keys for step navigation. Preserve editable inputs and any
 scene-specific keyboard bindings when wiring those shortcuts.
 
 Prefer `window.defineSimulation({ props: defaults })` for new scripts, or import
-`defineSimulation` from `mr-md/simulation` in TypeScript. The returned runtime has
+`defineSimulation` from `@mr-md/simulations/simulation` in TypeScript. The returned runtime has
 readonly `props` and `isPlaying`, `onPropsChange`, `onReset`, `onPlaybackChange`,
 `publishTelemetry`, `deltaTime`, and `dispose`. Subscriptions return unsubscribe
 functions. Read `sim.props` initially; change subscriptions handle later updates.
@@ -347,5 +347,5 @@ velocities, drag state, histories, and completion guards. Closing preserves valu
 and pauses the frame; reopening respects explicit Pause.
 
 Builds validate config JSON against the shared Zod contract and cross-field
-rules. Use the packaged `mr-md/simulation.schema.json` for editor completion.
+rules. Use the packaged `@mr-md/simulations/simulation.schema.json` for editor completion.
 Errors identify the source config and invalid field; do not suppress these errors.

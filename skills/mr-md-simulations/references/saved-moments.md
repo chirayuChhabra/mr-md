@@ -107,7 +107,7 @@ still be available to learners.
 Verify initial capture, manual and automatic saves, exact time and prop
 restoration, paused edits, returning to both paused and running Live, continued
 graph history, and reset and reload persistence. Check that saved histories
-retain annotations. For runtime changes, inspect `src/renderer/blocks/snapshot-runtime.ts`,
-`src/client/telemetry.ts`, `src/client/measurement-timeline.ts`, and
-`src/client/saved-experiments-store.ts`. Use the bundled oscillator and
+retain annotations. For runtime changes, inspect `packages/simulations/src/renderer/snapshot-runtime.ts`,
+`packages/simulations/src/client/telemetry.ts`, `packages/simulations/src/client/measurement/timeline.ts`, and
+`packages/simulations/src/client/saved-experiments-store.ts`. Use the bundled oscillator and
 `playground/measurements-lab/` as examples.

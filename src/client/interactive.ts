@@ -2,30 +2,25 @@ import { bkIsPhone } from "./device.js";
 
 let interactiveObs: IntersectionObserver | undefined;
 
+function isManagedEmbed(frame: Element | null | undefined): boolean {
+	return Boolean(
+		frame && frame.getAttribute("data-bk-embed-managed") === "true",
+	);
+}
+
 export function bkInitInteractiveFrames(): void {
 	if (!interactiveObs) {
 		interactiveObs = new IntersectionObserver(
 			(entries) => {
 				entries.forEach((e) => {
 					const frame = e.target as HTMLElement;
+					if (isManagedEmbed(frame)) return;
 					const iframe = frame.querySelector<HTMLIFrameElement>("iframe");
-					if (
-						frame.classList.contains("bk-sim-preview") &&
-						frame.closest(".bk-object--maximized")
-					) {
-						return;
-					}
 					if (!e.isIntersecting) {
 						if (frame.classList.contains("is-interactive")) {
 							frame.classList.remove("is-interactive");
 						}
 						iframe?.contentWindow?.postMessage({ type: "bk:pause" }, "*");
-						const stepsCard = frame.closest?.(".bk-steps-object");
-						if (stepsCard) {
-							stepsCard.dispatchEvent(
-								new CustomEvent("bk:steps-deactivate", { bubbles: true }),
-							);
-						}
 					} else if (frame.dataset.isAnimation === "true") {
 						iframe?.contentWindow?.postMessage({ type: "bk:play" }, "*");
 					}
@@ -38,7 +33,9 @@ export function bkInitInteractiveFrames(): void {
 	interactiveObs.disconnect();
 	if (bkIsPhone()) return;
 	document.querySelectorAll(".bk-embed-interactive").forEach((frame) => {
-		interactiveObs?.observe(frame);
+		if (!isManagedEmbed(frame)) {
+			interactiveObs?.observe(frame);
+		}
 	});
 }
 
@@ -54,58 +51,18 @@ export function bkWireInteractiveFrames(): void {
 		document
 			.querySelectorAll(".bk-embed-interactive.is-interactive")
 			.forEach((frame) => {
-				if (frame !== activateFrame) {
-					if (
-						frame.classList.contains("bk-sim-preview") &&
-						frame.closest(".bk-object--maximized")
-					) {
-						return;
-					}
+				if (frame !== activateFrame && !isManagedEmbed(frame)) {
 					frame.classList.remove("is-interactive");
 					const iframe = frame.querySelector<HTMLIFrameElement>("iframe");
 					iframe?.contentWindow?.postMessage({ type: "bk:pause" }, "*");
-					const stepsCard = frame.closest?.(".bk-steps-object");
-					if (stepsCard) {
-						stepsCard.dispatchEvent(
-							new CustomEvent("bk:steps-deactivate", { bubbles: true }),
-						);
-					}
 				}
 			});
 
-		if (activateFrame) {
-			if (activateFrame.classList.contains("bk-sim-preview")) return;
-
-			const isSteps = obj?.classList.contains("bk-steps-object");
-
-			if (isSteps && !activateFrame.classList.contains("is-interactive")) {
-				const isCanvasClick = Boolean(
-					target?.closest(".bk-embed-interactive, .bk-embed-overlay"),
-				);
-				const isPlayOrReset = Boolean(
-					target?.closest(
-						".bk-steps-btn--play, .bk-steps-btn--reset, .bk-steps-feedback-restart",
-					),
-				);
-				if (!isCanvasClick && !isPlayOrReset) {
-					return;
-				}
-			}
-
+		if (activateFrame && !isManagedEmbed(activateFrame)) {
 			if (!activateFrame.classList.contains("is-interactive")) {
 				activateFrame.classList.add("is-interactive");
-				const isPaused =
-					isSteps && !obj?.querySelector(".bk-steps-btn--play.is-active");
-				if (!isPaused) {
-					const iframe =
-						activateFrame.querySelector<HTMLIFrameElement>("iframe");
-					iframe?.contentWindow?.postMessage({ type: "bk:play" }, "*");
-				}
-				if (isSteps && obj) {
-					obj.dispatchEvent(
-						new CustomEvent("bk:steps-activate", { bubbles: true }),
-					);
-				}
+				const iframe = activateFrame.querySelector<HTMLIFrameElement>("iframe");
+				iframe?.contentWindow?.postMessage({ type: "bk:play" }, "*");
 			}
 		}
 	};
@@ -136,7 +93,10 @@ export function bkWireInteractiveFrames(): void {
 		(e: Event & { skipped?: boolean }) => {
 			if (bkIsPhone() || document.hidden) return;
 			const frame = e.target as HTMLElement | null;
-			if (frame?.classList?.contains("bk-embed-interactive")) {
+			if (
+				frame?.classList?.contains("bk-embed-interactive") &&
+				!isManagedEmbed(frame)
+			) {
 				const iframe = frame.querySelector<HTMLIFrameElement>("iframe");
 				if (!iframe?.contentWindow) return;
 

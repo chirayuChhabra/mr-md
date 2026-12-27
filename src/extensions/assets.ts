@@ -1,17 +1,30 @@
 import { createHash } from "node:crypto";
 import {
-	copyFileSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { logger } from "../cli/logger.js";
 import type { ExtensionRegistry } from "./registry.js";
 import { assertPermission } from "./security.js";
 import type { ExtensionAsset } from "./types.js";
+
+function copyAssetWithoutSourceEvent(src: string, dest: string): void {
+	const srcStat = statSync(src);
+	if (existsSync(dest) && statSync(dest).size === srcStat.size) {
+		const srcBuf = readFileSync(src);
+		const dstBuf = readFileSync(dest);
+		if (srcBuf.equals(dstBuf)) return;
+		writeFileSync(dest, srcBuf);
+		return;
+	}
+	// Avoid copyFileSync/clonefile because macOS FSEvents fires a change event on the watched source file.
+	writeFileSync(dest, readFileSync(src));
+}
 
 function sanitizeExtId(name: string, usedIds: Set<string>): string {
 	let raw = name.replace(/[^a-zA-Z0-9._-]+/g, "-");
@@ -142,7 +155,7 @@ export async function emitExtensionAssets(
 				}
 				usedStyleNames.add(fileName.toLowerCase());
 				if (!standalone) {
-					copyFileSync(srcPath, path.join(extOutDir, fileName));
+					copyAssetWithoutSourceEvent(srcPath, path.join(extOutDir, fileName));
 				}
 				const href = `assets/ext/${extId}/${fileName}`;
 				emittedStyleHrefs.add(href.toLowerCase());
@@ -410,7 +423,7 @@ export async function emitExtensionAssets(
 				inlineContent = readFileSync(entrySrc, "utf8");
 			} else {
 				mkdirSync(extOutDir, { recursive: true });
-				copyFileSync(entrySrc, path.join(extOutDir, outName));
+				copyAssetWithoutSourceEvent(entrySrc, path.join(extOutDir, outName));
 			}
 
 			assets.push({

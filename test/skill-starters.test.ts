@@ -2,14 +2,17 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
-import { defineSimulation } from "../src/simulation.js";
+import { defineSimulation } from "../packages/simulations/src/simulation.js";
 import { parseLesson } from "../src/parser/mdx.js";
 
 const base = resolve(import.meta.dir, "../skills/mr-md-simulations/assets");
-test("starter configs route through the real lesson parser", () => {
+test("starter configs route through the real lesson parser", async () => {
+  const { simulationsExtension } = await import("../packages/simulations/src/index.js");
+  const ext = simulationsExtension();
   for (const [name, type] of [["simulation", "simulation"], ["steps", "steps"], ["world", "world"], ["world3d", "world"]]) {
-    const lesson = parseLesson(`![Example](./${name}.js)`, { contentBase: base });
-    expect(lesson.blocks.some(block => block.type === type)).toBe(true);
+    const raw = parseLesson(`![Example](./${name}.js)`, { contentBase: base });
+    const lesson = ext.transformLesson(raw as any, { options: { contentBase: base } });
+    expect(lesson.blocks.some(block => block.type === "extension" && block.name === type)).toBe(true);
   }
 });
 

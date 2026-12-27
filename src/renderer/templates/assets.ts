@@ -125,8 +125,6 @@ function readRawThemeParts(stylesDir: string): { key: string; raw: string } {
 			.filter((f) => f.endsWith(".css"))
 			.sort();
 		const paths = files.map((f) => path.join(themePartsDir, f));
-		const timelinePath = path.join(stylesDir, "measurement-timeline.css");
-		if (fs.existsSync(timelinePath)) paths.push(timelinePath);
 		const key = paths
 			.map((p) => {
 				const st = fs.statSync(p);
@@ -138,8 +136,6 @@ function readRawThemeParts(stylesDir: string): { key: string; raw: string } {
 	}
 
 	const paths = [path.join(stylesDir, "theme.css")];
-	const timelinePath = path.join(stylesDir, "measurement-timeline.css");
-	if (fs.existsSync(timelinePath)) paths.push(timelinePath);
 	const key = paths
 		.filter((p) => fs.existsSync(p))
 		.map((p) => {

@@ -17,8 +17,8 @@ test('chapter pages share stable assets instead of embedding the application', (
   expect(Buffer.byteLength(lesson)).toBeLessThan(50000);
   expect(existsSync(join(outDir,'assets/app.bundle.js'))).toBe(true);
   const styles = readFileSync(join(outDir, 'assets/theme.css'), 'utf8');
-  expect(styles).toContain('.bk-measurement-view-switch button');
-  expect(styles).toContain('.bk-timeline-toolbar');
+  expect(styles).not.toContain('.bk-measurement-view-switch button');
+  expect(styles).not.toContain('.bk-timeline-toolbar');
   expect(styles).toBe(pageCSS());
   const asset=(html:string)=>html.match(/src="(assets\/app.bundle.js\?v=[a-f0-9]+)"/)?.[1];
   expect(asset(index)).toBeTruthy();

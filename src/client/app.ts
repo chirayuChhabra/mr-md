@@ -6,19 +6,16 @@ import {
 	unmountClientExtensions,
 	wireExtensionBar,
 } from "./extensions.js";
-import { bkInitInspectors } from "./inspector.js";
 import {
 	bkInitInteractiveFrames,
 	bkWireInteractiveFrames,
 } from "./interactive.js";
 import { reloadLessonDocument } from "./lesson-document.js";
+import { lessonHistory } from "./lesson-history.js";
 import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
 import { bkInitRouter } from "./router.js";
 import type { MrMdWindow } from "./shared/contracts.js";
-import { bkInitSimControls, bkWireSimControls } from "./simulation.js";
-import { bkInitSteps, bkWireSteps } from "./steps.js";
-import { bkInitTelemetry, bkWireTelemetry } from "./telemetry.js";
 import { bkBroadcastTheme, bkWireThemeControls } from "./theme.js";
 import {
 	bkInitCodeCopy,
@@ -26,17 +23,10 @@ import {
 	bkWireCodeCopy,
 	bkWireCodeVariants,
 	bkWireLastLessonTracking,
-	bkWireMaximizeControls,
 	bkWireScrollProgress,
 	bkWireScrollSpy,
 	bkWireSidebarToggle,
 } from "./ui.js";
-import { bkCollapseLab } from "./workspace.js";
-import {
-	bkExitWorld,
-	bkInitWorldPortals,
-	bkWireWorldPortals,
-} from "./world.js";
 
 function wireOnce(): void {
 	const win = window as MrMdWindow;
@@ -45,16 +35,11 @@ function wireOnce(): void {
 
 	bkInitRouter();
 	bkWireMedia();
-	bkWireMaximizeControls();
 	bkWireSidebarToggle();
 	bkWireThemeControls();
-	bkWireSimControls();
-	bkWireTelemetry();
 	bkWireInteractiveFrames();
 	bkWireCodeCopy();
 	bkWireCodeVariants();
-	bkWireWorldPortals();
-	bkWireSteps();
 	wireExtensionBar();
 
 	const onDeviceChange = () => {
@@ -65,14 +50,12 @@ function wireOnce(): void {
 			location.reload();
 			return;
 		}
-		if (bkIsPhone()) {
-			bkCollapseLab();
-			bkExitWorld();
-		}
-		bkInitSimControls();
-		bkInitSteps();
-		bkInitWorldPortals();
 		bkInitInteractiveFrames();
+		window.dispatchEvent(
+			new CustomEvent("bk-device-change", {
+				detail: { isPhone: bkIsPhone() },
+			}),
+		);
 	};
 	bkWatchDevice(onDeviceChange);
 }
@@ -82,12 +65,7 @@ function initOnPageLoad(): void {
 	bkInitMedia();
 	bkInitCodeCopy();
 	bkInitCodeVariants();
-	bkInitSimControls();
-	bkInitTelemetry();
-	bkInitInspectors();
 	bkInitInteractiveFrames();
-	bkInitWorldPortals();
-	bkInitSteps();
 	bkWireScrollSpy();
 	bkWireScrollProgress();
 	bkWireLastLessonTracking();
@@ -95,11 +73,17 @@ function initOnPageLoad(): void {
 	mountClientExtensions();
 }
 
+const historyApi = lessonHistory();
 window.MrMarkdown = {
 	registerExtension: registerClientExtension,
 	mountExtensions: mountClientExtensions,
 	unmountExtensions: unmountClientExtensions,
 	setActivityActive: setExtensionActivityActive,
+	history: {
+		openTransient: (view) => historyApi.openTransient(view),
+		dismissTransient: (kind) => historyApi.dismissTransient(kind),
+		forgetTransient: (kind) => historyApi.forgetTransient(kind),
+	},
 };
 
 window.addEventListener("bk-dev-reload", (event) => {

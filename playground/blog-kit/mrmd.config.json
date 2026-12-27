@@ -1,5 +1,6 @@
 {
   "$schema": "../../dist/config.schema.json",
+  "extensions": ["@mr-md/simulations"],
   "title": "Blog Kit Playground",
   "description": "Three lessons showing what chapter settings, lesson overrides, and a custom quiz change in the browser.",
   "theme": {

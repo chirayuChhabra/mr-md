@@ -8,6 +8,14 @@ tags: [canvas, simulations, graphics, theme-aware]
 
 # Creating Simulations
 
+Simulations are provided by the official `@mr-md/simulations` extension. Install it and add it to `mrmd.config.json`:
+
+```json
+{
+  "extensions": ["@mr-md/simulations"]
+}
+```
+
 Try a simulation: drag the start and end points, or draw walls on the grid.
 
 ![Pathfinder Simulation](./sims/pathfinder.js)
@@ -123,7 +131,7 @@ control, theme, or viewport; drawing
 must not itself advance the model or append history. Reset all evolving state,
 including elapsed time, traces, drag state, and completion guards.
 
-For TypeScript simulations, `import { defineSimulation } from "mr-md/simulation"`
+For TypeScript simulations, `import { defineSimulation } from "@mr-md/simulations/simulation"`
 provides the same API with inferred prop types. `sim.props` is a readonly snapshot.
 `onPropsChange`, `onReset`, and `onPlaybackChange` return unsubscribe functions;
 `dispose()` removes runtime subscriptions. Existing `__simProps`, `bk:props`,
@@ -131,11 +139,11 @@ provides the same API with inferred prop types. `sim.props` is a readonly snapsh
 
 ### Validate configuration in your editor
 
-The package includes a JSON Schema at `mr-md/simulation.schema.json`. In a project
-with mr-md installed locally, add this field to a sibling config:
+The extension includes a JSON Schema at `@mr-md/simulations/simulation.schema.json`. In a project
+with `@mr-md/simulations` installed locally, add this field to a sibling config:
 
 ```json
-{ "$schema": "../node_modules/mr-md/dist/simulation.schema.json" }
+{ "$schema": "../node_modules/@mr-md/simulations/dist/simulation.schema.json" }
 ```
 
 Adjust the relative path for the config location. The schema supplies editor
@@ -773,7 +781,7 @@ Set `timeline: true` to enable snapshot history and the host Capture button. Dec
 
 ```json
 {
-  "$schema": "../node_modules/mr-md/dist/simulation.schema.json",
+  "$schema": "../node_modules/@mr-md/simulations/dist/simulation.schema.json",
   "type": "block",
   "props": {
     "frequency": 1.5,

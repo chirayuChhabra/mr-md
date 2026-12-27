@@ -1,4 +1,4 @@
-type TransientKind = "lab" | "world";
+type TransientKind = string;
 type CloseReason = "back" | "navigation";
 
 interface TransientView {
@@ -11,7 +11,39 @@ interface ActiveView extends TransientView {
 	hasEntry: boolean;
 }
 
-const entryKeys = { lab: "bkLab", world: "bkWorld" } as const;
+const entryKeys: Record<string, string> = {
+	lab: "bkLab",
+	world: "bkWorld",
+};
+function entryKeyFor(kind: TransientKind): string {
+	return entryKeys[kind] ?? `bkTransient:${kind}`;
+}
+function hasTransientState(state: Record<string, unknown> | null): boolean {
+	if (!state) return false;
+	return Object.keys(state).some(
+		(key) =>
+			(key === "bkLab" ||
+				key === "bkWorld" ||
+				key.startsWith("bkTransient:")) &&
+			Boolean(state[key]),
+	);
+}
+function stripTransientState(
+	state: Record<string, unknown> | null,
+): Record<string, unknown> {
+	const route: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(state ?? {})) {
+		if (
+			key === "bkLab" ||
+			key === "bkWorld" ||
+			key.startsWith("bkTransient:")
+		) {
+			continue;
+		}
+		route[key] = value;
+	}
+	return route;
+}
 const histories = new WeakMap<Window, ReturnType<typeof createLessonHistory>>();
 
 export function lessonHistory(win: Window = window) {
@@ -29,10 +61,9 @@ function createLessonHistory(win: Window) {
 	let pending: { promise: Promise<void>; finish: () => void } | undefined;
 
 	function clearEntry() {
-		const state = win.history.state;
-		if (!state?.bkLab && !state?.bkWorld) return;
-		const { bkLab: _lab, bkWorld: _world, ...route } = state;
-		win.history.replaceState(route, "");
+		const state = win.history.state as Record<string, unknown> | null;
+		if (!hasTransientState(state)) return;
+		win.history.replaceState(stripTransientState(state), "");
 	}
 
 	function dismissTransient(kind: TransientKind) {
@@ -92,9 +123,11 @@ function createLessonHistory(win: Window) {
 
 			const writeEntry = () => {
 				if (active !== opening) return;
-				const { bkLab, bkWorld, ...route } = win.history.state ?? {};
-				const state = { ...route, [entryKeys[view.kind]]: true };
-				if (bkLab || bkWorld) win.history.replaceState(state, "");
+				const current = win.history.state as Record<string, unknown> | null;
+				const hadTransient = hasTransientState(current);
+				const route = stripTransientState(current);
+				const state = { ...route, [entryKeyFor(view.kind)]: true };
+				if (hadTransient) win.history.replaceState(state, "");
 				else win.history.pushState(state, "");
 				opening.hasEntry = true;
 			};

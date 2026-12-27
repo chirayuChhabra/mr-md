@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Marked, MarkedExtension } from "marked";
 import { logger } from "../cli/logger.js";
 import { renderMarkdown } from "../renderer/blocks/markdown.js";
+import { mdInline } from "../renderer/markdown/sanitize.js";
 import type { NavItem } from "../renderer/utils.js";
 import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
 import {
@@ -391,6 +392,7 @@ export class ExtensionRegistry {
 					marked: markedInstance,
 					options,
 					trustHtml,
+					renderInlineMarkdown: (md: string) => mdInline(md, options),
 				});
 				if (!result) continue;
 				if (Array.isArray(result)) {
@@ -448,6 +450,7 @@ export class ExtensionRegistry {
 				index,
 				options,
 				lesson,
+				renderInlineMarkdown: (md: string) => mdInline(md, options),
 				renderMarkdown: (md: string) => {
 					const rendered = renderMarkdown(
 						{ type: "markdown", src: md },

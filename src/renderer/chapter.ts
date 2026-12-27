@@ -117,8 +117,6 @@ export function renderChapter(
 			breadcrumbsHtml,
 			true,
 			undefined,
-			"",
-			"",
 			{ chapter },
 		);
 	if (opts.extensionRegistry) {

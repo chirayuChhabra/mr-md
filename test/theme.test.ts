@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { bkThemeColors } from "../src/client/theme.js";
 import { rawThemeCSS } from "../src/renderer/templates/assets.js";
 
@@ -79,11 +81,15 @@ describe("simulation theme colors", () => {
 		expect(css).toContain('html[data-ui="neo"] .bk-topbar');
 		expect(css).toContain('html[data-ui="playful"] .bk-hero-start-btn');
 
-		// World immersive exit button is prominent red by default and fills red on hover
-		expect(css).toContain('.bk-topbar-btn.bk-world-exit-topbar-btn');
-		expect(css).toContain('color: #ef4444;');
-		expect(css).toContain('color: #ffffff !important;');
-		expect(css).toContain('background: #ef4444 !important;');
+		// World immersive exit button is prominent red by default and fills red on hover (provided by @mr-md/simulations)
+		const simCss = readFileSync(
+			resolve("packages/simulations/dist/styles/simulations.css"),
+			"utf8",
+		);
+		expect(simCss).toContain('.bk-topbar-btn.bk-world-exit-topbar-btn');
+		expect(simCss).toContain('color: #ef4444;');
+		expect(simCss).toContain('color: #ffffff !important;');
+		expect(simCss).toContain('background: #ef4444 !important;');
 	});
 
 });
