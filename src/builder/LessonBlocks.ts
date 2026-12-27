@@ -1,11 +1,3 @@
-import * as fs from "fs";
-import * as path from "path";
-import { logger } from "../cli/logger.js";
-import {
-	readSimulationConfig,
-	SimulationConfigError,
-	validateSimulationConfig,
-} from "../simulation-config.js";
 import type {
 	AnimationBlock,
 	AnimationOptions,
@@ -22,12 +14,10 @@ import type {
 	QuizBlock,
 	SectionBlock,
 	SimulationBlock,
-	SimulationConfig,
 	SimulationOptions,
 	StepsBlock,
 	StepsOptions,
 	WorldBlock,
-	WorldConfig,
 	WorldOptions,
 	YouTubeBlock,
 	YouTubeOptions,
@@ -37,8 +27,6 @@ import {
 	extractYouTubeStart,
 	inferMediaKind,
 	isYouTubeUrl,
-	normalizeSimulationOptions,
-	normalizeWorldOptions,
 } from "./utils.js";
 
 export const DEFAULT_SIMULATION_HEIGHT = 420;
@@ -72,7 +60,7 @@ export abstract class LessonBlocks {
 		if (lower.endsWith(".js") || lower.endsWith(".ts")) {
 			throw new Error(
 				`Ambiguous use of .add("${src}"). ` +
-					`Please use .lab("${src}") to mount it as an interactive simulation, ` +
+					`Enable "@mr-md/simulations" in mrmd.config.json and use .lab("${src}") to mount it as an interactive simulation, ` +
 					`or embed it using standard markdown code blocks via .markdown().`,
 			);
 		}
@@ -135,49 +123,12 @@ export abstract class LessonBlocks {
 		return this;
 	}
 
-	private loadSimulationConfig(src: string): SimulationConfig | null {
-		try {
-			const base = this.contentBase ?? process.cwd();
-			const resolved = path.resolve(base, src);
-			const ext = path.extname(resolved);
-			const configPath = `${ext.length > 0 ? resolved.slice(0, -ext.length) : resolved}.config.json`;
-			if (fs.existsSync(configPath)) {
-				return readSimulationConfig(configPath);
-			}
-		} catch (err: unknown) {
-			if (err instanceof SimulationConfigError) throw err;
-			logger.warn(
-				`Failed to load simulation config for ${src}: ${err instanceof Error ? err.message : String(err)}`,
-			);
-		}
-		return null;
-	}
-
 	steps(src: string, opts: StepsOptions = {}): this {
-		const fileConfig = this.loadSimulationConfig(src);
-		validateSimulationConfig(
-			{ ...fileConfig, ...opts, props: opts.props || fileConfig?.props },
-			src,
-		);
 		this.blocks.push({
 			type: "steps",
 			src,
-			label: opts.label || fileConfig?.label,
-			caption: opts.caption || fileConfig?.caption,
-			steps: opts.steps || fileConfig?.steps || [],
-			props: opts.props || fileConfig?.props,
-			tunables: opts.tunables || fileConfig?.tunables,
-			actions: opts.actions || fileConfig?.actions,
-			presets: opts.presets || fileConfig?.presets,
-			advancedControls: opts.advancedControls ?? fileConfig?.advancedControls,
-			telemetry: opts.telemetry || fileConfig?.telemetry,
-			measurements: opts.measurements ?? fileConfig?.measurements,
-			height: opts.height ?? fileConfig?.height,
-			accent: opts.accent ?? fileConfig?.accent ?? "blue",
-			dependencies: fileConfig?.dependencies,
-			kicker: opts.kicker || fileConfig?.kicker,
-			voice: opts.voice ?? fileConfig?.voice,
-			audio: opts.audio ?? fileConfig?.audio,
+			...opts,
+			...(opts.steps !== undefined ? { steps: opts.steps } : {}),
 		} as StepsBlock);
 		return this;
 	}
@@ -187,43 +138,31 @@ export abstract class LessonBlocks {
 		opts: SimulationOptions | Record<string, unknown> = {},
 		height?: number,
 	): this {
-		const fileConfig = this.loadSimulationConfig(src);
-		if (fileConfig?.type === "world") {
-			return this.world(src, opts as WorldOptions, height);
-		}
-		const normalized = normalizeSimulationOptions(opts, height, fileConfig);
-		validateSimulationConfig(normalized, src);
+		const extra = height !== undefined ? { height } : {};
 		this.blocks.push({
 			type: "simulation",
 			src,
-			dependencies: fileConfig?.dependencies,
-			...normalized,
+			...opts,
+			...extra,
 		} as SimulationBlock);
 		return this;
 	}
 
 	lab(src: string, opts: SimulationOptions & StepsOptions = {}): this {
-		const fileConfig = this.loadSimulationConfig(src);
-		// Opinionated: exactly ONE way to identify a step-by-step simulation ("type": "steps")
-		if (fileConfig?.type === "steps") {
-			return this.steps(src, opts);
-		}
 		return this.simulation(src, { controls: "interactive", ...opts });
 	}
 
 	world(
 		src: string,
 		opts: WorldOptions | Record<string, unknown> = {},
-		height = 480,
+		height?: number,
 	): this {
-		const fileConfig = this.loadSimulationConfig(src) as WorldConfig | null;
-		const normalized = normalizeWorldOptions(opts, height, fileConfig);
-		validateSimulationConfig(normalized, src);
+		const extra = height !== undefined ? { height } : {};
 		this.blocks.push({
 			type: "world",
 			src,
-			dependencies: fileConfig?.dependencies,
-			...normalized,
+			...opts,
+			...extra,
 		} as WorldBlock);
 		return this;
 	}

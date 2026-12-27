@@ -2,15 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { pageCSS } from "../renderer/templates/assets.js";
-import type {
-	BuildOptions,
-	MediaBlock,
-	SimulationConfig,
-	SimulationOptions,
-	WorldConfig,
-	WorldOptions,
-	WorldPortalType,
-} from "../types.js";
+import type { BuildOptions, MediaBlock } from "../types.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -88,7 +80,7 @@ export function copyAssets(outDir: string) {
 		fs.writeFileSync(themeDest, css);
 	}
 
-	for (const asset of ["app.bundle.js", "pixel-portal-frame.png"]) {
+	for (const asset of ["app.bundle.js"]) {
 		const distAsset = path.join(distClientDir, asset);
 		const srcAsset = path.join(srcClientDir, asset);
 		if (fs.existsSync(distAsset)) {
@@ -126,105 +118,6 @@ export function mergeOptions(
 		tone: options.preset?.tone ?? "scholarly",
 	};
 	return merged;
-}
-
-export function normalizeSimulationOptions(
-	opts: SimulationOptions | Record<string, unknown>,
-	legacyHeight: number | undefined,
-	fileConfig: SimulationConfig | null = null,
-): SimulationOptions {
-	let inline: SimulationOptions;
-	const optionKeys = [
-		"props",
-		"open",
-		"tunables",
-		"actions",
-		"presets",
-		"advancedControls",
-		"telemetry",
-		"measurements",
-		"height",
-		"label",
-		"caption",
-		"controls",
-		"accent",
-	];
-	const looksLikeOptions = Object.keys(opts).every((key) =>
-		optionKeys.includes(key),
-	);
-
-	if (!looksLikeOptions) {
-		inline = { props: opts as Record<string, unknown> };
-	} else {
-		inline = opts as SimulationOptions;
-	}
-
-	return {
-		...((inline.open ?? fileConfig?.open)
-			? { open: inline.open ?? fileConfig?.open }
-			: {}),
-		props: { ...(fileConfig?.props ?? {}), ...(inline.props ?? {}) },
-		tunables: inline.tunables ?? fileConfig?.tunables,
-		actions: inline.actions ?? fileConfig?.actions,
-		presets: inline.presets ?? fileConfig?.presets,
-		advancedControls: inline.advancedControls ?? fileConfig?.advancedControls,
-		telemetry: inline.telemetry ?? fileConfig?.telemetry,
-		measurements: inline.measurements ?? fileConfig?.measurements,
-		height: inline.height ?? fileConfig?.height ?? legacyHeight,
-		label: inline.label ?? fileConfig?.label,
-		caption: inline.caption ?? fileConfig?.caption,
-		controls: inline.controls ?? fileConfig?.controls ?? "interactive",
-		accent: inline.accent ?? fileConfig?.accent ?? "blue",
-	};
-}
-
-export function normalizeWorldOptions(
-	opts: WorldOptions | Record<string, unknown> = {},
-	legacyHeight = 480,
-	fileConfig: WorldConfig | null = null,
-): WorldOptions {
-	let inline: WorldOptions;
-	const optionKeys = [
-		"props",
-		"tunables",
-		"actions",
-		"presets",
-		"advancedControls",
-		"telemetry",
-		"measurements",
-		"height",
-		"label",
-		"caption",
-		"accent",
-		"portal",
-	];
-	const looksLikeOptions = Object.keys(opts).every((key) =>
-		optionKeys.includes(key),
-	);
-
-	if (!looksLikeOptions) {
-		inline = { props: opts as Record<string, unknown> };
-	} else {
-		inline = opts as WorldOptions;
-	}
-
-	const portal: WorldPortalType =
-		inline.portal ?? fileConfig?.portal ?? "minimal";
-
-	return {
-		props: { ...(fileConfig?.props ?? {}), ...(inline.props ?? {}) },
-		tunables: inline.tunables ?? fileConfig?.tunables,
-		actions: inline.actions ?? fileConfig?.actions,
-		presets: inline.presets ?? fileConfig?.presets,
-		advancedControls: inline.advancedControls ?? fileConfig?.advancedControls,
-		telemetry: inline.telemetry ?? fileConfig?.telemetry,
-		measurements: inline.measurements ?? fileConfig?.measurements,
-		height: inline.height ?? fileConfig?.height ?? legacyHeight,
-		label: inline.label ?? fileConfig?.label,
-		caption: inline.caption ?? fileConfig?.caption,
-		accent: inline.accent ?? fileConfig?.accent ?? "blue",
-		portal,
-	};
 }
 
 export function inferMediaKind(src: string): MediaBlock["kind"] {

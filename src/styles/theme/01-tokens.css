@@ -470,6 +470,9 @@ a.bk-back-link:active {
 	text-decoration: none !important;
 }
 .bk-sidebar-footer {
+	display: flex;
+	align-items: center;
+	gap: 8px;
 	margin-top: auto;
 	padding: 18px 20px;
 	border-top: 1px solid var(--line);

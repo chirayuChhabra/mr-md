@@ -1,5 +1,4 @@
 import { defineExtension, type MrmdExtension } from "../extensions/types.js";
-import { renderAnimation } from "../renderer/blocks/animation.js";
 import { renderCallout } from "../renderer/blocks/callout.js";
 import { renderColumns } from "../renderer/blocks/columns.js";
 import { renderHeading } from "../renderer/blocks/heading.js";
@@ -7,9 +6,6 @@ import { renderImage } from "../renderer/blocks/image.js";
 import { renderMarkdown } from "../renderer/blocks/markdown.js";
 import { renderMedia } from "../renderer/blocks/media.js";
 import { renderSection } from "../renderer/blocks/section.js";
-import { renderSimulation } from "../renderer/blocks/simulation.js";
-import { renderSteps } from "../renderer/blocks/steps.js";
-import { renderWorld } from "../renderer/blocks/world.js";
 import { renderYouTube } from "../renderer/blocks/youtube.js";
 import type { Block } from "../types.js";
 
@@ -128,49 +124,4 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 	},
 });
 
-/**
- * Built-in interactive extensions (steps, simulation, world, animation).
- * Implemented on top of the public extension contract.
- */
-export const simulationExtension: MrmdExtension = defineExtension({
-	name: "@mr-md/ext-simulation",
-	blocks: {
-		simulation: {
-			render: (block, ctx) =>
-				renderSimulation(
-					block as Extract<Block, { type: "simulation" }>,
-					ctx.index,
-					ctx.options,
-				),
-		},
-		world: {
-			render: (block, ctx) =>
-				renderWorld(
-					block as Extract<Block, { type: "world" }>,
-					ctx.index,
-					ctx.options,
-				),
-		},
-		animation: {
-			render: (block, ctx) =>
-				renderAnimation(
-					block as Extract<Block, { type: "animation" }>,
-					ctx.index,
-					ctx.options,
-				),
-		},
-		steps: {
-			render: (block, ctx) =>
-				renderSteps(
-					block as Extract<Block, { type: "steps" }>,
-					ctx.index,
-					ctx.options,
-				),
-		},
-	},
-});
-
-export const defaultExtensions: MrmdExtension[] = [
-	stdlibExtension,
-	simulationExtension,
-];
+export const defaultExtensions: MrmdExtension[] = [stdlibExtension];

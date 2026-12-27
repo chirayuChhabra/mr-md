@@ -443,6 +443,15 @@ function makeRendererOverrides(
 			title: string | null;
 			text: string;
 		}) {
+			const cleanHref = href.split(/[?#]/, 1)[0].toLowerCase();
+			if (
+				!/^(?:https?:|data:|\/\/)/i.test(href.trim()) &&
+				/\.(?:ts|js|tsx|jsx)$/.test(cleanHref)
+			) {
+				const message = `Simulation script "${href}" requires the "@mr-md/simulations" extension in mrmd.config.json.`;
+				logger.warn(message);
+				return `<span class="bk-callout bk-callout--warning">${escHtml(message)}</span>`;
+			}
 			let resolvedHref = href;
 			const opts = getState()?.options;
 			if (opts) {

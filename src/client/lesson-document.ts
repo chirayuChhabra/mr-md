@@ -4,10 +4,6 @@ import {
 	unmountClientExtensions,
 } from "./extensions.js";
 import { lessonHistory } from "./lesson-history.js";
-import { bkUnmountSteps } from "./steps/lifecycle.js";
-import type { StepsCardElement } from "./steps/state.js";
-import { bkCollapseLab } from "./workspace.js";
-import { bkExitWorld } from "./world.js";
 
 const engineNavigation = 'meta[name="bk-engine-navigation"]';
 const shellParts = [".bk-main", ".bk-nav", ".bk-sidebar-header", ".bk-topbar"];
@@ -37,14 +33,7 @@ export function applyLessonDocument(
 	if (!prepared) {
 		void runBeforeSwapExtensions(next, reason);
 	}
-	bkCollapseLab(true);
-	bkExitWorld(undefined, { fromPopstate: true, immediate: true });
-	for (const card of document.querySelectorAll<StepsCardElement>(
-		".bk-steps-object",
-	)) {
-		bkUnmountSteps(card);
-	}
-	// An expanded lab moves the top bar. Resolve the live shell after cleanup.
+	// Resolve the live shell after extension beforeSwap cleanup runs.
 	for (const [index, selector] of shellParts.entries()) {
 		const source = incoming[index];
 		const target = document.querySelector(selector);

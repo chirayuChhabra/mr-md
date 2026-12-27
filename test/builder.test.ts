@@ -226,6 +226,7 @@ describe("Builder Utilities", () => {
 
 		test("simulation() delegates to WorldBlock if config type is world", async () => {
 			const { LessonBlocks } = await import("../src/builder/LessonBlocks.js");
+			const { simulationsExtension } = await import("../packages/simulations/src/index.js");
 			const simConfigPath = path.join(testDir, "star-field.config.json");
 			fs.writeFileSync(simConfigPath, JSON.stringify({ type: "world", portal: "wormhole" }));
 
@@ -239,10 +240,13 @@ describe("Builder Utilities", () => {
 			}
 			const lesson = new ConcreteLesson();
 			lesson.simulation("star-field.js", { label: "Star Field" });
-			const blocks = lesson.getBlocks();
-			expect(blocks.length).toBe(1);
-			expect(blocks[0].type).toBe("world");
-			expect((blocks[0] as any).portal).toBe("wormhole");
+			const transformed = simulationsExtension().transformLesson(
+				{ blocks: lesson.getBlocks() as any },
+				{ options: { contentBase: testDir } },
+			);
+			expect(transformed.blocks.length).toBe(1);
+			expect(transformed.blocks[0].type).toBe("world");
+			expect((transformed.blocks[0] as any).portal).toBe("wormhole");
 		});
 	});
 });

@@ -146,14 +146,20 @@ Video here:
 		expect((colBlock as any).columns[1].latex).toBe("x^2");
 	});
 
-	test("Parses simulation and quiz file extensions", () => {
+	test("Parses simulation and quiz file extensions", async () => {
+		const { simulationsExtension } = await import("../packages/simulations/src/index.js");
 		const md = `
 ![](sim.ts)
 
 ![](quiz.json)
 `;
-		const lesson = parseLesson(md, { contentBase: testDir });
-		const simBlock = lesson.blocks.find(b => b.type === "simulation");
+		const rawLesson = parseLesson(md, { contentBase: testDir });
+		// Core parser treats .ts/.js images as plain image blocks until @mr-md/simulations transforms them.
+		expect(rawLesson.blocks.some(b => b.type === "image" && b.src === "sim.ts")).toBe(true);
+		const lesson = simulationsExtension().transformLesson(rawLesson as any, {
+			options: { contentBase: testDir },
+		});
+		const simBlock = lesson.blocks.find(b => b.type === "extension" && b.name === "simulation");
 		const quizBlock = lesson.blocks.find(b => b.type === "quiz");
 
 		expect(simBlock).toBeDefined();
@@ -163,7 +169,8 @@ Video here:
 		expect((quizBlock as any).src).toBe("quiz.json");
 	});
 
-	test("Requires config type world to parse a world simulation", () => {
+	test("Requires config type world to parse a world simulation", async () => {
+		const { simulationsExtension } = await import("../packages/simulations/src/index.js");
 		const worldConfigPath = path.join(testDir, "configured.config.json");
 		fs.writeFileSync(worldConfigPath, JSON.stringify({ type: "world", label: "Configured World", portal: "pixel" }));
 
@@ -172,13 +179,16 @@ Video here:
 
 ![Configured](configured.js)
 `;
-		const lesson = parseLesson(md, { contentBase: testDir });
-		const worldBlocks = lesson.blocks.filter(b => b.type === "world");
+		const rawLesson = parseLesson(md, { contentBase: testDir });
+		const lesson = simulationsExtension().transformLesson(rawLesson as any, {
+			options: { contentBase: testDir },
+		});
+		const worldBlocks = lesson.blocks.filter(b => b.type === "extension" && b.name === "world");
 
 		expect(worldBlocks.length).toBe(1);
-		expect(lesson.blocks.some(b => b.type === "simulation" && b.src === "galaxy.world.js")).toBe(true);
-		expect((worldBlocks[0] as any).label).toBe("Configured World");
-		expect((worldBlocks[0] as any).portal).toBe("pixel");
+		expect(lesson.blocks.some(b => b.type === "extension" && b.name === "simulation" && b.src === "galaxy.world.js")).toBe(true);
+		expect((worldBlocks[0] as any).props?.label).toBe("Configured World");
+		expect((worldBlocks[0] as any).props?.portal).toBe("pixel");
 	});
 
 	test("parseChapter extracts lessons correctly", () => {

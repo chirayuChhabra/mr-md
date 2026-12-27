@@ -26,8 +26,6 @@ html[data-ui="neo"] .bk-sidebar-collapse,
 html[data-ui="neo"] .bk-sidebar-expand,
 html[data-ui="neo"] .bk-brand-mark,
 html[data-ui="neo"] .bk-code-block,
-html[data-ui="neo"] .bk-sim-telemetry-btn,
-html[data-ui="neo"] .bk-sim-telemetry-inspector,
 html[data-ui="neo"] .bk-code-runner {
 	border-width: 1.5px;
 	border-style: solid;

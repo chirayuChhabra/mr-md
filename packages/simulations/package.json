@@ -1,0 +1,67 @@
+{
+	"name": "@mr-md/simulations",
+	"version": "0.1.0",
+	"description": "Interactive simulations, guided steps, explorable worlds, telemetry, and measurements extension for mr-md.",
+	"type": "module",
+	"publishConfig": {
+		"access": "public"
+	},
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		},
+		"./client": {
+			"import": "./dist/client.bundle.js"
+		},
+		"./styles.css": "./dist/styles/simulations.css",
+		"./simulation": {
+			"types": "./dist/simulation.d.ts",
+			"import": "./dist/simulation.js",
+			"default": "./dist/simulation.js"
+		},
+		"./simulation.schema.json": "./dist/simulation.schema.json",
+		"./package.json": "./package.json"
+	},
+	"mr-md": {
+		"extension": true
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"scripts": {
+		"build": "bun build.ts",
+		"prepublishOnly": "bun run build",
+		"typecheck": "bunx tsc --noEmit"
+	},
+	"keywords": [
+		"mr-md",
+		"markdown",
+		"simulations",
+		"interactive",
+		"education"
+	],
+	"author": "Chirayu Chhabra",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/chirayuChhabra/mr-md.git",
+		"directory": "packages/simulations"
+	},
+	"homepage": "https://github.com/chirayuChhabra/mr-md#readme",
+	"peerDependencies": {
+		"mr-md": ">=4.0.0-alpha.4"
+	},
+	"dependencies": {
+		"dompurify": "^3.4.17",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.5",
+		"typescript": "^7.0.2"
+	},
+	"license": "Apache-2.0"
+}

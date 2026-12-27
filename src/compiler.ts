@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import matter from "@11ty/gray-matter";
+import { logger } from "./cli/logger.js";
 import {
 	configuredLessons,
 	lessonConfiguration,
@@ -74,6 +75,11 @@ export function compileProject(
 ): CompiledDocument {
 	const root = path.resolve(directory);
 	const config = loadMrmdConfig(root);
+	if (config.extensions?.length && !options.extensionRegistry) {
+		logger.warn(
+			`compileProject/buildProject is synchronous and skips configured extensions (${config.extensions.length}). Use compileProjectAsync/buildProjectAsync instead.`,
+		);
+	}
 	const files = discoverLessons(root, config);
 	if (!files.length) throw new Error(`No Markdown lessons found in ${root}`);
 	const title =

@@ -20,6 +20,12 @@
 		}
 	},
 	"files": {
-		"includes": ["src/**/*.ts", "src/**/*.js", "example/**/*.ts"]
+		"includes": [
+			"src/**/*.ts",
+			"src/**/*.js",
+			"packages/simulations/src/**/*.ts",
+			"packages/simulations/src/**/*.js",
+			"example/**/*.ts"
+		]
 	}
 }

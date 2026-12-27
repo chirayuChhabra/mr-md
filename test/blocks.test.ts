@@ -3,10 +3,10 @@ import { rm, mkdir } from "node:fs/promises";
 import * as fs from "fs";
 import * as path from "path";
 
-import { renderSimulation } from "../src/renderer/blocks/simulation.js";
-import { renderWorld } from "../src/renderer/blocks/world.js";
-import { iframeDoc } from "../src/renderer/blocks/iframe.js";
-import { renderAnimation } from "../src/renderer/blocks/animation.js";
+import { renderSimulation } from "../packages/simulations/src/renderer/simulation.js";
+import { renderWorld } from "../packages/simulations/src/renderer/world.js";
+import { iframeDoc } from "../packages/simulations/src/renderer/iframe.js";
+import { renderAnimation } from "../packages/simulations/src/renderer/animation.js";
 import { renderMedia } from "../src/renderer/blocks/media.js";
 import { renderHeading } from "../src/renderer/blocks/heading.js";
 import { renderSection } from "../src/renderer/blocks/section.js";

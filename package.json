@@ -14,12 +14,6 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./simulation.schema.json": "./dist/simulation.schema.json",
-    "./simulation": {
-      "types": "./dist/simulation.d.ts",
-      "import": "./dist/simulation.js",
-      "default": "./dist/simulation.js"
-    },
     "./config.schema.json": "./dist/config.schema.json",
     "./blog-kit": {
       "types": "./dist/blog-kit/engine.d.ts",
@@ -44,11 +38,11 @@
   ],
   "scripts": {
     "build": "bun run build:packages && bun build.ts",
-    "build:packages": "bun run --cwd packages/code-runner build && bun run --cwd packages/marimo build && bun run --cwd packages/quiz build",
+    "build:packages": "bun run --cwd packages/code-runner build && bun run --cwd packages/marimo build && bun run --cwd packages/quiz build && bun run --cwd packages/simulations build",
     "prepublishOnly": "bun run build",
     "dev:docs": "bun scripts/copy-doc-assets.ts && bun dist/cli.js dev mr-markdown-documentation",
     "build:docs": "bun scripts/copy-doc-assets.ts && bun dist/cli.js build mr-markdown-documentation",
-    "typecheck": "bunx tsc --noEmit && bun run --cwd packages/code-runner typecheck && bun run --cwd packages/marimo typecheck && bun run --cwd packages/quiz typecheck",
+    "typecheck": "bunx tsc --noEmit && bun run --cwd packages/code-runner typecheck && bun run --cwd packages/marimo typecheck && bun run --cwd packages/quiz typecheck && bun run --cwd packages/simulations typecheck",
     "test": "bun run build && bun run build:docs && bun test --timeout 60000 && bun run typecheck",
     "test:watch": "bun test --watch",
     "lint": "biome lint .",
@@ -82,6 +76,7 @@
     "@mr-md/code-runner": "workspace:*",
     "@mr-md/marimo": "workspace:*",
     "@mr-md/quiz": "workspace:*",
+    "@mr-md/simulations": "workspace:*",
     "@types/katex": "^0.16.8",
     "@types/node": "^26.6.5",
     "husky": "^9.1.7",

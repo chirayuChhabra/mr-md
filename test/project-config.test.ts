@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { compileProject, buildProject } from "../src/compiler.js";
+import { join, resolve } from "node:path";
+import { compileProject, compileProjectAsync, buildProject } from "../src/compiler.js";
 import { MrmdConfigError, lessonSettings, validateMrmdConfig } from "../src/config.js";
 
 const directories: string[] = [];
@@ -21,15 +21,21 @@ describe("project configuration", () => {
 		expect(() => validateMrmdConfig({ simulations: { open: "inline" } })).toThrow(MrmdConfigError);
 		expect(() => validateMrmdConfig({ lessons: [{ file: "first.md", simulations: { height: 320 } }] })).toThrow(MrmdConfigError);
 	});
-	test("reads each simulation's presentation from its companion config", () => {
-		const directory = fixture({ lessons: ["first.md"], theme: { accent: "#123456" } });
+	test("reads each simulation's presentation from its companion config", async () => {
+		const directory = fixture({ extensions: ["@mr-md/simulations"], lessons: ["first.md"], theme: { accent: "#123456" } });
+		mkdirSync(join(directory, "node_modules", "@mr-md"), { recursive: true });
+		symlinkSync(resolve("packages/simulations"), join(directory, "node_modules", "@mr-md", "simulations"), "junction");
 		writeFileSync(join(directory, "first.md"), "# First\n\n![First](./one.js)\n\n![Second](./two.js)");
 		for (const file of ["one", "two"]) writeFileSync(join(directory, `${file}.js`), "window.bkSetup(function(ctx) { ctx.clearRect(0, 0, 800, 450); });");
 		writeFileSync(join(directory, "one.config.json"), JSON.stringify({ open: "workspace", height: 320, controls: "observe" }));
 		writeFileSync(join(directory, "two.config.json"), JSON.stringify({ open: "workspace", height: 480 }));
-		const blocks = compileProject(directory).chapter.lessons[0].blocks.filter(block => block.type === "simulation");
-		expect(blocks[0]).toMatchObject({ open: "workspace", height: 320, controls: "observe" });
-		expect(blocks[1]).toMatchObject({ open: "workspace", height: 480 });
+		const compiled = await compileProjectAsync(directory);
+		const blocks = compiled.chapter.lessons[0].blocks.filter(
+			(block): block is Extract<typeof block, { type: "extension" }> =>
+				block.type === "extension" && block.name === "simulation",
+		);
+		expect(blocks[0]?.props).toMatchObject({ open: "workspace", height: 320, controls: "observe" });
+		expect(blocks[1]?.props).toMatchObject({ open: "workspace", height: 480 });
 	});
 	test("validates paths, duplicate entries, unknown keys, and unsafe style values", () => {
 		for (const value of [

@@ -87,6 +87,8 @@ export interface ExtensionBlockRenderContext {
 	lesson?: Lesson;
 	/** Render nested Markdown string into sanitized HTML using mr-md's pipeline. */
 	renderMarkdown: (markdown: string) => string;
+	/** Render inline Markdown (bold, code, links, KaTeX) without block wrappers or heading TOC entries. */
+	renderInlineMarkdown?: (markdown: string) => string;
 }
 
 export interface ExtensionBlockRenderResult {
@@ -167,6 +169,8 @@ export interface ExtensionMarkdownContext {
 	 * `mdToHtml`'s DOMPurify pass preserves it verbatim (requires `rawHtml` permission).
 	 */
 	trustHtml: (html: string) => string;
+	/** Render inline Markdown (bold, code, links, KaTeX) without block wrappers or heading TOC entries. */
+	renderInlineMarkdown?: (markdown: string) => string;
 }
 
 export interface MrmdExtension {
@@ -289,6 +293,15 @@ export interface ClientExtensionLifecycle {
 	) => boolean;
 }
 
+export interface MrMarkdownHistoryApi {
+	openTransient: (view: {
+		kind: string;
+		close: (reason: "back" | "navigation") => void;
+	}) => void;
+	dismissTransient: (kind: string) => void;
+	forgetTransient: (kind: string) => void;
+}
+
 export interface MrMarkdownClientApi {
 	registerExtension: (
 		name: string,
@@ -301,6 +314,7 @@ export interface MrMarkdownClientApi {
 		id: string,
 		active: boolean,
 	) => boolean;
+	history?: MrMarkdownHistoryApi;
 }
 
 declare global {

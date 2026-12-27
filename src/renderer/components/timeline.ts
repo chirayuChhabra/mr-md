@@ -16,7 +16,14 @@ export function getLessonStats(lesson: Lesson): LessonStats {
 	let mediaCount = 0;
 
 	for (const block of blocks) {
-		if (block.type === "simulation" || block.type === "animation") {
+		if (
+			block.type === "simulation" ||
+			block.type === "animation" ||
+			block.type === "world" ||
+			block.type === "steps" ||
+			(block.type === "extension" &&
+				["simulation", "animation", "world", "steps"].includes(block.name))
+		) {
 			simulationsCount++;
 		} else if (block.type === "quiz") {
 			quizzesCount++;

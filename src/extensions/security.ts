@@ -21,6 +21,7 @@ export const OFFICIAL_EXTENSION_NAMES = new Set<string>([
 	"@mr-md/code-runner",
 	"@mr-md/marimo",
 	"@mr-md/quiz",
+	"@mr-md/simulations",
 ]);
 
 const EXT_DOM_PURIFY_CONFIG = {
