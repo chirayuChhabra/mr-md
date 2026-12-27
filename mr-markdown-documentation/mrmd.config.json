@@ -2,6 +2,7 @@
   "$schema": "../dist/config.schema.json",
   "title": "Mr. Markdown",
   "extensions": [
+    "@mr-md/simulations",
     [
       "@mr-md/code-runner",
       {

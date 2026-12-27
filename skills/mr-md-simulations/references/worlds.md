@@ -65,6 +65,6 @@ search if present, theme/palette/UI changes, console errors, and asset failures.
 For 3D, check camera aspect, pixel ratio, WebGL failure, and render cost. Report
 which states were actually inspected; build-only verification is insufficient.
 
-Source: `src/renderer/blocks/world.ts`, `iframe.ts`, `src/client/world.ts`,
-`test/world-navigation.test.ts`, and documentation `sims/minimal.world.js` and
+Source: `packages/simulations/src/renderer/world.ts`, `iframe.ts`, `packages/simulations/src/client/world.ts`,
+`packages/simulations/test/world-navigation.test.ts`, and documentation `sims/minimal.world.js` and
 `sims/solarsystem.world.js`.

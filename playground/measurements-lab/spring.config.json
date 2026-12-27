@@ -1,5 +1,5 @@
 {
-  "$schema": "../../dist/simulation.schema.json",
+  "$schema": "../../packages/simulations/dist/simulation.schema.json",
   "type": "block",
   "label": "Damped spring",
   "caption": "Drag the mass, release it, and compare its motion with the measurements.",

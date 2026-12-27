@@ -115,9 +115,9 @@ publishing new samples. The host checks the sender against the registered iframe
 Use the oscillator under `mr-markdown-documentation/sims/` for displacement,
 velocity, and energy plots and `playground/measurements-lab/` for a spring with
 guide toggles, startup windows, and notifications. Read each script and config
-together. In the repository, inspect `src/simulation-config.ts`,
-`src/renderer/markdown/telemetry.ts`, `src/client/telemetry.ts`, and
-`src/client/measurement-graphs.ts`.
+together. In the repository, inspect `packages/simulations/src/simulation-config.ts`,
+`packages/simulations/src/renderer/telemetry.ts`, `packages/simulations/src/client/telemetry.ts`, and
+`packages/simulations/src/client/measurement/graphs.ts`.
 
 Verify units and axes, empty and null values, guide toggles during pause,
 authored and learner-created plots, repeated edits at the same time, and

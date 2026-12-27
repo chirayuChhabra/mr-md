@@ -56,7 +56,7 @@ See the [Agent Skills documentation](https://mrmarkdown.com/agent-skills) for de
 
 ## Features
 
-- **Interactive Simulations** — embed JavaScript/TypeScript sandboxes with theme-aware rendering
+- **Interactive Simulations** — install `@mr-md/simulations` and add it to `extensions` in `mrmd.config.json` for JavaScript/TypeScript sandboxes, guided steps, worlds, telemetry, and measurements
 - **Quizzes** — multiple-choice practice from `.quiz.md` or JSON files
 - **Runnable code** — editable examples and output-matching challenges
 - **Math** — built-in KaTeX for inline and block LaTeX

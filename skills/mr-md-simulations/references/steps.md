@@ -20,7 +20,7 @@ Instructions, targets, hints, and feedback support rendered Markdown; instructio
 can include LaTeX. Keep spoken text free of markup. Local step audio resolves
 relative to the simulation and is bundled through the asset pipeline. Recorded
 audio takes precedence over speech. Top-level `audio: false` removes recorded audio and hides narration controls;
-`voice: false` removes speech and also hides narration controls. Check `src/renderer/blocks/steps.ts` for fallback
+`voice: false` removes speech and also hides narration controls. Check `packages/simulations/src/renderer/steps.ts` for fallback
 text generation before promising silence or automatic narration.
 
 ## Runtime hooks and state
@@ -51,8 +51,8 @@ Test audio enabled/muted, blocked playback, and unavailable speech synthesis;
 visible instructions must be sufficient. Listen to narration before claiming
 sound quality. Check console, narrow/fullscreen layouts, and live appearance.
 
-Source: `src/types.ts`, `src/renderer/blocks/steps.ts`, `steps-iframe.ts`,
-`src/client/steps.ts`, and `test/steps.test.ts`.
+Source: `packages/simulations/src/types.ts`, `packages/simulations/src/renderer/steps.ts`, `steps-iframe.ts`,
+`packages/simulations/src/client/steps.ts`, and `packages/simulations/test/steps.test.ts`.
 
 
 ## Shared workspace and typed runtime
