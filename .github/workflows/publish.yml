@@ -13,6 +13,7 @@ on:
       - 'code-runner-v*'
       - 'marimo-v*'
       - 'quiz-v*'
+      - 'simulations-v*'
   pull_request:
     branches:
       - main
@@ -288,6 +289,63 @@ jobs:
 
       - name: Publish @mr-md/quiz to npm
         working-directory: packages/quiz
+        run: npm publish --access public --tag ${{ env.npm_tag }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  publish-simulations:
+    name: Publish @mr-md/simulations to npm
+    needs: test
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/simulations-v')
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#simulations-v}"
+          PACKAGE_VERSION="$(node -p "require('./packages/simulations/package.json').version")"
+          if [[ "$TAG_VERSION" != "$PACKAGE_VERSION" ]]; then
+            echo "::error::Tag version $TAG_VERSION does not match @mr-md/simulations version $PACKAGE_VERSION."
+            exit 1
+          fi
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Setup Node.js (for npm publish)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: bun install
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+
+      - name: Build @mr-md/simulations
+        run: bun run build:packages
+
+      - name: Determine npm tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#simulations-v}"
+          echo "Version is $VERSION"
+          if [[ $VERSION == *"-"* ]]; then
+            LANE=$(echo "$VERSION" | cut -d'-' -f2 | cut -d'.' -f1)
+          else
+            LANE="latest"
+          fi
+          echo "npm tag will be: $LANE"
+          echo "npm_tag=$LANE" >> $GITHUB_ENV
+
+      - name: Publish @mr-md/simulations to npm
+        working-directory: packages/simulations
         run: npm publish --access public --tag ${{ env.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
