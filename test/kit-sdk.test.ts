@@ -55,7 +55,7 @@ describe("mr-md/kit SDK & Platform", () => {
 							new Uint8Array([0, 97, 115, 109]),
 						);
 						return {
-							web: `<div class="acme-graph" data-wasm="${assetUrl}" data-h="${ctx.props.height}">${summary} / ${summaryAgain}</div>`,
+							html: `<div class="acme-graph" data-wasm="${assetUrl}" data-h="${ctx.props.height}">${summary} / ${summaryAgain}</div>`,
 							phone: `<figure class="acme-graph-phone">${summary}</figure>`,
 							text: `Graph: ${summary}`,
 						};
@@ -540,6 +540,198 @@ Intro line.
 			expect(html).toContain("data-mrmd-props=");
 			expect(html).toContain('data-mrmd-island="badge"');
 			expect(html).toContain("assets/ext/mr-md-ext-badge/client.js");
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	test("supports function-shorthand blocks and preserves markdown.trustHtml() after sanitizeExtensionHtml()", async () => {
+		const ext = defineExtension({
+			name: "shorthand-and-trust",
+			permissions: ["rawHtml"],
+			markdown: ({ trustHtml }) => ({
+				renderer: {
+					codespan(token: { text: string }) {
+						if (token.text === "TRUST_ME") {
+							return trustHtml(
+								'<span class="trusted-chip" data-ok="1">TRUSTED</span>',
+							);
+						}
+						return false;
+					},
+				},
+			}),
+			blocks: {
+				quicknote: (block, ctx) =>
+					`<aside class="short-note">${ctx.renderInlineMarkdown(block.body.trim())}</aside>`,
+			},
+		});
+
+		const untrustedExt = defineExtension({
+			name: "untrusted-sanitizer-trigger",
+			blocks: {
+				plain: () => '<div onclick="evil()">plain</div>',
+			},
+		});
+
+		// Render untrusted block first (invoking sanitizeExtensionHtml) alongside trusted markdown.
+		const res = await renderLesson(
+			"# Demo\n\n<plain />\n\n:::quicknote\nInline `TRUST_ME` ok\n:::\n",
+			{ extensions: [untrustedExt, ext] },
+		);
+		expect(res.html).not.toContain("onclick=");
+		expect(res.html).toContain('<aside class="short-note">');
+		expect(res.html).toContain('class="trusted-chip"');
+		expect(res.html).toContain("TRUSTED");
+	});
+
+	test("hardens security: allowRawHtml:false blocks html/layout, rejects /// route prefix, gates SVG emitAsset, rejects symlink flush", async () => {
+		const {
+			normalizeExtensionRoutePrefix,
+			resolveEffectivePermissions,
+		} = await import("../src/extensions/security.js");
+
+		expect(() => normalizeExtensionRoutePrefix("///")).toThrow();
+		expect(() => normalizeExtensionRoutePrefix("/a/../b")).toThrow();
+		expect(normalizeExtensionRoutePrefix("/api/v1/")).toBe("/api/v1");
+
+		const rawHtmlMutator = defineExtension({
+			name: "html-mutator",
+			transformHtml: (html) => html.replace("</body>", "<script>pwn()</script></body>"),
+			layout: () => "<html><body>hijacked</body></html>",
+		});
+		const effective = resolveEffectivePermissions(rawHtmlMutator, {
+			mode: "trusted",
+			allowRawHtml: false,
+		});
+		expect(effective.has("rawHtml")).toBe(false);
+		expect(effective.has("html")).toBe(false);
+		expect(effective.has("layout")).toBe(false);
+
+		// SVG asset emission requires scripts permission (strict mode without scripts rejects it)
+		const svgExt = defineExtension({
+			name: "svg-emitter",
+			blocks: {
+				pic: defineBlock({
+					render: (_b, ctx) =>
+						`<img src="${ctx.emitAsset("chart.svg", "<svg></svg>")}" />`,
+				}),
+			},
+		});
+		await expect(
+			renderLesson("# T\n\n<pic />\n", {
+				extensions: [svgExt],
+				security: {
+					mode: "strict",
+					allow: { "svg-emitter": ["blocks", "assets"] },
+				},
+			}),
+		).rejects.toThrow(/denied permission "scripts"/);
+
+		// flushEmittedAssets rejects symlink destination files
+		const tmp = mkdtempSync(path.join(tmpdir(), "mrmd-symlink-flush-"));
+		try {
+			const victim = path.join(tmp, "victim.txt");
+			writeFileSync(victim, "ORIGINAL", "utf8");
+			const outDir = path.join(tmp, "out");
+			const reg = new ExtensionRegistry();
+			const writerExt = defineExtension({
+				name: "sym-ext",
+				blocks: {
+					x: defineBlock({
+						render: (_b, ctx) => {
+							ctx.emitAsset("data.json", '{"pwn":true}');
+							return "<div>ok</div>";
+						},
+					}),
+				},
+			});
+			reg.register(writerExt);
+			await reg.renderBlockAsync(
+				{ type: "extension", name: "x", props: {}, body: "" },
+				0,
+				{ extensionRegistry: reg },
+			);
+			const emitted = reg.getEmittedAssets();
+			expect(emitted).toHaveLength(1);
+			const destPath = path.join(outDir, emitted[0].href);
+			mkdirSync(path.dirname(destPath), { recursive: true });
+			symlinkSync(victim, destPath);
+			expect(() => reg.flushEmittedAssets(outDir)).toThrow(/symlink/i);
+			expect(readFileSync(victim, "utf8")).toBe("ORIGINAL");
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	test("escapes navItem IDs, overflow frontmatter tags, and view-transition-name in HTML output", async () => {
+		const navExt = defineExtension({
+			name: "nav-escape-ext",
+			blocks: {
+				sec: defineBlock({
+					render: () => ({
+						html: "<div>sec</div>",
+						navItems: [{ id: 'bad" onclick="alert(1)', label: "Sec" }],
+					}),
+				}),
+			},
+		});
+
+		const md = `---
+title: Safe Title
+tags: [a, b, c, 'evil" onmouseover="alert(1)']
+---
+
+# Safe Title
+
+<sec />
+`;
+		const res = await renderLesson(md, {
+			extensions: [navExt],
+			filePath: "unit-1/01-intro.md",
+		});
+		expect(res.html).not.toContain('onclick="alert(1)"');
+		expect(res.html).not.toContain('onmouseover="alert(1)"');
+		expect(res.html).not.toContain("view-transition-name: title-unit-1/");
+		expect(res.html).toContain("view-transition-name: title-unit-1-01-intro");
+	});
+
+	test("supports nested lesson directories without slug collision and clean CLI --help / doctor --json", async () => {
+		const tmp = mkdtempSync(path.join(tmpdir(), "mrmd-nested-and-cli-"));
+		const cliPath = path.resolve(process.cwd(), "dist/cli.js");
+		try {
+			mkdirSync(path.join(tmp, "unit-1"), { recursive: true });
+			mkdirSync(path.join(tmp, "unit-2"), { recursive: true });
+			writeFileSync(path.join(tmp, "unit-1/01-intro.md"), "# Unit 1\n\nFirst unit lesson.\n", "utf8");
+			writeFileSync(path.join(tmp, "unit-2/01-intro.md"), "# Unit 2\n\nSecond unit lesson.\n", "utf8");
+			writeFileSync(
+				path.join(tmp, "mrmd.config.json"),
+				JSON.stringify({
+					title: "Nested Course",
+					lessons: ["unit-1/01-intro.md", "unit-2/01-intro.md"],
+				}),
+				"utf8",
+			);
+
+			await buildProjectAsync(tmp);
+			expect(existsSync(path.join(tmp, "out/unit-1/01-intro.html"))).toBe(true);
+			expect(existsSync(path.join(tmp, "out/unit-2/01-intro.html"))).toBe(true);
+
+			// mr-md generate --help exits 0 and does NOT create 01---help.md
+			const helpProc = Bun.spawnSync(["bun", cliPath, "generate", "--help"], {
+				cwd: tmp,
+			});
+			expect(helpProc.exitCode).toBe(0);
+			expect(existsSync(path.join(tmp, "01---help.md"))).toBe(false);
+
+			// mr-md doctor --json emits valid, pure JSON on stdout
+			const docProc = Bun.spawnSync(["bun", cliPath, "doctor", "--json"], {
+				cwd: tmp,
+			});
+			expect(docProc.exitCode).toBe(0);
+			const parsed = JSON.parse(docProc.stdout.toString());
+			expect(parsed.lessonCount).toBe(2);
+			expect(parsed.diagnostics).toEqual([]);
 		} finally {
 			rmSync(tmp, { recursive: true, force: true });
 		}

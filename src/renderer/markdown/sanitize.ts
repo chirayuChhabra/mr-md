@@ -1,6 +1,7 @@
 import DOMPurify from "isomorphic-dompurify";
 import { Marked } from "marked";
 import { logger } from "../../cli/logger.js";
+import { FORBIDDEN_MRMD_RUNTIME_ATTRS } from "../../extensions/security.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { resolveAssetSrc } from "../utils.js";
 import { normalizeLanguage, shiki } from "./highlighter.js";
@@ -9,6 +10,8 @@ import { getLanguageDisplay, LANG_DISPLAY } from "./syntax-theme.js";
 
 const domPurifyConfig = {
 	USE_PROFILES: { html: true, mathMl: true, svg: true },
+	FORBID_TAGS: ["template"],
+	FORBID_ATTR: [...FORBIDDEN_MRMD_RUNTIME_ATTRS],
 	ADD_TAGS: [
 		"semantics",
 		"annotation",

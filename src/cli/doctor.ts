@@ -33,6 +33,7 @@ export interface DoctorReport {
 
 export async function inspectProjectDoctor(
 	targetDir: string,
+	options: { silent?: boolean } = {},
 ): Promise<DoctorReport> {
 	const projectRoot = path.resolve(targetDir);
 	const config = loadMrmdConfig(projectRoot);
@@ -42,6 +43,7 @@ export async function inspectProjectDoctor(
 		projectRoot,
 		config,
 		builtins: defaultExtensions,
+		silent: options.silent,
 	});
 	let lessonCount = 0;
 
@@ -86,7 +88,9 @@ export async function inspectProjectDoctor(
 		.filter((loaded) => !loaded.builtin)
 		.map((loaded) => {
 			const ext = loaded.extension;
-			const rawTimings = timings[ext.name] ?? {};
+			const rawTimings = Object.hasOwn(timings, ext.name)
+				? timings[ext.name]
+				: {};
 			const roundedTimings: Record<string, number> = {};
 			for (const [hook, ms] of Object.entries(rawTimings)) {
 				roundedTimings[hook] = Math.round(ms * 100) / 100;
@@ -113,13 +117,19 @@ export async function inspectProjectDoctor(
 }
 
 export async function runDoctor(args: string[]): Promise<void> {
+	if (args.includes("--help") || args.includes("-h")) {
+		console.log(
+			"Usage: mr-md doctor [directory] [options]\n\nOptions:\n  --json      Output machine-readable JSON report\n  -h, --help  Show this help message",
+		);
+		process.exit(0);
+	}
 	const json = args.includes("--json");
 	const target = args.find((a) => !a.startsWith("-"));
 	const dir = target
 		? path.resolve(getOriginalCwd(), target)
 		: getOriginalCwd();
 
-	const report = await inspectProjectDoctor(dir);
+	const report = await inspectProjectDoctor(dir, { silent: json });
 	const hasErrors = report.diagnostics.some((d) => d.severity === "error");
 
 	if (json) {
@@ -139,10 +149,12 @@ export async function runDoctor(args: string[]): Promise<void> {
 			.map(([hook, ms]) => `${hook}=${ms}ms`)
 			.join(", ");
 		logger.info(
-			`  - ${ext.name} (v${ext.apiVersion}, ${ext.enforce}) caps=[${caps}]${ext.blocks.length ? ` blocks=[${ext.blocks.join(", ")}]` : ""}${timingParts ? ` timings=[${timingParts}]` : ""}`,
+			`  - ${ext.name} (v${ext.apiVersion}, ${ext.enforce}) caps=[${caps}]${ext.dependsOn.length ? ` dependsOn=[${ext.dependsOn.join(", ")}]` : ""}${ext.blocks.length ? ` blocks=[${ext.blocks.join(", ")}]` : ""}${timingParts ? ` timings=[${timingParts}]` : ""}`,
 		);
 	}
-	if (report.diagnostics.length > 0) {
+	if (report.diagnostics.length === 0) {
+		logger.info("No issues found.");
+	} else {
 		logger.warn(`Diagnostics (${report.diagnostics.length}):`);
 		for (const d of report.diagnostics) {
 			const loc = d.file ? `${d.file}${d.line ? `:${d.line}` : ""}` : "";

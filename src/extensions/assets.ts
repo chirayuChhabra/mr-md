@@ -99,6 +99,16 @@ function resolveConfinedAsset(
 	return realTarget;
 }
 
+function isUrlSchemeImport(specifier: string): boolean {
+	// Exclude Windows drive letters like C:\ or C:/
+	if (/^[a-z]:[\\/]/i.test(specifier)) return false;
+	return /^[a-z][a-z0-9+.-]*:/i.test(specifier);
+}
+
+function stripQueryHash(specifier: string): string {
+	return specifier.split(/[?#]/, 1)[0];
+}
+
 async function bundleBrowserEntry(opts: {
 	entrySrc: string;
 	baseDir: string;
@@ -107,6 +117,7 @@ async function bundleBrowserEntry(opts: {
 	extOutDir: string;
 	outBase: string;
 	standalone: boolean;
+	standaloneIslandBlock?: string;
 	emittedStyleHrefs: Set<string>;
 	usedStyleNames: Set<string>;
 	assets: ExtensionAsset[];
@@ -119,6 +130,7 @@ async function bundleBrowserEntry(opts: {
 		extOutDir,
 		outBase,
 		standalone,
+		standaloneIslandBlock,
 		emittedStyleHrefs,
 		usedStyleNames,
 		assets,
@@ -155,6 +167,10 @@ async function bundleBrowserEntry(opts: {
 				);
 			}
 		};
+		const virtualEntryPath = standaloneIslandBlock
+			? path.join(realBase, `__mrmd-standalone-island-${outBase}.js`)
+			: undefined;
+
 		const confineImportsPlugin = {
 			name: "mrmd-confine-ext-imports",
 			setup(build: {
@@ -168,20 +184,22 @@ async function bundleBrowserEntry(opts: {
 				) => void;
 			}) {
 				build.onResolve({ filter: /.*/ }, (args) => {
-					// Always resolve `mr-md/kit/client` to mr-md's own tiny browser SDK so
-					// local, scaffolded, hoisted, and global-CLI extensions bundle cleanly.
+					if (virtualEntryPath && args.path === virtualEntryPath) {
+						return { path: virtualEntryPath };
+					}
 					if (args.path === "mr-md/kit/client" && kitClientPath) {
 						return { path: kitClientPath };
 					}
-					if (args.path.toLowerCase().startsWith("file:")) {
+					if (isUrlSchemeImport(args.path)) {
 						recordEscape(args.path);
 						return { path: "mrmd-escape-blocked", external: true };
 					}
-					if (!args.path.startsWith(".") && !path.isAbsolute(args.path)) {
+					const cleanPath = stripQueryHash(args.path);
+					if (!cleanPath.startsWith(".") && !path.isAbsolute(cleanPath)) {
 						// Block node_modules escapes outside realBase (mr-md/kit/client is explicitly allowed above).
 						let dir = args.resolveDir;
 						while (dir) {
-							const nmCandidate = path.join(dir, "node_modules", args.path);
+							const nmCandidate = path.join(dir, "node_modules", cleanPath);
 							const nmProbes = [
 								nmCandidate,
 								`${nmCandidate}.ts`,
@@ -212,13 +230,7 @@ async function bundleBrowserEntry(opts: {
 						}
 						return undefined;
 					}
-					const candidate = path.resolve(args.resolveDir, args.path);
-					if (
-						kitClientPath &&
-						args.resolveDir === path.dirname(kitClientPath)
-					) {
-						return undefined;
-					}
+					const candidate = path.resolve(args.resolveDir, cleanPath);
 					const rawRel = path.relative(realBase, candidate);
 					if (
 						rawRel === ".." ||
@@ -263,13 +275,34 @@ async function bundleBrowserEntry(opts: {
 					return undefined;
 				});
 				build.onLoad?.({ filter: /.*/ }, (args) => {
-					if (!args.path || !existsSync(args.path)) return undefined;
-					const realTarget = realpathSync(args.path);
 					if (
-						realTarget === kitClientPath ||
-						(kitClientPath &&
-							path.dirname(realTarget) === path.dirname(kitClientPath))
+						virtualEntryPath &&
+						standaloneIslandBlock &&
+						args.path === virtualEntryPath
 					) {
+						// Wrap standalone island entry so `export default function mount(...)`
+						// registers cleanly with core without dead top-level inline exports.
+						const relImport = `./${path
+							.relative(realBase, entrySrc)
+							.split(path.sep)
+							.join("/")}`;
+						const contents = `import * as __mrmdIsland from ${JSON.stringify(relImport)};
+(function(ext, island, mod) {
+	const api = window.MrMarkdown;
+	if (api && typeof api.__registerIsland === "function") {
+		api.__registerIsland(ext, island, mod);
+	} else {
+		window.__mrmdPendingIslands = window.__mrmdPendingIslands || [];
+		window.__mrmdPendingIslands.push({ ext, island, mod });
+	}
+})(${JSON.stringify(extName)}, ${JSON.stringify(standaloneIslandBlock)}, __mrmdIsland);
+`;
+						return { contents, loader: "js" };
+					}
+					const cleanLoadPath = stripQueryHash(args.path || "");
+					if (!cleanLoadPath || !existsSync(cleanLoadPath)) return undefined;
+					const realTarget = realpathSync(cleanLoadPath);
+					if (kitClientPath && realTarget === kitClientPath) {
 						return undefined;
 					}
 					const rel = path.relative(realBase, realTarget);
@@ -299,7 +332,7 @@ async function bundleBrowserEntry(opts: {
 		};
 		try {
 			result = await bunRuntime.build({
-				entrypoints: [entrySrc],
+				entrypoints: [virtualEntryPath ?? entrySrc],
 				...(standalone
 					? {}
 					: {
@@ -418,7 +451,13 @@ export async function emitExtensionAssets(
 		const hasStyles = Boolean(extension.styles?.length);
 		const hasClient = Boolean(extension.clientEntry);
 		const islandBlocks = Object.entries(extension.blocks ?? {}).filter(
-			([, handler]) => Boolean(handler?.island?.entry),
+			([, handler]) =>
+				Boolean(
+					handler &&
+						typeof handler === "object" &&
+						"island" in handler &&
+						handler.island?.entry,
+				),
 		);
 		const hasIslands = islandBlocks.length > 0;
 		if (!hasStyles && !hasClient && !hasIslands) continue;
@@ -512,8 +551,9 @@ export async function emitExtensionAssets(
 			});
 		}
 
-		for (const [blockName, handler] of islandBlocks) {
-			const islandEntry = handler.island?.entry;
+		for (const [blockName, rawHandler] of islandBlocks) {
+			if (!rawHandler || typeof rawHandler !== "object") continue;
+			const islandEntry = rawHandler.island?.entry;
 			if (!islandEntry) continue;
 			const entrySrc = resolveConfinedAsset(
 				baseDir,
@@ -530,6 +570,7 @@ export async function emitExtensionAssets(
 				extOutDir,
 				outBase,
 				standalone,
+				standaloneIslandBlock: standalone ? blockName : undefined,
 				emittedStyleHrefs,
 				usedStyleNames,
 				assets,

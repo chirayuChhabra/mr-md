@@ -24,8 +24,47 @@ declare const Bun: {
 };
 const STATIC_ASSET_REGEX =
 	/\.(css|js|mjs|map|png|jpg|jpeg|gif|svg|webp|ico|woff|woff2|ttf|eot)$/i;
+const SANDBOXED_ASSET_REGEX = /\.(svg|svgz|xml|xhtml|xsl|xslt)$/i;
+
+function isLoopbackAddress(hostname: string): boolean {
+	const clean = hostname
+		.trim()
+		.toLowerCase()
+		.replace(/^\[|\]$/g, "");
+	return clean === "localhost" || clean === "127.0.0.1" || clean === "::1";
+}
+
+function isAllowedLoopbackHostHeader(hostHeader: string | null): boolean {
+	if (!hostHeader) return true;
+	// Parse host[:port] using URL so IPv6 bracketed hosts ([::1]:3000) work cleanly.
+	try {
+		const parsed = new URL(`http://${hostHeader}`);
+		return isLoopbackAddress(parsed.hostname);
+	} catch {
+		return false;
+	}
+}
+
+function isAllowedLoopbackOriginHeader(originHeader: string | null): boolean {
+	if (!originHeader) return true;
+	try {
+		const parsed = new URL(originHeader);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+			return false;
+		}
+		return isLoopbackAddress(parsed.hostname);
+	} catch {
+		return false;
+	}
+}
 
 export async function runDev(args: string[]) {
+	if (args.includes("--help") || args.includes("-h")) {
+		console.log(
+			"Usage: mr-md dev [file-or-directory] [options]\n\nOptions:\n  --open          Open the dev server URL in your browser\n  --host          Bind to 0.0.0.0 for LAN access\n  -d, --detach    Run the dev server in the background\n  -v, --verbose   Log static asset HTTP requests\n  -h, --help      Show this help message",
+		);
+		process.exit(0);
+	}
 	const { initHighlighter } = require("../renderer/markdown/math.js");
 	await initHighlighter();
 	process.env.NODE_ENV = "development";
@@ -35,12 +74,7 @@ export async function runDev(args: string[]) {
 	const devHostname = process.env.HOST || (allowHost ? "0.0.0.0" : "127.0.0.1");
 	const isDetached = args.includes("-d") || args.includes("--detach");
 	const isDetachedWorker = process.env.__MR_MD_DETACHED_WORKER === "1";
-	const target = args.find((arg) => !arg.startsWith("-"));
-
-	if (!target) {
-		logger.error("Usage: mr-md dev <file-or-directory>");
-		process.exit(1);
-	}
+	const target = args.find((arg) => !arg.startsWith("-")) ?? ".";
 
 	let isDirectory = false;
 	let filePath = "";
@@ -277,11 +311,16 @@ export async function runDev(args: string[]) {
 
 	const extraWatchers = new Map<string, fs.FSWatcher>();
 	let lastBuildError: string | null = null;
+	let shuttingDown = false;
 	let syncExtensionWatchers: (
 		registry: import("../extensions/registry.js").ExtensionRegistry,
 	) => void = () => {};
 
-	const runRebuild = async (reloadPage = false) => {
+	const runRebuild = async (
+		opts: { reloadPage?: boolean; clearCache?: boolean } = {},
+	) => {
+		const reloadPage = Boolean(opts.reloadPage);
+		const clearCache = Boolean(opts.clearCache) || reloadPage;
 		logger.startSpinner("Rebuilding...");
 		try {
 			const { loadMrmdConfig } = require("../config.js");
@@ -290,7 +329,7 @@ export async function runDev(args: string[]) {
 			const { defaultExtensions } = require("../stdlib/index.js");
 			const { buildFileAsync, buildProjectAsync } = require("../compiler.js");
 
-			if (reloadPage) {
+			if (clearCache) {
 				sharedExtensionBuildCache.clear();
 			}
 
@@ -326,7 +365,16 @@ export async function runDev(args: string[]) {
 			// so port-binding or lock-holding extensions do not collide with themselves.
 			extRoutes = [];
 			await runExtCleanups();
+			if (shuttingDown) return;
 			const configured = await configureExtensionRoutes(registry, projectRoot);
+			if (shuttingDown) {
+				for (const cleanup of configured.cleanups) {
+					try {
+						await cleanup();
+					} catch {}
+				}
+				return;
+			}
 			extRoutes = configured.routes;
 			extCleanups = configured.cleanups;
 			syncExtensionWatchers(registry);
@@ -350,19 +398,32 @@ export async function runDev(args: string[]) {
 	};
 
 	let rebuildInFlight: Promise<void> | null = null;
-	let pendingReloadArg: boolean | null = null;
-	const rebuild = (reloadPage = false): Promise<void> => {
+	let pendingRebuildOpts: { reloadPage: boolean; clearCache: boolean } | null =
+		null;
+	const rebuild = (
+		opts: { reloadPage?: boolean; clearCache?: boolean } = {},
+	): Promise<void> => {
+		const nextOpts = {
+			reloadPage: Boolean(opts.reloadPage),
+			clearCache: Boolean(opts.clearCache) || Boolean(opts.reloadPage),
+		};
 		if (rebuildInFlight) {
-			pendingReloadArg = Boolean(pendingReloadArg) || reloadPage;
+			pendingRebuildOpts = {
+				reloadPage:
+					Boolean(pendingRebuildOpts?.reloadPage) || nextOpts.reloadPage,
+				clearCache:
+					Boolean(pendingRebuildOpts?.clearCache) || nextOpts.clearCache,
+			};
 			return rebuildInFlight;
 		}
 		rebuildInFlight = (async () => {
-			let nextReload: boolean | null = reloadPage;
-			while (nextReload !== null) {
-				const arg = nextReload;
-				pendingReloadArg = null;
+			let currentOpts: { reloadPage: boolean; clearCache: boolean } | null =
+				nextOpts;
+			while (currentOpts !== null && !shuttingDown) {
+				const arg = currentOpts;
+				pendingRebuildOpts = null;
 				await runRebuild(arg);
-				nextReload = pendingReloadArg;
+				currentOpts = pendingRebuildOpts;
 			}
 		})().finally(() => {
 			rebuildInFlight = null;
@@ -372,16 +433,25 @@ export async function runDev(args: string[]) {
 
 	let timeout: NodeJS.Timeout;
 	let debouncedReloadPage = false;
+	let debouncedClearCache = false;
 	const watchRoot = fs.realpathSync(contentBase);
 	const watchOutput = path.join(watchRoot, "out");
-	const scheduleRebuild = (filename: string, shouldReload: boolean) => {
+	const scheduleRebuild = (
+		filename: string,
+		shouldReload: boolean,
+		shouldClearCache: boolean,
+	) => {
 		debouncedReloadPage = debouncedReloadPage || shouldReload;
+		debouncedClearCache =
+			debouncedClearCache || shouldClearCache || shouldReload;
 		clearTimeout(timeout);
 		timeout = setTimeout(() => {
 			const fullReload = debouncedReloadPage;
+			const clearCache = debouncedClearCache;
 			debouncedReloadPage = false;
+			debouncedClearCache = false;
 			logger.watch(`File changed: ${filename}`);
-			void rebuild(fullReload);
+			void rebuild({ reloadPage: fullReload, clearCache });
 		}, 200);
 	};
 
@@ -428,7 +498,9 @@ export async function runDev(args: string[]) {
 				const w = fs.watch(dir, { recursive: true }, (_eventType, filename) => {
 					if (!filename || !isExtAssetFile(filename)) return;
 					if (shouldIgnoreWatchedPath(dir, path.resolve(dir, filename))) return;
-					scheduleRebuild(filename, /\.(?:[cm]?[jt]sx?|json)$/.test(filename));
+					const shouldReload = /\.(?:[cm]?[jt]sx?|json)$/.test(filename);
+					const shouldClearCache = !/\.(?:md|mdx)$/i.test(filename);
+					scheduleRebuild(filename, shouldReload, shouldClearCache);
 				});
 				extraWatchers.set(dir, w);
 			} catch {
@@ -467,7 +539,8 @@ export async function runDev(args: string[]) {
 				relativeToRoot === "mrmd.config.json" ||
 				relativeToRoot === "package.json" ||
 				/\.(?:[cm]?[jt]sx?)$/.test(relativeToRoot);
-			scheduleRebuild(filename, shouldReload);
+			const shouldClearCache = !/\.(?:md|mdx)$/i.test(relativeToRoot);
+			scheduleRebuild(filename, shouldReload, shouldClearCache);
 		},
 	);
 	logger.watch(
@@ -484,9 +557,17 @@ export async function runDev(args: string[]) {
 	let port = basePort;
 	const maxPort = basePort + 10;
 
+	const isLoopbackHost = isLoopbackAddress(devHostname);
+
 	const fetchHandler = async (req: Request, srv: BunServer) => {
 		const start = Date.now();
 		const clientIp = srv.requestIP(req)?.address || "::1";
+		if (
+			isLoopbackHost &&
+			!isAllowedLoopbackHostHeader(req.headers.get("host"))
+		) {
+			return new Response("Forbidden", { status: 403 });
+		}
 		const url = new URL(req.url);
 		const method = req.method;
 		let decodedPath: string;
@@ -509,7 +590,19 @@ export async function runDev(args: string[]) {
 				decodedPath === route.prefix ||
 				decodedPath.startsWith(`${route.prefix}/`),
 		);
-		const isUpgrade = matchedExtRoute ? false : srv.upgrade(req);
+		let isUpgrade = false;
+		if (!matchedExtRoute) {
+			const isWsRequest =
+				req.headers.get("upgrade")?.toLowerCase() === "websocket";
+			if (
+				isWsRequest &&
+				isLoopbackHost &&
+				!isAllowedLoopbackOriginHeader(req.headers.get("origin"))
+			) {
+				return new Response("Forbidden", { status: 403 });
+			}
+			isUpgrade = srv.upgrade(req);
+		}
 
 		const handle = async () => {
 			if (isUpgrade) return null;
@@ -537,6 +630,14 @@ export async function runDev(args: string[]) {
 					status: 302,
 					headers: { Location: `/${singleFileSlug}.html` },
 				});
+			}
+
+			const pathSegments = decodedPath.split("/").filter(Boolean);
+			if (
+				pathSegments.some((seg) => seg.startsWith(".")) ||
+				(pathSegments.length === 1 && pathSegments[0] === "dev.log")
+			) {
+				return new Response("Not found", { status: 404 });
 			}
 
 			let outFilePath = path.resolve(outDir, `.${decodedPath}`);
@@ -591,19 +692,26 @@ export async function runDev(args: string[]) {
 									close.type = "button";
 									close.textContent = "Dismiss (Esc)";
 									close.style.cssText = "background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.28);border-radius:6px;padding:4px 10px;cursor:pointer;font:inherit;font-size:12px;";
-									close.onclick = () => overlay.remove();
+									const onEsc = (ev) => {
+										if (!overlay.isConnected) {
+											document.removeEventListener("keydown", onEsc);
+											return;
+										}
+										if (ev.key === "Escape") {
+											dismiss();
+										}
+									};
+									const dismiss = () => {
+										overlay.remove();
+										document.removeEventListener("keydown", onEsc);
+									};
+									close.onclick = dismiss;
 									bar.append(title, close);
 									const pre = document.createElement("pre");
 									pre.className = "bk-dev-error-body";
 									pre.style.cssText = "margin:0;white-space:pre-wrap;line-height:1.5;";
 									overlay.append(bar, pre);
 									document.body.appendChild(overlay);
-									const onEsc = (ev) => {
-										if (ev.key === "Escape") {
-											overlay.remove();
-											document.removeEventListener("keydown", onEsc);
-										}
-									};
 									document.addEventListener("keydown", onEsc);
 								}
 								const body = overlay.querySelector(".bk-dev-error-body");
@@ -675,14 +783,17 @@ export async function runDev(args: string[]) {
 						},
 					});
 				}
+				const staticHeaders: Record<string, string> = {
+					"Cache-Control": url.searchParams.has("v")
+						? "public, max-age=31536000, immutable"
+						: "no-cache",
+					"X-Content-Type-Options": "nosniff",
+				};
+				if (SANDBOXED_ASSET_REGEX.test(outFilePath)) {
+					staticHeaders["Content-Security-Policy"] = "sandbox";
+				}
 				return new Response(Bun.file(outFilePath), {
-					headers: {
-						"Access-Control-Allow-Origin": "*",
-						"Cache-Control": url.searchParams.has("v")
-							? "public, max-age=31536000, immutable"
-							: "no-cache",
-						"X-Content-Type-Options": "nosniff",
-					},
+					headers: staticHeaders,
 				});
 			}
 
@@ -754,16 +865,11 @@ export async function runDev(args: string[]) {
 		!isDirectory && singleFileSlug ? `/${singleFileSlug}.html` : "";
 	const getLocalUrl = () =>
 		`http://localhost:${server?.port ?? port}${getUrlSuffix()}`;
-	const isLoopbackHost =
-		devHostname === "127.0.0.1" ||
-		devHostname === "::1" ||
-		devHostname === "localhost";
 	const getNetworkUrl = () =>
 		!isLoopbackHost && networkHost
 			? `http://${networkHost}:${server?.port ?? port}${getUrlSuffix()}`
 			: null;
 
-	let shuttingDown = false;
 	const shutdown = () => {
 		if (shuttingDown) return; // Ignore any extra Ctrl+C or duplicate signals
 		shuttingDown = true;
@@ -803,14 +909,19 @@ export async function runDev(args: string[]) {
 		clearTimeout(timeout);
 		const exitTimer = setTimeout(() => process.exit(0), 3000);
 		exitTimer.unref();
-		void runExtCleanups().finally(() => {
-			clearTimeout(exitTimer);
-			if (logStream) {
-				logStream.end(() => process.exit(0));
-			} else {
-				process.exit(0);
-			}
-		});
+		const waitRebuild = rebuildInFlight
+			? rebuildInFlight.catch(() => {})
+			: Promise.resolve();
+		void waitRebuild
+			.then(() => runExtCleanups())
+			.finally(() => {
+				clearTimeout(exitTimer);
+				if (logStream) {
+					logStream.end(() => process.exit(0));
+				} else {
+					process.exit(0);
+				}
+			});
 	};
 
 	process.on("SIGINT", shutdown);

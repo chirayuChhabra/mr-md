@@ -10,9 +10,6 @@ import type {
 export type {
 	ClientExtensionActionContext,
 	ClientExtensionLifecycle,
-	IslandHydrateStrategy,
-	MrMarkdownClientApi,
-	MrMarkdownHistoryApi,
 	MrmdBlockState,
 	MrmdClientSdk,
 	MrmdCommandOptions,
@@ -37,6 +34,16 @@ type PendingExtensionWindow = Window & {
 	}>;
 };
 
+function resolveBlockId(idOrElement: string | HTMLElement): string {
+	if (typeof idOrElement === "string") return idOrElement;
+	return (
+		idOrElement.getAttribute("data-mrmd-block-id") ||
+		idOrElement.id ||
+		idOrElement.getAttribute("data-mrmd-island") ||
+		"block"
+	);
+}
+
 function createFallbackSdk(): MrmdClientSdk {
 	const memory = new Map<string, string>();
 	let storage: MrmdStateStorage = {
@@ -55,7 +62,7 @@ function createFallbackSdk(): MrmdClientSdk {
 	const notifyState = (key: string, value: unknown) => {
 		const set = stateListeners.get(key);
 		if (!set) return;
-		for (const fn of set) fn(value);
+		for (const fn of Array.from(set)) fn(value);
 	};
 
 	const makeStateHandle = <T = Record<string, unknown>>(
@@ -128,6 +135,7 @@ function createFallbackSdk(): MrmdClientSdk {
 		mountExtensions: noop,
 		unmountExtensions: noop,
 		setActivityActive: () => false,
+		navigate: async () => false,
 		get page() {
 			return page;
 		},
@@ -146,8 +154,10 @@ function createFallbackSdk(): MrmdClientSdk {
 			toast: noop,
 		},
 		state: {
-			block: <T = Record<string, unknown>>(id: string) =>
-				makeStateHandle<T>(`mrmd:state:${JSON.stringify(["", id])}`),
+			block: <T = Record<string, unknown>>(idOrElement: string | HTMLElement) =>
+				makeStateHandle<T>(
+					`mrmd:state:${JSON.stringify(["", resolveBlockId(idOrElement)])}`,
+				),
 			course: <T = Record<string, unknown>>(key: string) =>
 				makeStateHandle<T>(`mrmd:course:${JSON.stringify(key)}`),
 			setStorage: (adapter) => {

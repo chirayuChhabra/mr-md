@@ -1,6 +1,12 @@
 import type { Marked, MarkedExtension } from "marked";
 import type { NavItem } from "../renderer/utils.js";
-import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
+import type {
+	Block,
+	BuildOptions,
+	Chapter,
+	ExtensionBlock,
+	Lesson,
+} from "../types.js";
 
 export const MRMD_EXTENSION_API_VERSION = 1 as const;
 
@@ -46,18 +52,22 @@ export interface ExtensionSecurityPolicy {
 	mode?: ExtensionSecurityMode;
 	/** Explicit per-extension capability allow-list keyed by extension name. */
 	allow?: Record<string, ExtensionPermission[]>;
-	/** Global override for raw HTML output. Set false to force DOMPurify sanitization across non-builtin extensions. */
+	/** Global override for raw HTML output. Set false to force DOMPurify sanitization and block raw layout/html overrides. */
 	allowRawHtml?: boolean;
 }
 
 /**
- * Minimal schema interface compatible with Zod (v3/v4) and Standard Schema v1.
- * Keeps `mr-md/kit` free of runtime validation dependencies.
+ * Minimal schema interface compatible with Zod (v3/v4) and Standard Schema v1
+ * (Valibot, ArkType, Zod Mini). Keeps `mr-md/kit` free of runtime validation deps.
  */
 export interface SchemaIssue {
 	path?: ReadonlyArray<PropertyKey | { key: PropertyKey }>;
 	message: string;
 }
+
+export type StandardSchemaResult<TOutput> =
+	| { readonly value: TOutput; readonly issues?: undefined }
+	| { readonly issues: ReadonlyArray<SchemaIssue> };
 
 export type SchemaLike<TOutput = unknown> =
 	| {
@@ -72,15 +82,15 @@ export type SchemaLike<TOutput = unknown> =
 				readonly validate: (
 					input: unknown,
 				) =>
-					| { readonly value: TOutput; readonly issues?: undefined }
-					| { readonly issues: ReadonlyArray<SchemaIssue> };
+					| StandardSchemaResult<TOutput>
+					| Promise<StandardSchemaResult<TOutput>>;
 			};
 	  };
 
-export type InferSchema<TSchema> =
-	TSchema extends SchemaLike<infer TOutput>
-		? TOutput
-		: Record<string, string | undefined>;
+export type InferSchema<
+	TSchema,
+	TFallback = Record<string, string | undefined>,
+> = TSchema extends SchemaLike<infer TOutput> ? TOutput : TFallback;
 
 export interface SourceLocation {
 	file?: string;
@@ -141,8 +151,11 @@ export interface ExtensionAsset {
 	islandFor?: string;
 }
 
-export interface ExtensionBlockRenderContext<TProps = Record<string, unknown>> {
-	block: Block;
+export interface ExtensionBlockRenderContext<
+	TProps = Record<string, string | undefined>,
+	TBlock extends Block = ExtensionBlock,
+> {
+	block: TBlock;
 	/** Validated/coerced props when a `props` schema is declared, or raw block props. */
 	props: TProps;
 	/** Validated extension settings from `mrmd.config.json`. */
@@ -157,7 +170,7 @@ export interface ExtensionBlockRenderContext<TProps = Record<string, unknown>> {
 	/** Render nested Markdown string into sanitized HTML using mr-md's pipeline. */
 	renderMarkdown: (markdown: string) => string;
 	/** Render inline Markdown (bold, code, links, KaTeX) without block wrappers or heading TOC entries. */
-	renderInlineMarkdown?: (markdown: string) => string;
+	renderInlineMarkdown: (markdown: string) => string;
 	/** Emit a hashed asset into the build output (inlined as data URI in standalone builds). */
 	emitAsset: (name: string, content: string | Uint8Array) => string;
 	/** Content-hashed build cache for expensive compile-time computations. */
@@ -167,9 +180,10 @@ export interface ExtensionBlockRenderContext<TProps = Record<string, unknown>> {
 }
 
 export interface ExtensionBlockRenderResult {
+	/** Desktop/primary HTML output for this block. */
 	html: string;
 	navItems?: NavItem[];
-	/** Extra head markup (e.g. inline styles or meta tags) needed by this block. */
+	/** Extra head markup needed by this block. */
 	head?: string;
 	/** Optional mobile-optimized HTML view used by phone-app builds. */
 	phone?: string;
@@ -179,35 +193,34 @@ export interface ExtensionBlockRenderResult {
 	clientProps?: Record<string, unknown>;
 }
 
-export interface ExtensionBlockMultiTargetResult {
-	web: string;
-	phone?: string;
-	text?: string;
-	navItems?: NavItem[];
-	head?: string;
-	/** Optional JSON-serializable props override passed to browser `mount(el, props)` instead of `ctx.props`. */
-	clientProps?: Record<string, unknown>;
-}
+export type ExtensionBlockRenderOutput = string | ExtensionBlockRenderResult;
 
-export type ExtensionBlockRenderOutput =
-	| string
-	| ExtensionBlockRenderResult
-	| ExtensionBlockMultiTargetResult;
+export type ExtensionBlockRenderFn<
+	TBlock extends Block = ExtensionBlock,
+	TProps = Record<string, string | undefined>,
+> = (
+	block: TBlock,
+	ctx: ExtensionBlockRenderContext<TProps, TBlock>,
+) => ExtensionBlockRenderOutput | Promise<ExtensionBlockRenderOutput>;
 
 export interface ExtensionBlockHandler<
-	TBlock extends Block = Block,
-	TProps = Record<string, unknown>,
+	TBlock extends Block = ExtensionBlock,
+	TProps = Record<string, string | undefined>,
 > {
 	/** Optional Zod or Standard Schema used to validate and coerce block props before render. */
 	props?: SchemaLike<TProps>;
 	/** Optional lazy island hydration config for client-side interactivity. */
 	island?: ExtensionBlockIsland;
 	/** Render this block to HTML (sync or async) and optional phone/text/nav/head targets. */
-	render(
-		block: TBlock,
-		ctx: ExtensionBlockRenderContext<TProps>,
-	): ExtensionBlockRenderOutput | Promise<ExtensionBlockRenderOutput>;
+	render: ExtensionBlockRenderFn<TBlock, TProps>;
 }
+
+export type ExtensionBlockEntry<
+	TBlock extends Block = ExtensionBlock,
+	TProps = Record<string, string | undefined>,
+> =
+	| ExtensionBlockHandler<TBlock, TProps>
+	| ExtensionBlockRenderFn<TBlock, TProps>;
 
 export interface ExtensionSlotContext {
 	lesson?: Lesson;
@@ -289,7 +302,7 @@ export interface ExtensionMarkdownContext {
 	 */
 	trustHtml: (html: string) => string;
 	/** Render inline Markdown (bold, code, links, KaTeX) without block wrappers or heading TOC entries. */
-	renderInlineMarkdown?: (markdown: string) => string;
+	renderInlineMarkdown: (markdown: string) => string;
 }
 
 export interface MrmdExtension<TSettings = Record<string, unknown>> {
@@ -324,9 +337,9 @@ export interface MrmdExtension<TSettings = Record<string, unknown>> {
 		ctx: ExtensionMarkdownContext,
 	): MarkedExtension | MarkedExtension[] | undefined;
 
-	/** Block renderers keyed by block type (e.g. "marimo", "callout", "graph"). */
+	/** Block renderers keyed by block type (handler object or function shorthand). */
 	// biome-ignore lint/suspicious/noExplicitAny: block handlers accept narrowed block/prop types per key
-	blocks?: Record<string, ExtensionBlockHandler<any, any>>;
+	blocks?: Record<string, ExtensionBlockEntry<any, any>>;
 
 	/** Transform a parsed lesson AST before rendering. */
 	transformLesson?(
@@ -411,15 +424,6 @@ export interface ClientExtensionLifecycle {
 	) => boolean;
 }
 
-export interface MrMarkdownHistoryApi {
-	openTransient: (view: {
-		kind: string;
-		close: (reason: "back" | "navigation") => void;
-	}) => void;
-	dismissTransient: (kind: string) => void;
-	forgetTransient: (kind: string) => void;
-}
-
 export interface MrmdPageInfo {
 	kind: "lesson" | "chapter";
 	title: string;
@@ -449,6 +453,8 @@ export interface MrmdEventMap {
 export interface MrmdPanelOptions {
 	id?: string;
 	title: string;
+	/** Optional activityBar item id to keep synced even when opened from commands or async hooks. */
+	activityId?: string;
 	/** Mount panel contents into the provided container; optionally return a cleanup callback. */
 	mount: (container: HTMLElement) => undefined | (() => void);
 	onClose?: () => void;
@@ -504,8 +510,10 @@ export interface MrmdBlockState<T = Record<string, unknown>> {
 }
 
 export interface MrmdStateApi {
-	/** Get a persisted state handle scoped to the current lesson and block ID. */
-	block: <T = Record<string, unknown>>(id: string) => MrmdBlockState<T>;
+	/** Get a persisted state handle scoped to the current lesson and block ID (or island element). */
+	block: <T = Record<string, unknown>>(
+		idOrElement: string | HTMLElement,
+	) => MrmdBlockState<T>;
 	/** Get a persisted state handle shared across all lessons in the course. */
 	course: <T = Record<string, unknown>>(key: string) => MrmdBlockState<T>;
 	/** Swap the underlying storage backend (defaults to localStorage with memory fallback). */
@@ -523,7 +531,7 @@ export interface MrmdServicesApi {
 	when: <T>(key: string, listener: (value: T) => void) => () => void;
 }
 
-export interface MrMarkdownClientApi {
+export interface MrmdClientSdk {
 	registerExtension: (
 		name: string,
 		lifecycle: ClientExtensionLifecycle,
@@ -535,6 +543,8 @@ export interface MrMarkdownClientApi {
 		id: string,
 		active: boolean,
 	) => boolean;
+	/** Navigate through mr-md's SPA router without losing client state. */
+	navigate: (url: string, options?: { replace?: boolean }) => Promise<boolean>;
 	readonly page: MrmdPageInfo;
 	on: <K extends keyof MrmdEventMap>(
 		event: K,
@@ -543,13 +553,10 @@ export interface MrMarkdownClientApi {
 	readonly ui: MrmdUiApi;
 	readonly state: MrmdStateApi;
 	readonly services: MrmdServicesApi;
-	history?: MrMarkdownHistoryApi;
 }
-
-export type MrmdClientSdk = MrMarkdownClientApi;
 
 declare global {
 	interface Window {
-		MrMarkdown?: MrMarkdownClientApi;
+		MrMarkdown?: MrmdClientSdk;
 	}
 }

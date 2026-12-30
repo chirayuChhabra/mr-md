@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import puppeteer, { type Browser } from "puppeteer";
-import { buildProjectAsync } from "../src/compiler.js";
+import { buildFileAsync, buildProjectAsync } from "../src/compiler.js";
 
 describe("mr-md/kit/client browser SDK & lazy islands", () => {
 	let browser: Browser;
@@ -41,6 +41,7 @@ describe("mr-md/kit/client browser SDK & lazy islands", () => {
 						render() {
 							return {
 								html: '<button type="button" class="split-trigger">Split island</button>',
+								phone: '<div class="split-phone-view">Phone Split View</div>',
 							};
 						},
 					},
@@ -99,6 +100,11 @@ describe("mr-md/kit/client browser SDK & lazy islands", () => {
 		writeFileSync(
 			path.join(tmpDir, "01-sdk.md"),
 			'# SDK Lesson\n\n<eager-box label="Alpha" />\n\n<lazy-box count="7" />\n\n<split-island mode="3d" />\n',
+			"utf8",
+		);
+		writeFileSync(
+			path.join(tmpDir, "02-next.md"),
+			"# Second Lesson\n\nNavigated via SDK.\n",
 			"utf8",
 		);
 
@@ -314,6 +320,135 @@ describe("mr-md/kit/client browser SDK & lazy islands", () => {
 		expect(sdkChecks.toastText).toBe("Saved!");
 		expect(sdkChecks.courseRead).toEqual({ streak: 4 });
 
+		// 4. Test state.block(el), panel-to-panel replacement focus/history, and mrmd.navigate()
+		const navAndStateCheck = await page.evaluate(async () => {
+			const mrmd = window.MrMarkdown!;
+			const eagerEl = document.querySelector<HTMLElement>(".eager-target")!;
+			const elState = mrmd.state.block<{ v: number }>(eagerEl);
+			elState.set({ v: 99 });
+			const keyBeforeNav = elState.key;
+
+			// Panel A -> Panel B replacement should not stack duplicate history entries
+			const beforeLen = history.length;
+			const pA = mrmd.ui.panel({
+				id: "panel-a",
+				title: "Panel A",
+				mount(c) { c.innerHTML = "<p>A</p>"; },
+			});
+			const pB = mrmd.ui.panel({
+				id: "panel-b",
+				title: "Panel B",
+				mount(c) { c.innerHTML = "<p>B</p>"; },
+			});
+			pA.open();
+			pB.open();
+			const aOpenAfterSwitch = pA.isOpen();
+			const bOpenAfterSwitch = pB.isOpen();
+			pB.close();
+			await new Promise((r) => setTimeout(r, 80));
+			const lenDelta = history.length - beforeLen;
+			pA.destroy();
+			pB.destroy();
+
+			const navOk = await mrmd.navigate("02-next.html");
+			const afterSlug = mrmd.page.slug;
+			const keyAfterNav = elState.key;
+			const valAfterNav = elState.get();
+
+			return {
+				aOpenAfterSwitch,
+				bOpenAfterSwitch,
+				lenDelta,
+				navOk,
+				afterSlug,
+				keyBeforeNav,
+				keyAfterNav,
+				valAfterNav,
+			};
+		});
+
+		expect(navAndStateCheck.aOpenAfterSwitch).toBe(false);
+		expect(navAndStateCheck.bOpenAfterSwitch).toBe(true);
+		expect(navAndStateCheck.lenDelta).toBeLessThanOrEqual(1);
+		expect(navAndStateCheck.navOk).toBe(true);
+		expect(navAndStateCheck.afterSlug).toBe("02-next");
+		expect(navAndStateCheck.keyAfterNav).toBe(navAndStateCheck.keyBeforeNav);
+		expect(navAndStateCheck.valAfterNav).toEqual({ v: 99 });
+
 		await page.close();
+	});
+
+	test("applies <template data-mrmd-phone-view> on initial phone viewport load", async () => {
+		const page = await browser.newPage();
+		await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+		await page.goto(`${baseUrl}/01-sdk.html`, { waitUntil: "networkidle0" });
+		const phoneCheck = await page.evaluate(() => ({
+			hasPhoneApp: document.documentElement.hasAttribute("data-phone-app"),
+			phoneViewText: document.querySelector(".split-phone-view")?.textContent,
+			hasDesktopSplitTrigger: Boolean(document.querySelector(".split-trigger")),
+		}));
+		expect(phoneCheck.hasPhoneApp).toBe(true);
+		expect(phoneCheck.phoneViewText).toBe("Phone Split View");
+		expect(phoneCheck.hasDesktopSplitTrigger).toBe(false);
+		await page.close();
+	});
+
+	test("hydrates standalone single-file island.entry via __registerIsland without top-level export syntax errors", async () => {
+		const standaloneDir = mkdtempSync(path.join(tmpdir(), "mrmd-standalone-island-"));
+		try {
+			writeFileSync(
+				path.join(standaloneDir, "ext.mjs"),
+				`export default {
+					name: "solo-ext",
+					blocks: {
+						solo: {
+							island: { entry: "./solo.js", hydrate: "load" },
+							render: () => '<div class="solo-box">waiting</div>',
+						},
+					},
+				};`,
+				"utf8",
+			);
+			writeFileSync(
+				path.join(standaloneDir, "solo.js"),
+				`export default function mount(el, props) {
+					el.textContent = "mounted:" + (props.msg || "");
+					el.dataset.soloOk = "true";
+				}`,
+				"utf8",
+			);
+			writeFileSync(
+				path.join(standaloneDir, "mrmd.config.json"),
+				JSON.stringify({ extensions: ["./ext.mjs"] }),
+				"utf8",
+			);
+			const mdPath = path.join(standaloneDir, "01-solo.md");
+			writeFileSync(mdPath, '# Solo\n\n<solo msg="works" />\n', "utf8");
+			await buildFileAsync(mdPath, {
+				outDir: path.join(standaloneDir, "out"),
+				standalone: true,
+			});
+			const html = readFileSync(
+				path.join(standaloneDir, "out", "01-solo.html"),
+				"utf8",
+			);
+			const page = await browser.newPage();
+			const errors: string[] = [];
+			page.on("pageerror", (e) => errors.push(e.message));
+			await page.setContent(html, { waitUntil: "domcontentloaded" });
+			await page.waitForFunction(
+				() =>
+					document.querySelector(".solo-box")?.getAttribute("data-solo-ok") ===
+					"true",
+			);
+			const text = await page.evaluate(
+				() => document.querySelector(".solo-box")?.textContent,
+			);
+			expect(errors).toEqual([]);
+			expect(text).toBe("mounted:works");
+			await page.close();
+		} finally {
+			rmSync(standaloneDir, { recursive: true, force: true });
+		}
 	});
 });

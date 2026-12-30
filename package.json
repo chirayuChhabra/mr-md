@@ -48,9 +48,10 @@
     "dist"
   ],
   "scripts": {
-    "build": "bun run build:packages && bun build.ts",
+    "build:core": "bun build.ts",
+    "build": "bun run build:core && bun run build:packages",
     "build:packages": "bun run --cwd packages/code-runner build && bun run --cwd packages/marimo build && bun run --cwd packages/quiz build && bun run --cwd packages/simulations build",
-    "prepublishOnly": "bun run build",
+    "prepublishOnly": "bun run build:core && bun run api:check",
     "dev:docs": "bun scripts/copy-doc-assets.ts && bun dist/cli.js dev mr-markdown-documentation",
     "build:docs": "bun scripts/copy-doc-assets.ts && bun dist/cli.js build mr-markdown-documentation",
     "typecheck": "bunx tsc --noEmit && bun run --cwd packages/code-runner typecheck && bun run --cwd packages/marimo typecheck && bun run --cwd packages/quiz typecheck && bun run --cwd packages/simulations typecheck",

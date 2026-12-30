@@ -111,6 +111,12 @@ export function addExtensionToConfig(
 }
 
 export async function runAdd(args: string[]): Promise<void> {
+	if (args.includes("--help") || args.includes("-h")) {
+		console.log(
+			"Usage: mr-md add <extension-package-or-path> [directory]\n\nAdd an extension to mrmd.config.json.",
+		);
+		process.exit(0);
+	}
 	const positional = args.filter((a) => !a.startsWith("-"));
 	const specifier = positional[0];
 	const targetDir = positional[1]

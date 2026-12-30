@@ -78,7 +78,7 @@ export function scaffoldExtension(
 					test: "bun test",
 				},
 				peerDependencies: {
-					"mr-md": "^4.0.0",
+					"mr-md": ">=4.0.0-alpha.0",
 				},
 			},
 			null,
@@ -96,8 +96,8 @@ export default defineExtension({
 				const title = ctx.props.title ?? ${blockLit};
 				const body = ctx.renderMarkdown(block.body);
 				return {
-					web: \`<section class="bk-ext-\${escAttr(${blockLit})}" data-title="\${escAttr(title)}"><h3>\${escHtml(title)}</h3>\${body}</section>\`,
-					phone: \`<section class="bk-ext-\${escAttr(${blockLit})}-phone"><h3>\${escHtml(title)}</h3>\${body}</section>\`,
+					html: \`<section class="mrmd-ext-\${escAttr(${blockLit})}" data-title="\${escAttr(title)}"><h3>\${escHtml(title)}</h3>\${body}</section>\`,
+					phone: \`<section class="mrmd-ext-\${escAttr(${blockLit})}-phone"><h3>\${escHtml(title)}</h3>\${body}</section>\`,
 					text: title,
 				};
 			},
@@ -130,9 +130,9 @@ describe(${pkgLit}, () => {
 			${JSON.stringify(`# Demo\n\n:::${blockName} title="Hello"\nInside body.\n:::\n`)},
 			{ extensions: [extension] },
 		);
-		expect(result.html).toContain(\`data-mrmd-island=\${${JSON.stringify(`"${blockName}"`)}}\`);
+		expect(result.html).toContain(${JSON.stringify(`data-mrmd-island="${blockName}"`)});
 		expect(result.html).toContain("data-mrmd-props=");
-		expect(result.phone).toContain(${JSON.stringify(`bk-ext-${blockName}-phone`)});
+		expect(result.phone).toContain(${JSON.stringify(`mrmd-ext-${blockName}-phone`)});
 		expect(result.text).toContain("Hello");
 		expect(result.diagnostics).toEqual([]);
 	});
@@ -175,6 +175,12 @@ function isMrmdResolvableFrom(dir: string): boolean {
 }
 
 export async function runExt(args: string[]): Promise<void> {
+	if (args.includes("--help") || args.includes("-h")) {
+		console.log(
+			"Usage: mr-md ext create <name> [parent-directory]\n\nScaffold a new mr-md extension with TypeScript, island mount, test suite, and playground.",
+		);
+		process.exit(0);
+	}
 	const subcommand = args[0];
 	if (subcommand !== "create") {
 		logger.error("Usage: mr-md ext create <name> [parent-directory]");

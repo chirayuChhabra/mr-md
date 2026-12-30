@@ -45,15 +45,16 @@ async function buildFile(filePath: string) {
 }
 
 export async function runBuild(args: string[]) {
+	if (args.includes("--help") || args.includes("-h")) {
+		console.log(
+			"Usage: mr-md build [file-or-directory]\n\nBuild a Markdown course directory (defaults to '.') or a single .md file.",
+		);
+		process.exit(0);
+	}
 	const { initHighlighter } = require("../renderer/markdown/index.js");
 	await initHighlighter();
 	process.env.NODE_ENV = "production";
-	const target = args[0];
-
-	if (!target) {
-		logger.error("Usage: mr-md build <file-or-directory>");
-		process.exit(1);
-	}
+	const target = args.find((a) => !a.startsWith("-")) ?? ".";
 
 	const targetPath = path.resolve(getOriginalCwd(), target);
 

@@ -8,6 +8,7 @@ import {
 } from "./types.js";
 
 export type { MarkedExtension } from "marked";
+export type { NavItem } from "../renderer/utils.js";
 export type {
 	Block,
 	BuildOptions,
@@ -18,16 +19,13 @@ export type {
 	LessonMeta,
 } from "../types.js";
 export {
-	type ClientExtensionActionContext,
-	type ClientExtensionLifecycle,
 	type Diagnostic,
-	EXTENSION_PERMISSIONS,
 	type ExtensionActivityItem,
-	type ExtensionAsset,
+	type ExtensionBlockEntry,
 	type ExtensionBlockHandler,
 	type ExtensionBlockIsland,
-	type ExtensionBlockMultiTargetResult,
 	type ExtensionBlockRenderContext,
+	type ExtensionBlockRenderFn,
 	type ExtensionBlockRenderOutput,
 	type ExtensionBlockRenderResult,
 	type ExtensionBuildContext,
@@ -39,8 +37,6 @@ export {
 	type ExtensionMarkdownContext,
 	type ExtensionParseContext,
 	type ExtensionPermission,
-	type ExtensionSecurityMode,
-	type ExtensionSecurityPolicy,
 	type ExtensionSetupContext,
 	type ExtensionSlotContext,
 	type ExtensionSlotName,
@@ -48,26 +44,11 @@ export {
 	type InferSchema,
 	type IslandHydrateStrategy,
 	MRMD_EXTENSION_API_VERSION,
-	type MrMarkdownClientApi,
-	type MrMarkdownHistoryApi,
-	type MrmdBlockState,
-	type MrmdClientSdk,
-	type MrmdCommandOptions,
-	type MrmdEventMap,
 	type MrmdExtension,
-	type MrmdPageInfo,
-	type MrmdPanelHandle,
-	type MrmdPanelOptions,
-	type MrmdServicesApi,
-	type MrmdStateApi,
-	type MrmdStateStorage,
-	type MrmdThemeEvent,
-	type MrmdToastOptions,
-	type MrmdUiApi,
-	PRIVILEGED_EXTENSION_PERMISSIONS,
 	type SchemaIssue,
 	type SchemaLike,
 	type SourceLocation,
+	type StandardSchemaResult,
 } from "./types.js";
 
 /**
@@ -93,14 +74,17 @@ export function escAttr(value: unknown): string {
 export function defineExtension<
 	TSchema extends SchemaLike | undefined = undefined,
 >(
-	extension: Omit<MrmdExtension<InferSchema<TSchema>>, "settings"> & {
+	extension: Omit<
+		MrmdExtension<InferSchema<TSchema, Record<string, unknown>>>,
+		"settings"
+	> & {
 		readonly settings?: TSchema;
 	},
-): MrmdExtension<InferSchema<TSchema>> {
+): MrmdExtension<InferSchema<TSchema, Record<string, unknown>>> {
 	return {
 		apiVersion: MRMD_EXTENSION_API_VERSION,
 		...extension,
-	} as MrmdExtension<InferSchema<TSchema>>;
+	} as MrmdExtension<InferSchema<TSchema, Record<string, unknown>>>;
 }
 
 /**
@@ -108,15 +92,24 @@ export function defineExtension<
  * Defaults to `ExtensionBlock` so `block.body` and `block.props` are directly accessible.
  */
 export function defineBlock<
-	TBlock extends Block = ExtensionBlock,
 	TSchema extends SchemaLike | undefined = undefined,
+	TBlock extends Block = ExtensionBlock,
 >(
 	handler: Omit<
-		ExtensionBlockHandler<TBlock, InferSchema<TSchema>>,
+		ExtensionBlockHandler<
+			TBlock,
+			InferSchema<TSchema, Record<string, string | undefined>>
+		>,
 		"props"
 	> & {
 		readonly props?: TSchema;
 	},
-): ExtensionBlockHandler<TBlock, InferSchema<TSchema>> {
-	return handler as ExtensionBlockHandler<TBlock, InferSchema<TSchema>>;
+): ExtensionBlockHandler<
+	TBlock,
+	InferSchema<TSchema, Record<string, string | undefined>>
+> {
+	return handler as ExtensionBlockHandler<
+		TBlock,
+		InferSchema<TSchema, Record<string, string | undefined>>
+	>;
 }

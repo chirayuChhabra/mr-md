@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { emitExtensionAssets } from "../extensions/assets.js";
 import {
@@ -15,6 +17,8 @@ import { preloadLanguagesFromMarkdown } from "../renderer/markdown/index.js";
 import { phoneRouteFromHtml } from "../renderer/phone-app.js";
 import { defaultExtensions } from "../stdlib/index.js";
 import type { BuildOptions, Lesson } from "../types.js";
+
+export type { ExtensionConfigEntry } from "../extensions/loader.js";
 
 export interface RenderLessonTestOptions {
 	/** Extensions to load for this test render. */
@@ -59,10 +63,12 @@ export async function renderLesson(
 ): Promise<RenderLessonTestResult> {
 	const projectRoot = path.resolve(options.projectRoot ?? process.cwd());
 	const filePath = options.filePath ?? "lesson.md";
+	const standalone = options.standalone ?? false;
 	const registry = await loadExtensionRegistry({
 		projectRoot,
 		builtins: defaultExtensions,
 		extra: options.extensions ?? [],
+		silent: true,
 		config: options.security
 			? { extensionSecurity: options.security }
 			: undefined,
@@ -71,16 +77,32 @@ export async function renderLesson(
 	const hasDiskBackedExt = registry
 		.getLoaded()
 		.some((loaded) => !loaded.builtin && Boolean(loaded.baseDir));
-	const extensionAssets = hasDiskBackedExt
-		? await emitExtensionAssets(registry, projectRoot, { standalone: true })
-		: [];
+	let extensionAssets: ExtensionAsset[] = [];
+	if (hasDiskBackedExt) {
+		if (standalone) {
+			extensionAssets = await emitExtensionAssets(registry, projectRoot, {
+				standalone: true,
+			});
+		} else {
+			// Emit into an isolated temp folder so projectRoot stays untouched while
+			// islandEntryHref and non-standalone asset links resolve identically to real builds.
+			const scratchOut = mkdtempSync(path.join(tmpdir(), "mrmd-test-assets-"));
+			try {
+				extensionAssets = await emitExtensionAssets(registry, scratchOut, {
+					standalone: false,
+				});
+			} finally {
+				rmSync(scratchOut, { recursive: true, force: true });
+			}
+		}
+	}
 
 	const diagnostics: Diagnostic[] = [];
 	const buildOpts: BuildOptions = {
 		contentBase: projectRoot,
 		strict: options.strict ?? true,
 		isDev: options.isDev ?? false,
-		standalone: options.standalone ?? false,
+		standalone,
 		...options.buildOptions,
 		extensionRegistry: registry,
 		extensionAssets,
@@ -111,7 +133,6 @@ export async function renderLesson(
 	try {
 		phone = phoneRouteFromHtml(html, lesson.meta.title, false).main;
 	} catch {
-		// Custom extension layouts that omit `.bk-main`/`.bk-nav` return an empty phone view.
 		phone = "";
 	}
 

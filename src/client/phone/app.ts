@@ -4,6 +4,8 @@ import {
 	readPhoneAppData,
 } from "../../phone-app-data.js";
 import { bkIsPhone } from "../device.js";
+import { unmountClientExtensions } from "../extensions.js";
+import { registerNavigator } from "../router.js";
 import { bkWireSidebarToggle } from "../ui.js";
 import {
 	attachSheetDismissGesture,
@@ -20,6 +22,41 @@ import {
 	requiredElement,
 	type Screen,
 } from "./types.js";
+
+function applyPhoneViews(root: ParentNode): void {
+	const templates = Array.from(
+		root.querySelectorAll<HTMLTemplateElement>(
+			'template[data-mrmd-phone-view="true"]',
+		),
+	);
+	for (const template of templates) {
+		const parent = template.parentElement;
+		if (
+			!parent ||
+			parent === root ||
+			parent.classList.contains("bk-main") ||
+			parent.classList.contains("bk-content")
+		) {
+			continue;
+		}
+		const searchText = parent.getAttribute("data-mrmd-search-text");
+		const frag = document.importNode(template.content, true);
+		for (const bad of Array.from(
+			frag.querySelectorAll(
+				'script:not([type="application/json"]), iframe[srcdoc], iframe[data-bk-iframe-srcdoc], [data-bk-phone-prune="true"], template',
+			),
+		)) {
+			bad.remove();
+		}
+		if (searchText) {
+			const firstEl = frag.firstElementChild;
+			if (firstEl && !firstEl.hasAttribute("data-mrmd-search-text")) {
+				firstEl.setAttribute("data-mrmd-search-text", searchText);
+			}
+		}
+		parent.replaceWith(frag);
+	}
+}
 
 export function bkInitPhoneApp(): boolean {
 	const source = document.querySelector<HTMLMetaElement>(
@@ -115,6 +152,7 @@ export function bkInitPhoneApp(): boolean {
 		revealToolbar();
 	}
 
+	applyPhoneViews(main);
 	preparePassages(main);
 
 	function updateContents() {
@@ -266,6 +304,9 @@ export function bkInitPhoneApp(): boolean {
 			screens.set(screenKey, screen);
 		}
 		transition?.cancel();
+		if (screen.element !== old.element) {
+			unmountClientExtensions(old.element);
+		}
 		current = screenKey;
 		main.replaceChildren(screen.element);
 		updateContents();
@@ -519,6 +560,30 @@ export function bkInitPhoneApp(): boolean {
 		?.addEventListener("click", () =>
 			dispatchOverlay({ type: "open", overlay: "search" }),
 		);
+	registerNavigator(async (href, opts) => {
+		const url = new URL(href, document.baseURI);
+		const key = routeKey(url);
+		if (!key) return false;
+		if (!data) {
+			try {
+				await load();
+			} catch {
+				return false;
+			}
+		}
+		if (!data || !Object.hasOwn(data.routes, key)) return false;
+		if (key === current) {
+			dispatchRoute({ type: "section", url });
+			return true;
+		}
+		dispatchRoute({
+			type: "navigate",
+			url,
+			mode: opts?.replace ? "replace" : "push",
+		});
+		return true;
+	});
+
 	renderOverlay(entry.overlay);
 	void load()
 		.then(() => {

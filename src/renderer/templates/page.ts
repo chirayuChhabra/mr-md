@@ -10,7 +10,8 @@ export function renderNavItem(item: NavItem): string {
 			: item.kind === "simulation"
 				? "bk-nav-sim"
 				: "bk-nav-sub";
-	return `<a href="#${item.id}" class="bk-nav-item ${kindClass}" data-id="${item.id}">${escHtml(item.label)}</a>`;
+	const safeId = escAttr(item.id);
+	return `<a href="#${safeId}" class="bk-nav-item ${kindClass}" data-id="${safeId}">${escHtml(item.label)}</a>`;
 }
 
 export function renderEndNav(lesson: Lesson): string {
@@ -80,10 +81,12 @@ export function renderPage(
 					)
 					.join("")}${
 					overflowCount > 0
-						? `<span class="bk-tag bk-tag-overflow" title="${tags
-								?.slice(MAX_VISIBLE_TAGS)
-								.map((t) => `#${t}`)
-								.join(", ")}">+${overflowCount}</span>`
+						? `<span class="bk-tag bk-tag-overflow" title="${escAttr(
+								tags
+									?.slice(MAX_VISIBLE_TAGS)
+									.map((t) => `#${t}`)
+									.join(", ") ?? "",
+							)}">+${overflowCount}</span>`
 						: ""
 				}</div>`
 			: "";
@@ -109,7 +112,7 @@ export function renderPage(
     <article class="bk-content">
       <header class="bk-hero">
         ${eyebrowRowHtml}
-        <h1 style="view-transition-name: title-${escAttr(lesson.meta.slug)}">${escHtml(lesson.meta.title)}</h1>
+        <h1 style="view-transition-name: title-${escAttr(lesson.meta.slug.replace(/[^a-zA-Z0-9_-]+/g, "-"))}">${escHtml(lesson.meta.title)}</h1>
         ${lesson.meta.description ? `<p class="bk-deck">${escHtml(lesson.meta.description)}</p>` : ""}
         ${
 					authorName

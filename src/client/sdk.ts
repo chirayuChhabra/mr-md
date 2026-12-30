@@ -1,5 +1,4 @@
 import type {
-	MrMarkdownHistoryApi,
 	MrmdBlockState,
 	MrmdClientSdk,
 	MrmdCommandOptions,
@@ -19,6 +18,15 @@ import {
 	setExtensionActivityActive,
 	unmountClientExtensions,
 } from "./extensions.js";
+
+export interface InternalHistoryApi {
+	openTransient(view: {
+		kind: string;
+		close: (reason: "back" | "navigation") => void;
+	}): void;
+	dismissTransient(kind: string): void;
+	forgetTransient(kind: string): void;
+}
 
 function createDefaultStorage(): MrmdStateStorage {
 	const memory = new Map<string, string>();
@@ -43,6 +51,21 @@ function createDefaultStorage(): MrmdStateStorage {
 			} catch {}
 		},
 	};
+}
+
+function fallbackSlugFromLocation(): string {
+	try {
+		const basePath = new URL(".", document.baseURI).pathname;
+		const currentPath = location.pathname;
+		let rel = currentPath.startsWith(basePath)
+			? currentPath.slice(basePath.length)
+			: currentPath.replace(/^\/+/, "");
+		rel = rel.replace(/\.html$/i, "").replace(/\/+$/, "");
+		return rel || "index";
+	} catch {
+		const pathPart = location.pathname.split("/").pop() ?? "";
+		return pathPart.replace(/\.html$/i, "") || "index";
+	}
 }
 
 function readPageInfo(): MrmdPageInfo {
@@ -74,8 +97,7 @@ function readPageInfo(): MrmdPageInfo {
 		} catch {}
 	}
 	if (!slug) {
-		const pathPart = location.pathname.split("/").pop() ?? "";
-		slug = pathPart.replace(/\.html$/i, "") || "index";
+		slug = fallbackSlugFromLocation();
 	}
 	return {
 		kind,
@@ -89,6 +111,21 @@ function readPageInfo(): MrmdPageInfo {
 	};
 }
 
+function resolveBlockId(idOrElement: string | HTMLElement): string {
+	if (typeof idOrElement === "string") return idOrElement;
+	const explicit =
+		idOrElement.getAttribute("data-mrmd-block-id") || idOrElement.id;
+	if (explicit) return explicit;
+	const ext = idOrElement.getAttribute("data-mrmd-ext") || "block";
+	const island = idOrElement.getAttribute("data-mrmd-island") || "";
+	const selector = island
+		? `[data-mrmd-ext="${CSS.escape(ext)}"][data-mrmd-island="${CSS.escape(island)}"]`
+		: `[data-mrmd-ext="${CSS.escape(ext)}"]`;
+	const all = Array.from(document.querySelectorAll(selector));
+	const idx = all.indexOf(idOrElement);
+	return `${ext}:${island || "default"}:${Math.max(idx, 0)}`;
+}
+
 function isPhoneAppMode(): boolean {
 	return document.documentElement.hasAttribute("data-phone-app");
 }
@@ -96,11 +133,20 @@ function isPhoneAppMode(): boolean {
 const FOCUSABLE_SELECTOR =
 	'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const EDITABLE_SELECTOR =
+	'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .cm-editor';
+
 const MAX_VISIBLE_TOASTS = 5;
 
-export function createMrmdClientSdk(
-	historyApi: MrMarkdownHistoryApi,
-): MrmdClientSdk {
+export interface CreateMrmdClientSdkOptions {
+	historyApi: InternalHistoryApi;
+	navigate: (url: string, opts?: { replace?: boolean }) => Promise<boolean>;
+}
+
+export function createMrmdClientSdk({
+	historyApi,
+	navigate,
+}: CreateMrmdClientSdkOptions): MrmdClientSdk {
 	// ─── State store ───────────────────────────────────────────────────────────
 	let storage: MrmdStateStorage = createDefaultStorage();
 	const stateListeners = new Map<string, Set<(value: unknown) => void>>();
@@ -118,10 +164,10 @@ export function createMrmdClientSdk(
 	}
 
 	function createStateHandle<T = Record<string, unknown>>(
-		resolveKey: () => string,
+		fixedKey: string,
 	): MrmdBlockState<T> {
 		const read = (): T | undefined => {
-			const raw = storage.get(resolveKey());
+			const raw = storage.get(fixedKey);
 			if (raw === null) return undefined;
 			try {
 				return JSON.parse(raw) as T;
@@ -130,48 +176,42 @@ export function createMrmdClientSdk(
 			}
 		};
 		return {
-			get key() {
-				return resolveKey();
-			},
+			key: fixedKey,
 			get: read,
 			set: (value) => {
-				const k = resolveKey();
 				if (value === undefined) {
-					storage.remove(k);
-					notifyState(k, undefined);
+					storage.remove(fixedKey);
+					notifyState(fixedKey, undefined);
 					return;
 				}
-				storage.set(k, JSON.stringify(value));
-				notifyState(k, value);
+				storage.set(fixedKey, JSON.stringify(value));
+				notifyState(fixedKey, value);
 			},
 			patch: (partial) => {
-				const k = resolveKey();
 				const prev = read();
 				const next = {
 					...(prev && typeof prev === "object" ? prev : {}),
 					...partial,
 				} as T;
-				storage.set(k, JSON.stringify(next));
-				notifyState(k, next);
+				storage.set(fixedKey, JSON.stringify(next));
+				notifyState(fixedKey, next);
 				return next;
 			},
 			clear: () => {
-				const k = resolveKey();
-				storage.remove(k);
-				notifyState(k, undefined);
+				storage.remove(fixedKey);
+				notifyState(fixedKey, undefined);
 			},
 			subscribe: (listener) => {
-				const k = resolveKey();
-				let set = stateListeners.get(k);
+				let set = stateListeners.get(fixedKey);
 				if (!set) {
 					set = new Set();
-					stateListeners.set(k, set);
+					stateListeners.set(fixedKey, set);
 				}
 				const wrapped = listener as (v: unknown) => void;
 				set.add(wrapped);
 				return () => {
 					set?.delete(wrapped);
-					if (set && set.size === 0) stateListeners.delete(k);
+					if (set && set.size === 0) stateListeners.delete(fixedKey);
 				};
 			},
 		};
@@ -194,6 +234,7 @@ export function createMrmdClientSdk(
 	let activePanel: {
 		id: string;
 		close: (fromHistory?: boolean, replacing?: boolean) => void;
+		takeReturnFocus: () => HTMLElement | null;
 	} | null = null;
 	let panelBackdrop: HTMLDivElement | null = null;
 
@@ -245,10 +286,20 @@ export function createMrmdClientSdk(
 		body.className = "bk-kit-panel-body";
 		drawer.append(header, body);
 
+		const resolveExplicitActivityBtn = (): HTMLButtonElement | null => {
+			if (!options.activityId) return null;
+			return document.querySelector<HTMLButtonElement>(
+				`.bk-ext-bar-btn[data-mrmd-action-id="${CSS.escape(options.activityId)}"]`,
+			);
+		};
+
 		const syncLinkedActivity = (active: boolean) => {
-			if (!linkedActivityBtn?.isConnected) return;
-			const extName = linkedActivityBtn.getAttribute("data-mrmd-ext-action");
-			const actionId = linkedActivityBtn.getAttribute("data-mrmd-action-id");
+			const btn = linkedActivityBtn?.isConnected
+				? linkedActivityBtn
+				: resolveExplicitActivityBtn();
+			if (!btn?.isConnected) return;
+			const extName = btn.getAttribute("data-mrmd-ext-action");
+			const actionId = btn.getAttribute("data-mrmd-action-id");
 			if (extName && actionId !== null) {
 				setExtensionActivityActive(extName, actionId, active);
 			}
@@ -294,8 +345,8 @@ export function createMrmdClientSdk(
 				activePanel = null;
 				if (!replacing && panelBackdrop) panelBackdrop.hidden = true;
 			}
-			if (!isPhoneAppMode()) {
-				if (fromHistory || replacing) {
+			if (!isPhoneAppMode() && !replacing) {
+				if (fromHistory) {
 					historyApi.forgetTransient(`kit-panel:${id}`);
 				} else {
 					historyApi.dismissTransient(`kit-panel:${id}`);
@@ -312,6 +363,7 @@ export function createMrmdClientSdk(
 		const open = () => {
 			if (destroyed || openState) return;
 			const triggerBtn =
+				resolveExplicitActivityBtn() ??
 				getActiveExtensionBarButton() ??
 				(document.activeElement instanceof HTMLButtonElement &&
 				document.activeElement.matches(".bk-ext-bar-btn[data-mrmd-ext-action]")
@@ -321,7 +373,9 @@ export function createMrmdClientSdk(
 				linkedActivityBtn = triggerBtn;
 			}
 
+			let inheritedFocus: HTMLElement | null = null;
 			if (activePanel && activePanel.id !== id) {
+				inheritedFocus = activePanel.takeReturnFocus();
 				activePanel.close(false, true);
 			}
 			if (!drawer.isConnected) {
@@ -337,15 +391,24 @@ export function createMrmdClientSdk(
 				}
 			}
 			returnFocusEl =
-				document.activeElement instanceof HTMLElement
+				inheritedFocus ??
+				(document.activeElement instanceof HTMLElement
 					? document.activeElement
-					: null;
+					: null);
 			openState = true;
 			const backdrop = ensurePanelBackdrop();
 			backdrop.hidden = false;
 			drawer.hidden = false;
 			drawer.setAttribute("data-open", "true");
-			activePanel = { id, close };
+			activePanel = {
+				id,
+				close,
+				takeReturnFocus: () => {
+					const el = returnFocusEl;
+					returnFocusEl = null;
+					return el;
+				},
+			};
 			syncLinkedActivity(true);
 			document.addEventListener("keydown", onKeyDown, true);
 			if (!isPhoneAppMode()) {
@@ -550,10 +613,17 @@ export function createMrmdClientSdk(
 		};
 		document.addEventListener("keydown", paletteKeyHandler, true);
 
+		let inheritedFocus: HTMLElement | null = null;
+		if (activePanel) {
+			inheritedFocus = activePanel.takeReturnFocus();
+			activePanel.close(false, true);
+			if (panelBackdrop) panelBackdrop.hidden = true;
+		}
 		paletteReturnFocus =
-			document.activeElement instanceof HTMLElement
+			inheritedFocus ??
+			(document.activeElement instanceof HTMLElement
 				? document.activeElement
-				: null;
+				: null);
 		paletteOpen = true;
 		paletteOverlay.hidden = false;
 		if (!isPhoneAppMode()) {
@@ -571,11 +641,22 @@ export function createMrmdClientSdk(
 		paletteShortcutWired = true;
 		document.addEventListener("keydown", (event) => {
 			if (
-				(event.metaKey || event.ctrlKey) &&
-				!event.altKey &&
-				event.key.toLowerCase() === "k"
+				event.defaultPrevented ||
+				event.isComposing ||
+				event.shiftKey ||
+				event.altKey
 			) {
+				return;
+			}
+			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
 				if (commands.size === 0) return;
+				if (
+					!paletteOpen &&
+					event.target instanceof Element &&
+					event.target.closest(EDITABLE_SELECTOR)
+				) {
+					return;
+				}
 				event.preventDefault();
 				if (paletteOpen) closeCommandPalette();
 				else openCommandPalette();
@@ -715,6 +796,7 @@ export function createMrmdClientSdk(
 		get page() {
 			return readPageInfo();
 		},
+		navigate,
 		on,
 		ui: {
 			panel: createPanel,
@@ -729,13 +811,15 @@ export function createMrmdClientSdk(
 			toast: showToast,
 		},
 		state: {
-			block<T = Record<string, unknown>>(id: string): MrmdBlockState<T> {
-				return createStateHandle<T>(
-					() => `mrmd:state:${JSON.stringify([readPageInfo().slug, id])}`,
-				);
+			block<T = Record<string, unknown>>(
+				idOrElement: string | HTMLElement,
+			): MrmdBlockState<T> {
+				const id = resolveBlockId(idOrElement);
+				const fixedKey = `mrmd:state:${JSON.stringify([readPageInfo().slug, id])}`;
+				return createStateHandle<T>(fixedKey);
 			},
 			course<T = Record<string, unknown>>(key: string): MrmdBlockState<T> {
-				return createStateHandle<T>(() => `mrmd:course:${JSON.stringify(key)}`);
+				return createStateHandle<T>(`mrmd:course:${JSON.stringify(key)}`);
 			},
 			setStorage: (adapter) => {
 				storage = adapter;
@@ -793,6 +877,5 @@ export function createMrmdClientSdk(
 				};
 			},
 		},
-		history: historyApi,
 	};
 }

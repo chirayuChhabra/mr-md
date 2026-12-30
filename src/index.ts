@@ -1,7 +1,4 @@
-export type {
-	CompiledDocument,
-	CompiledProjectWithExtensions,
-} from "./compiler.js";
+export type { CompiledDocument } from "./compiler.js";
 export {
 	buildFileAsync,
 	buildProject,
@@ -16,25 +13,13 @@ export type {
 	PresentationSettings,
 } from "./config.js";
 export {
-	configuredLessons,
-	lessonConfiguration,
-	lessonSettings,
 	loadMrmdConfig,
 	MrmdConfigError,
 	mrmdConfigJsonSchema,
 	mrmdConfigSchema,
-	presentationOptions,
 	presentationSettingsSchema,
-	projectSettings,
-	resolveSettings,
 	validateMrmdConfig,
 } from "./config.js";
-export {
-	defineBlock,
-	defineExtension,
-	MRMD_EXTENSION_API_VERSION,
-	type MrmdExtension,
-} from "./kit/index.js";
 export {
 	buildChapter,
 	buildChapterAsync,
@@ -44,7 +29,6 @@ export {
 	parseLesson,
 } from "./parser/mdx.js";
 export {
-	type RenderedLessonResult,
 	render,
 	renderAsync,
 	renderChapter,
@@ -58,8 +42,6 @@ export {
 	renderCodeBlock,
 } from "./renderer/markdown/index.js";
 export type {
-	AnimationBlock,
-	AnimationOptions,
 	Block,
 	BlockAccent,
 	BlockType,
@@ -81,9 +63,6 @@ export type {
 	MediaKind,
 	MediaOptions,
 	SectionBlock,
-	SimulationBlock,
-	SimulationControl,
-	SimulationOptions,
 	YouTubeBlock,
 	YouTubeOptions,
 } from "./types.js";

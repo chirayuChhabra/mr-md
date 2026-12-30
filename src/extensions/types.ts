@@ -1,16 +1,16 @@
+export { defineBlock, defineExtension } from "../kit/index.js";
 export {
 	type ClientExtensionActionContext,
 	type ClientExtensionLifecycle,
 	type Diagnostic,
-	defineBlock,
-	defineExtension,
 	EXTENSION_PERMISSIONS,
 	type ExtensionActivityItem,
 	type ExtensionAsset,
+	type ExtensionBlockEntry,
 	type ExtensionBlockHandler,
 	type ExtensionBlockIsland,
-	type ExtensionBlockMultiTargetResult,
 	type ExtensionBlockRenderContext,
+	type ExtensionBlockRenderFn,
 	type ExtensionBlockRenderOutput,
 	type ExtensionBlockRenderResult,
 	type ExtensionBuildContext,
@@ -31,8 +31,6 @@ export {
 	type InferSchema,
 	type IslandHydrateStrategy,
 	MRMD_EXTENSION_API_VERSION,
-	type MrMarkdownClientApi,
-	type MrMarkdownHistoryApi,
 	type MrmdBlockState,
 	type MrmdClientSdk,
 	type MrmdCommandOptions,
@@ -51,4 +49,5 @@ export {
 	type SchemaIssue,
 	type SchemaLike,
 	type SourceLocation,
-} from "../kit/index.js";
+	type StandardSchemaResult,
+} from "../kit/types.js";

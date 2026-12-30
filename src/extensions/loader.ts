@@ -238,6 +238,8 @@ export interface LoadExtensionsOptions {
 	extra?: ExtensionConfigEntry[];
 	/** Bust ESM module cache for local extensions (used by dev server rebuilds). */
 	bustCache?: boolean;
+	/** Suppress per-extension load logs (used by `--json` CLI commands and tests). */
+	silent?: boolean;
 	/** Optional shared build cache persisted across incremental dev rebuilds. */
 	buildCache?: ExtensionBuildCache;
 }
@@ -470,7 +472,20 @@ export async function loadExtensionRegistry(
 
 	// Order by `enforce` + `dependsOn` before running setup() and registering.
 	const ordered = orderExtensions(pending);
+	const securityPolicy = opts.config?.extensionSecurity;
 	for (const item of ordered) {
+		if (!item.builtin && securityPolicy?.mode === "strict") {
+			const extName = item.extension.name.trim();
+			const allowed =
+				securityPolicy.allow && Object.hasOwn(securityPolicy.allow, extName)
+					? (securityPolicy.allow[extName] ?? [])
+					: [];
+			if (allowed.length === 0 && item.extension.setup) {
+				throw new Error(
+					`Extension "${extName}" denied setup() in strict security mode (no capabilities listed in extensionSecurity.allow["${extName}"]).`,
+				);
+			}
+		}
 		const validatedSettings = await runSetup(
 			item.extension,
 			projectRoot,
@@ -482,7 +497,7 @@ export async function loadExtensionRegistry(
 			settings: validatedSettings,
 			projectRoot,
 		});
-		if (!item.builtin) {
+		if (!item.builtin && !opts.silent) {
 			logger.info?.(`Loaded extension: ${item.extension.name}`);
 		}
 	}

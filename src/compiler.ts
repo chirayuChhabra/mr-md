@@ -29,7 +29,7 @@ import { phoneRouteFromHtml } from "./renderer/phone-app.js";
 import { defaultExtensions } from "./stdlib/index.js";
 import type { BuildOptions, Chapter, Lesson } from "./types.js";
 
-/** Versioned handoff from Markdown compilation to Blog Kit rendering. */
+/** Versioned handoff from Markdown compilation to Mr. Markdown rendering. */
 export interface CompiledDocument {
 	version: 1;
 	kind: "chapter";
@@ -101,7 +101,7 @@ export function compileProject(
 				{ ...options, contentBase: path.dirname(source) },
 				path.dirname(source),
 				undefined,
-				path.basename(file),
+				file,
 			);
 			Object.assign(lesson, lessonConfiguration(config, file));
 			lesson.meta.parentSlug = "index";
@@ -187,11 +187,13 @@ export async function compileProjectAsync(
 			.replace(/[-_]/, " ")
 			.replace(/\b\w/g, (char) => char.toUpperCase());
 
+	const standalone = options.standalone ?? false;
 	const rawLessons: Lesson[] = [];
 	for (const file of files) {
 		const source = resolveLessonPath(root, file);
 		const parseOpts: BuildOptions = {
 			...options,
+			standalone,
 			extensionRegistry: registry,
 			contentBase: path.dirname(source),
 		};
@@ -205,7 +207,7 @@ export async function compileProjectAsync(
 			parseOpts,
 			path.dirname(source),
 			undefined,
-			path.basename(file),
+			file,
 		);
 		Object.assign(lesson, lessonConfiguration(config, file));
 		lesson.meta.parentSlug = "index";
@@ -221,6 +223,7 @@ export async function compileProjectAsync(
 	};
 	const chapterOpts: BuildOptions = {
 		...options,
+		standalone,
 		extensionRegistry: registry,
 	};
 	chapter = await registry.transformChapter(chapter, chapterOpts);
@@ -330,10 +333,15 @@ export async function buildProjectAsync(
 ): Promise<string> {
 	const root = path.resolve(directory);
 	const outDir = path.resolve(options.outDir ?? path.join(root, "out"));
-	const doc = await compileProjectAsync(root, { ...options, outDir });
+	const standalone = options.standalone === true;
+	const doc = await compileProjectAsync(root, {
+		...options,
+		outDir,
+		standalone,
+	});
 	await preloadChapterLanguages(doc.chapter.lessons);
 	const extensionAssets = await emitExtensionAssets(doc.registry, outDir, {
-		standalone: options.standalone === true,
+		standalone,
 	});
 	const hasCustomLayout = hasCustomExtensionLayout(doc.registry);
 	const buildOpts: BuildOptions = {
@@ -341,6 +349,7 @@ export async function buildProjectAsync(
 		contentBase: root,
 		...(hasCustomLayout ? { engineNavigation: "document" as const } : {}),
 		...options,
+		standalone,
 		extensionRegistry: doc.registry,
 		extensionAssets,
 	};

@@ -67,11 +67,13 @@ export function parseLesson(
 	const validation = LessonFrontmatterSchema.safeParse(parsed.data);
 
 	if (!validation.success) {
-		logger.error(`Frontmatter Validation Error:`);
-		validation.error.issues.forEach((err) => {
-			logger.error(`- ${err.path.join(".")}: ${err.message}`);
-		});
-		throw new Error("Invalid Frontmatter in Lesson");
+		const details = validation.error.issues
+			.map((err) => `${err.path.join(".") || "frontmatter"}: ${err.message}`)
+			.join("; ");
+		logger.error(`Frontmatter Validation Error: ${details}`);
+		throw new Error(
+			`Invalid Frontmatter in ${filename ? `"${filename}"` : "Lesson"}: ${details}`,
+		);
 	}
 	const data = validation.data;
 
@@ -112,17 +114,25 @@ export function parseLesson(
 	const resolvedTitle =
 		data.title || h1Title || defaultTitle || "Untitled Lesson";
 
-	const baseSlug = filename ? path.basename(filename, ".md") : resolvedTitle;
+	const slugifyPart = (raw: string) =>
+		raw
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, "-")
+			.replace(/(^-|-$)/g, "");
+	const derivedSlug = filename
+		? filename
+				.replace(/\.md$/i, "")
+				.split(/[\\/]/)
+				.filter(Boolean)
+				.map(slugifyPart)
+				.filter(Boolean)
+				.join("/")
+		: slugifyPart(resolvedTitle);
 
 	const meta: LessonMeta = {
 		...data,
 		title: resolvedTitle,
-		slug:
-			data.slug ||
-			baseSlug
-				.toLowerCase()
-				.replace(/[^a-z0-9]+/g, "-")
-				.replace(/(^-|-$)/g, ""),
+		slug: data.slug || derivedSlug || slugifyPart(resolvedTitle),
 		contentBase: options.contentBase || callerDir,
 	};
 

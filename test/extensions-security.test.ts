@@ -328,8 +328,10 @@ describe("Extension Security Policy", () => {
 
 	test("blocks prototype-named allow lookups, self-granted scripts, and built-in block hijacks", async () => {
 		const protoReg = new ExtensionRegistry({ mode: "strict", allow: {} });
-		protoReg.register(defineExtension({ name: "toString" }));
-		expect(protoReg.getLoaded()).toHaveLength(1);
+		expect(() => protoReg.register(defineExtension({ name: "toString" }))).toThrow(
+			/Reserved extension name/,
+		);
+		expect(protoReg.getLoaded()).toHaveLength(0);
 
 		const hijackReg = new ExtensionRegistry({ mode: "restricted" });
 		hijackReg.register(

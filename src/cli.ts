@@ -7,14 +7,14 @@ const args = process.argv.slice(2);
 const command = args[0];
 
 if (!command || command === "--help" || command === "-h") {
-	logger.info(
-		"Usage: mr-md <command> [args]\nCommands:\n  build      Build all chapters or a specific file\n  dev        Start local dev server (-d for detached)\n  stop       Stop background dev server\n  generate   Generate a new markdown file (alias: g)\n  add        Add an extension to mrmd.config.json\n  ext        Scaffold a new extension (mr-md ext create <name>)\n  doctor     Inspect loaded extensions, capabilities, and hook timings\n  skill      Install and manage the mr-md Agent Skill",
+	console.log(
+		"Usage: mr-md <command> [args]\n\nCommands:\n  build      Build a course directory (defaults to '.') or a single file\n  dev        Start local dev server (-d for detached)\n  stop       Stop background dev server\n  generate   Generate a new lesson file (alias: g)\n  add        Add an extension to mrmd.config.json\n  ext        Scaffold a new extension (mr-md ext create <name>)\n  doctor     Inspect loaded extensions, capabilities, and hook timings\n  skill      Install and manage the mr-md Agent Skill\n\nRun `mr-md <command> --help` for command options.",
 	);
 	process.exit(command ? 0 : 1);
 }
 
 if (command === "--version" || command === "-v") {
-	logger.info(`mr-md v${pkg.version}`);
+	console.log(`mr-md v${pkg.version}`);
 	process.exit(0);
 }
 

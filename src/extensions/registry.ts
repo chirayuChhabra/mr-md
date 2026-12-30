@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-	existsSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
@@ -29,6 +29,7 @@ import {
 import {
 	type Diagnostic,
 	type ExtensionAsset,
+	type ExtensionBlockEntry,
 	type ExtensionBlockHandler,
 	type ExtensionBlockRenderOutput,
 	type ExtensionBlockRenderResult,
@@ -89,9 +90,25 @@ const EXECUTABLE_ASSET_EXTS = new Set([
 	".html",
 	".htm",
 	".xhtml",
+	".shtml",
+	".mhtml",
+	".mht",
+	".svg",
+	".svgz",
+	".xml",
+	".xsl",
+	".xslt",
 	".js",
 	".mjs",
 	".cjs",
+]);
+
+const RESERVED_EXTENSION_NAMES = new Set([
+	"__proto__",
+	"constructor",
+	"prototype",
+	"toString",
+	"valueOf",
 ]);
 
 function guessMimeType(fileName: string): string {
@@ -130,21 +147,20 @@ function formatLocation(loc?: SourceLocation): string {
 	return parts.join(":");
 }
 
+function normalizeBlockHandler(
+	entry: ExtensionBlockEntry<Block, unknown>,
+): ExtensionBlockHandler<Block, unknown> {
+	if (typeof entry === "function") {
+		return { render: entry };
+	}
+	return entry;
+}
+
 function normalizeBlockOutput(
 	output: ExtensionBlockRenderOutput,
 ): ExtensionBlockRenderResult {
 	if (typeof output === "string") {
 		return { html: output };
-	}
-	if ("web" in output) {
-		return {
-			html: output.web,
-			...(output.phone !== undefined ? { phone: output.phone } : {}),
-			...(output.text !== undefined ? { text: output.text } : {}),
-			...(output.clientProps ? { clientProps: output.clientProps } : {}),
-			...(output.navItems ? { navItems: output.navItems } : {}),
-			...(output.head !== undefined ? { head: output.head } : {}),
-		};
 	}
 	return output;
 }
@@ -183,42 +199,134 @@ const VOID_HTML_TAGS = new Set([
 	"wbr",
 ]);
 
+const NON_TEMPLATE_HOST_TAGS = new Set([
+	...VOID_HTML_TAGS,
+	"svg",
+	"math",
+	"textarea",
+	"title",
+	"script",
+	"style",
+	"iframe",
+	"xmp",
+]);
+
+interface ParsedAttr {
+	name: string;
+	raw: string;
+}
+
+function parseOpeningTagAttrs(header: string): {
+	attrs: ParsedAttr[];
+	selfClosing: boolean;
+} {
+	const attrs: ParsedAttr[] = [];
+	let i = 0;
+	const len = header.length;
+	let selfClosing = false;
+
+	while (i < len) {
+		while (i < len && /\s/.test(header[i])) i++;
+		if (i >= len) break;
+		if (header[i] === "/") {
+			const rest = header.slice(i + 1).trim();
+			if (rest === "") {
+				selfClosing = true;
+				break;
+			}
+			i++;
+			continue;
+		}
+		const start = i;
+		while (i < len && !/[\s=/>]/.test(header[i])) i++;
+		const name = header.slice(start, i);
+		if (!name) {
+			i++;
+			continue;
+		}
+		let j = i;
+		while (j < len && /\s/.test(header[j])) j++;
+		if (j < len && header[j] === "=") {
+			j++;
+			while (j < len && /\s/.test(header[j])) j++;
+			if (j < len && (header[j] === '"' || header[j] === "'")) {
+				const quote = header[j++];
+				while (j < len && header[j] !== quote) j++;
+				if (j < len) j++;
+			} else {
+				while (j < len && !/[\s>]/.test(header[j])) j++;
+			}
+			attrs.push({ name, raw: header.slice(start, j) });
+			i = j;
+		} else {
+			attrs.push({ name, raw: name });
+			i = j;
+		}
+	}
+	return { attrs, selfClosing };
+}
+
 function isSingleRootElement(html: string): boolean {
 	const trimmed = html.trim();
 	const openMatch = trimmed.match(/^<([a-z][a-z0-9-]*)(?=[\s/>])/i);
 	if (!openMatch) return false;
-	const tag = openMatch[1].toLowerCase();
+	const rootTag = openMatch[1].toLowerCase();
 	const openEnd = findOpeningTagEnd(trimmed, openMatch[0].length);
 	if (openEnd === -1) return false;
-	const isSelfClosing =
-		trimmed.slice(openMatch[0].length, openEnd).trimEnd().endsWith("/") ||
-		VOID_HTML_TAGS.has(tag);
-	if (isSelfClosing) {
+	const { selfClosing } = parseOpeningTagAttrs(
+		trimmed.slice(openMatch[0].length, openEnd),
+	);
+	if (selfClosing || VOID_HTML_TAGS.has(rootTag)) {
 		return openEnd === trimmed.length - 1;
 	}
-	// Walk opening/closing tags of the same name to see if depth reaches 0 only at the very end.
+
 	let depth = 1;
-	const pos = openEnd + 1;
-	const tagRe = new RegExp(`<(\\/)?${tag}(?=[\\s/>])`, "gi");
-	tagRe.lastIndex = pos;
-	let match = tagRe.exec(trimmed);
-	while (match) {
-		const isClose = Boolean(match[1]);
-		const end = findOpeningTagEnd(trimmed, match.index + match[0].length);
-		if (end === -1) return false;
-		if (isClose) {
-			depth--;
-			if (depth === 0) {
-				return end === trimmed.length - 1;
-			}
-		} else {
-			const header = trimmed.slice(match.index + match[0].length, end);
-			if (!header.trimEnd().endsWith("/")) {
-				depth++;
-			}
+	let pos = openEnd + 1;
+	while (pos < trimmed.length) {
+		if (trimmed.startsWith("<!--", pos)) {
+			const endComment = trimmed.indexOf("-->", pos + 4);
+			pos = endComment === -1 ? trimmed.length : endComment + 3;
+			continue;
 		}
-		tagRe.lastIndex = end + 1;
-		match = tagRe.exec(trimmed);
+		const lt = trimmed.indexOf("<", pos);
+		if (lt === -1) break;
+		if (trimmed.startsWith("<!--", lt)) {
+			const endComment = trimmed.indexOf("-->", lt + 4);
+			pos = endComment === -1 ? trimmed.length : endComment + 3;
+			continue;
+		}
+		const closeMatch = trimmed.slice(lt).match(/^<\/([a-z][a-z0-9-]*)\s*>/i);
+		if (closeMatch) {
+			const tagName = closeMatch[1].toLowerCase();
+			const endPos = lt + closeMatch[0].length;
+			if (tagName === rootTag) {
+				depth--;
+				if (depth === 0) {
+					return endPos === trimmed.length;
+				}
+			}
+			pos = endPos;
+			continue;
+		}
+		const nestedOpen = trimmed
+			.slice(lt)
+			.match(/^<([a-z][a-z0-9-]*)(?=[\s/>])/i);
+		if (nestedOpen) {
+			const tagName = nestedOpen[1].toLowerCase();
+			const endIdx = findOpeningTagEnd(trimmed, lt + nestedOpen[0].length);
+			if (endIdx === -1) return false;
+			if (tagName === rootTag) {
+				const parsed = parseOpeningTagAttrs(
+					trimmed.slice(lt + nestedOpen[0].length, endIdx),
+				);
+				if (!parsed.selfClosing && !VOID_HTML_TAGS.has(tagName)) {
+					depth++;
+				}
+			}
+			pos = endIdx + 1;
+			continue;
+		}
+		pos = lt + 1;
 	}
 	return false;
 }
@@ -232,43 +340,47 @@ function injectRootAttributes(
 	if (entries.length === 0) return html;
 	const trimmed = html.trimStart();
 	const leadingWs = html.slice(0, html.length - trimmed.length);
-	const tagMatch = trimmed.match(/^<([a-z][a-z0-9-]*)/i);
+	const tagMatch = trimmed.match(/^<([a-z][a-z0-9-]*)(?=[\s/>])/i);
 	if (!tagMatch || !isSingleRootElement(trimmed)) {
 		const attrStr = entries.map(([k, v]) => `${k}="${escAttr(v)}"`).join(" ");
 		return `<div ${attrStr}>${html}</div>`;
 	}
 	const tagEnd = findOpeningTagEnd(trimmed, tagMatch[0].length);
 	if (tagEnd === -1) return html;
-	let existingHeader = trimmed.slice(tagMatch[0].length, tagEnd);
-	const toAdd: string[] = [];
+	const parsed = parseOpeningTagAttrs(
+		trimmed.slice(tagMatch[0].length, tagEnd),
+	);
+	const lowerForce = new Set(Array.from(forceKeys, (k) => k.toLowerCase()));
+	const keptAttrs = parsed.attrs.filter(
+		(a) => !lowerForce.has(a.name.toLowerCase()),
+	);
+	const existingNames = new Set(keptAttrs.map((a) => a.name.toLowerCase()));
+	let changed = keptAttrs.length !== parsed.attrs.length;
 	for (const [k, v] of entries) {
-		const attrRe = new RegExp(
-			`\\s+${k}(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'=<>\`]+))?`,
-			"gi",
-		);
-		if (forceKeys.has(k)) {
-			existingHeader = existingHeader.replace(attrRe, "");
-			toAdd.push(`${k}="${escAttr(v)}"`);
-		} else if (!new RegExp(`\\b${k}\\s*=`, "i").test(existingHeader)) {
-			toAdd.push(`${k}="${escAttr(v)}"`);
+		const lower = k.toLowerCase();
+		if (!existingNames.has(lower)) {
+			keptAttrs.push({ name: k, raw: `${k}="${escAttr(v)}"` });
+			existingNames.add(lower);
+			changed = true;
 		}
 	}
-	if (toAdd.length === 0) return html;
-	const rest = trimmed.slice(tagEnd);
-	const selfClose = existingHeader.trimEnd().endsWith("/");
-	if (selfClose) {
-		const cleanHeader = existingHeader.replace(/\/\s*$/, "");
-		return `${leadingWs}${tagMatch[0]}${cleanHeader} ${toAdd.join(" ")} /${rest}`;
-	}
-	return `${leadingWs}${tagMatch[0]}${existingHeader} ${toAdd.join(" ")}${rest}`;
+	if (!changed) return html;
+	const attrStr = keptAttrs.map((a) => a.raw).join(" ");
+	const suffix = parsed.selfClosing ? " /" : "";
+	return `${leadingWs}${tagMatch[0]}${attrStr ? ` ${attrStr}` : ""}${suffix}${trimmed.slice(tagEnd)}`;
 }
 
 function embedPhoneViewTemplate(html: string, phoneHtml: string): string {
-	// Escape any literal `</template` inside phone HTML so it can never break out into desktop DOM.
 	const safePhone = phoneHtml.replace(/<\/template/gi, "<\\/template");
 	const templateTag = `<template data-mrmd-phone-view="true">${safePhone}</template>`;
-	const trimmed = html.trimEnd();
-	if (isSingleRootElement(trimmed)) {
+	const trimmed = html.trim();
+	const rootMatch = trimmed.match(/^<([a-z][a-z0-9-]*)(?=[\s/>])/i);
+	const rootTag = rootMatch?.[1].toLowerCase();
+	if (
+		rootTag &&
+		!NON_TEMPLATE_HOST_TAGS.has(rootTag) &&
+		isSingleRootElement(trimmed)
+	) {
 		const closeMatch = trimmed.match(/<\/([a-z][a-z0-9-]*)\s*>$/i);
 		if (closeMatch && closeMatch.index !== undefined) {
 			return (
@@ -292,6 +404,14 @@ function safeJsonPropsAttr(props: unknown): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+function sanitizeNavId(raw: string): string {
+	const cleaned = String(raw ?? "")
+		.trim()
+		.replace(/[^a-zA-Z0-9_:-]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+	return cleaned || "section";
 }
 
 function wrapMarkedExtensionErrors(
@@ -358,13 +478,6 @@ function wrapMarkedExtensionErrors(
 	return wrapped;
 }
 
-const TRUSTED_CORE_ISLAND_ATTRS = new Set([
-	"data-mrmd-ext",
-	"data-mrmd-island",
-	"data-mrmd-hydrate",
-	"data-mrmd-island-entry",
-]);
-
 export class ExtensionRegistry {
 	private extensions: LoadedExtension[] = [];
 	private readonly extensionNames = new Set<string>();
@@ -406,14 +519,14 @@ export class ExtensionRegistry {
 		const elapsed = Math.max(0, performance.now() - startMs);
 		let rec = this.hookTimings.get(extName);
 		if (!rec) {
-			rec = {};
+			rec = Object.create(null) as Record<string, number>;
 			this.hookTimings.set(extName, rec);
 		}
 		rec[hook] = (rec[hook] ?? 0) + elapsed;
 	}
 
 	getHookTimings(): Record<string, Record<string, number>> {
-		const out: Record<string, Record<string, number>> = {};
+		const out = Object.create(null) as Record<string, Record<string, number>>;
 		for (const [extName, timings] of this.hookTimings.entries()) {
 			out[extName] = { ...timings };
 		}
@@ -457,7 +570,12 @@ export class ExtensionRegistry {
 		const ownerLoaded = this.extensions.find(
 			(loaded) => loaded.extension.name === ownerName,
 		);
-		if (ownerLoaded && !ownerLoaded.builtin) {
+		if (!ownerLoaded) {
+			throw new Error(
+				`Cannot emit asset "${name}": unknown extension "${ownerName}"`,
+			);
+		}
+		if (!ownerLoaded.builtin) {
 			assertPermission(
 				ownerLoaded.extension,
 				"assets",
@@ -491,7 +609,6 @@ export class ExtensionRegistry {
 		if (
 			ext &&
 			EXECUTABLE_ASSET_EXTS.has(ext.toLowerCase()) &&
-			ownerLoaded &&
 			!ownerLoaded.builtin
 		) {
 			assertPermission(
@@ -577,7 +694,22 @@ export class ExtensionRegistry {
 					`Emitted asset symlink escapes output directory: ${asset.href}`,
 				);
 			}
-			if (existsSync(dest) && readFileSync(dest).equals(data)) {
+			// Guard against pre-existing symlinks (including dangling symlinks) at dest.
+			let destExists = false;
+			try {
+				const st = lstatSync(dest);
+				if (st.isSymbolicLink()) {
+					throw new Error(
+						`Emitted asset target cannot be a symlink: ${asset.href}`,
+					);
+				}
+				destExists = true;
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+					throw err;
+				}
+			}
+			if (destExists && readFileSync(dest).equals(data)) {
 				continue;
 			}
 			writeFileSync(dest, data);
@@ -601,6 +733,11 @@ export class ExtensionRegistry {
 		const trimmedName = extension.name.trim();
 		if (!trimmedName) {
 			throw new Error("Extension name must be a non-empty string");
+		}
+		if (RESERVED_EXTENSION_NAMES.has(trimmedName)) {
+			throw new Error(
+				`Reserved extension name is not allowed: "${trimmedName}"`,
+			);
 		}
 		if (
 			!builtin &&
@@ -631,7 +768,7 @@ export class ExtensionRegistry {
 			const { extension, builtin, official } = loaded;
 			const trimmedName = extension.name;
 			if (!extension.blocks) continue;
-			for (const [blockName, handler] of Object.entries(extension.blocks)) {
+			for (const [blockName, rawHandler] of Object.entries(extension.blocks)) {
 				if (!builtin) {
 					assertPermission(
 						extension,
@@ -668,7 +805,10 @@ export class ExtensionRegistry {
 						`Block "${blockName}" from extension "${existing.owner}" is overridden by "${trimmedName}"`,
 					);
 				}
-				this.blockHandlers.set(blockName, { owner: trimmedName, handler });
+				this.blockHandlers.set(blockName, {
+					owner: trimmedName,
+					handler: normalizeBlockHandler(rawHandler),
+				});
 			}
 		}
 	}
@@ -968,11 +1108,6 @@ export class ExtensionRegistry {
 			if (serializedProps) {
 				rootAttrs["data-mrmd-props"] = serializedProps;
 			}
-		} else {
-			// Ensure untrusted non-island blocks cannot retain core island attributes.
-			for (const k of TRUSTED_CORE_ISLAND_ATTRS) {
-				forcedAttrs.add(k);
-			}
 		}
 		if (normalized.text) {
 			rootAttrs["data-mrmd-search-text"] = normalized.text;
@@ -981,21 +1116,24 @@ export class ExtensionRegistry {
 			html = injectRootAttributes(html, rootAttrs, forcedAttrs);
 		}
 		if (phone !== undefined) {
-			// Preserve hydration and search metadata on phone views as well.
 			if (Object.keys(rootAttrs).length > 0 && phone.trim()) {
 				phone = injectRootAttributes(phone, rootAttrs, forcedAttrs);
 			}
 			html = embedPhoneViewTemplate(html, phone);
 		}
 
-		let navItems = normalized.navItems;
+		let navItems = normalized.navItems?.map((item) => ({
+			...item,
+			id: sanitizeNavId(item.id),
+		}));
 		if (nestedNavItems.length > 0) {
 			const merged = [...(navItems ?? [])];
 			const seenIds = new Set(merged.map((item) => item.id));
 			for (const item of nestedNavItems) {
-				if (!seenIds.has(item.id)) {
-					seenIds.add(item.id);
-					merged.push(item);
+				const safeId = sanitizeNavId(item.id);
+				if (!seenIds.has(safeId)) {
+					seenIds.add(safeId);
+					merged.push({ ...item, id: safeId });
 				}
 			}
 			navItems = merged;
@@ -1056,11 +1194,15 @@ export class ExtensionRegistry {
 			if (!parsed.success) {
 				const locStr = formatLocation(location);
 				const summary = formatSchemaIssues(parsed.issues);
-				const needsCoerceHint =
-					/expected (?:number|boolean), received string/i.test(summary);
-				const hint = needsCoerceHint
-					? " (Markdown props arrive as strings; use z.coerce.number() or a string transform in your props schema.)"
-					: "";
+				const needsBoolHint = /expected boolean, received string/i.test(
+					summary,
+				);
+				const needsNumHint = /expected number, received string/i.test(summary);
+				const hint = needsBoolHint
+					? ' (Markdown props arrive as strings; transform "true"/"false" explicitly — avoid z.coerce.boolean() which turns "false" into true.)'
+					: needsNumHint
+						? " (Markdown props arrive as strings; use z.coerce.number() in your props schema.)"
+						: "";
 				const msg = locStr
 					? `Invalid props for "${key}" at ${locStr}: ${summary}${hint}`
 					: `Invalid props for "${key}": ${summary}${hint}`;
@@ -1090,7 +1232,6 @@ export class ExtensionRegistry {
 
 		const nestedNavItems: NavItem[] = [];
 		const headingIdCounter = this.getHeadingCounter(options, lesson);
-		// Align standalone check with layout.ts: undefined defaults to standalone for single lessons.
 		const standalone = options.standalone !== false;
 		const ctx: Parameters<ExtensionBlockHandler<Block, unknown>["render"]>[1] =
 			{
@@ -1331,8 +1472,8 @@ export class ExtensionRegistry {
 		const resolved: ResolvedExtensionActivityItem[] = [];
 		const seen = new Set<string>();
 		for (const { extension, builtin, official } of this.extensions) {
-			// Built-in @mr-md/* extensions never appear in the user extension bar.
-			if (builtin || extension.name.startsWith("@mr-md/")) continue;
+			// Built-in stdlib extensions never appear in the user extension bar.
+			if (builtin) continue;
 			if (!extension.activityBar) continue;
 			try {
 				assertPermission(

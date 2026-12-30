@@ -2,16 +2,12 @@ import type {
 	ClientExtensionActionContext,
 	ClientExtensionLifecycle,
 	IslandHydrateStrategy,
-	MrMarkdownClientApi,
-	MrMarkdownHistoryApi,
 } from "../kit/types.js";
 
 export type {
 	ClientExtensionActionContext,
 	ClientExtensionLifecycle,
 	IslandHydrateStrategy,
-	MrMarkdownClientApi,
-	MrMarkdownHistoryApi,
 };
 
 const clientExtensionRegistry = new Map<string, ClientExtensionLifecycle>();
@@ -28,6 +24,7 @@ let coreRuntimeReady = false;
 let activeActionButton: HTMLButtonElement | null = null;
 
 const UNSAFE_PROP_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_PROP_DEPTH = 32;
 
 export function markClientRuntimeReady(): void {
 	coreRuntimeReady = true;
@@ -41,20 +38,33 @@ function islandKey(extName: string, islandName: string): string {
 	return `${extName}\0${islandName}`;
 }
 
-function sanitizeParsedProps(
-	raw: Record<string, unknown>,
-): Record<string, unknown> {
+function sanitizePropValue(value: unknown, depth: number): unknown {
+	if (depth > MAX_PROP_DEPTH || value === null || typeof value !== "object") {
+		return value;
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => sanitizePropValue(item, depth + 1));
+	}
 	const safe: Record<string, unknown> = Object.create(null);
-	for (const [key, value] of Object.entries(raw)) {
+	for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
 		if (!UNSAFE_PROP_KEYS.has(key)) {
-			safe[key] = value;
+			safe[key] = sanitizePropValue(entry, depth + 1);
 		}
 	}
 	return safe;
 }
 
-function isAllowedIslandEntryUrl(href: string): URL | null {
+function sanitizeParsedProps(
+	raw: Record<string, unknown>,
+): Record<string, unknown> {
+	return sanitizePropValue(raw, 0) as Record<string, unknown>;
+}
+
+export function isAllowedIslandEntryUrl(href: string): URL | null {
 	try {
+		if (!href || /\\|%2e|%2f|%5c/i.test(href)) {
+			return null;
+		}
 		const resolved = new URL(href, document.baseURI);
 		if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
 			return null;
@@ -62,8 +72,34 @@ function isAllowedIslandEntryUrl(href: string): URL | null {
 		if (resolved.origin !== location.origin) {
 			return null;
 		}
-		if (!resolved.pathname.includes("/assets/ext/")) {
+		if (resolved.search || resolved.hash) {
 			return null;
+		}
+		const extPrefix = new URL("assets/ext/", document.baseURI).pathname;
+		if (!resolved.pathname.startsWith(extPrefix)) {
+			return null;
+		}
+		const tail = resolved.pathname.slice(extPrefix.length);
+		if (!tail || !/\.m?js$/i.test(tail)) {
+			return null;
+		}
+		const segments = tail.split("/");
+		for (const segment of segments) {
+			let decoded: string;
+			try {
+				decoded = decodeURIComponent(segment);
+			} catch {
+				return null;
+			}
+			if (
+				!decoded ||
+				decoded === "." ||
+				decoded === ".." ||
+				decoded.includes("/") ||
+				decoded.includes("\\")
+			) {
+				return null;
+			}
 		}
 		return resolved;
 	} catch {
@@ -332,6 +368,37 @@ function mountExtensionByName(name: string, root: ParentNode = document): void {
 	}
 }
 
+function mountIslandByName(
+	extName: string,
+	islandName: string,
+	root: ParentNode = document,
+): void {
+	const selector = `[data-mrmd-ext="${CSS.escape(extName)}"][data-mrmd-island="${CSS.escape(islandName)}"]`;
+	if (root instanceof HTMLElement && root.matches(selector)) {
+		scheduleElementHydration(root, extName);
+	}
+	for (const el of root.querySelectorAll<HTMLElement>(selector)) {
+		scheduleElementHydration(el, extName);
+	}
+}
+
+/**
+ * Register a standalone/inlined island module so `data-mrmd-island` blocks
+ * hydrate cleanly without an external `data-mrmd-island-entry` URL.
+ */
+export function registerClientIsland(
+	extName: string,
+	islandName: string,
+	mod: unknown,
+): void {
+	const lifecycle = unwrapIslandModule(mod);
+	if (!lifecycle) return;
+	islandLifecycleRegistry.set(islandKey(extName, islandName), lifecycle);
+	if (coreRuntimeReady || document.readyState === "complete") {
+		mountIslandByName(extName, islandName, document);
+	}
+}
+
 export function mountClientExtensions(root: ParentNode = document): void {
 	for (const name of clientExtensionRegistry.keys()) {
 		mountExtensionByName(name, root);
@@ -344,6 +411,33 @@ export function mountClientExtensions(root: ParentNode = document): void {
 	for (const el of root.querySelectorAll<HTMLElement>(islandSelector)) {
 		const extName = el.getAttribute("data-mrmd-ext");
 		if (extName) scheduleElementHydration(el, extName);
+	}
+	// Mount inline/standalone registered islands that do not carry an external entry URL.
+	if (islandLifecycleRegistry.size > 0) {
+		const inlineIslandSelector =
+			"[data-mrmd-ext][data-mrmd-island]:not([data-mrmd-island-entry])";
+		if (root instanceof HTMLElement && root.matches(inlineIslandSelector)) {
+			const extName = root.getAttribute("data-mrmd-ext");
+			const islandName = root.getAttribute("data-mrmd-island");
+			if (
+				extName &&
+				islandName &&
+				islandLifecycleRegistry.has(islandKey(extName, islandName))
+			) {
+				scheduleElementHydration(root, extName);
+			}
+		}
+		for (const el of root.querySelectorAll<HTMLElement>(inlineIslandSelector)) {
+			const extName = el.getAttribute("data-mrmd-ext");
+			const islandName = el.getAttribute("data-mrmd-island");
+			if (
+				extName &&
+				islandName &&
+				islandLifecycleRegistry.has(islandKey(extName, islandName))
+			) {
+				scheduleElementHydration(el, extName);
+			}
+		}
 	}
 }
 
@@ -402,7 +496,7 @@ export function registerClientExtension(
 	clientExtensionRegistry.set(name, lifecycle);
 	// Defer mounting until DOMContentLoaded / core initialization so page settings
 	// and theme tokens are applied before extension mount() executes.
-	if (coreRuntimeReady || document.readyState !== "loading") {
+	if (coreRuntimeReady || document.readyState === "complete") {
 		mountExtensionByName(name, document);
 	}
 }
