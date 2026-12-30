@@ -11,11 +11,13 @@ import {
 	resolveLessonPath,
 } from "./config.js";
 import { emitExtensionAssets } from "./extensions/assets.js";
+import { sharedExtensionBuildCache } from "./extensions/cache.js";
 import { loadExtensionRegistry } from "./extensions/loader.js";
 import type { ExtensionRegistry } from "./extensions/registry.js";
 import {
 	buildChapter,
-	buildLesson,
+	buildChapterAsync,
+	buildLessonAsync,
 	parseChapterAsync,
 	parseLesson,
 } from "./parser/mdx.js";
@@ -173,6 +175,7 @@ export async function compileProjectAsync(
 			projectRoot: root,
 			config,
 			builtins: defaultExtensions,
+			...(options.isDev ? { buildCache: sharedExtensionBuildCache } : {}),
 		}));
 	const files = discoverLessons(root, config);
 	if (!files.length) throw new Error(`No Markdown lessons found in ${root}`);
@@ -341,7 +344,7 @@ export async function buildProjectAsync(
 		extensionRegistry: doc.registry,
 		extensionAssets,
 	};
-	const indexPath = buildChapter(doc.chapter, buildOpts);
+	const indexPath = await buildChapterAsync(doc.chapter, buildOpts);
 
 	await applyChapterHtmlTransforms(
 		doc.registry,
@@ -368,7 +371,7 @@ export async function buildFileAsync(
 	const contentBase = path.dirname(resolvedFile);
 	const outDir = path.resolve(options.outDir ?? path.join(contentBase, "out"));
 	const config = loadMrmdConfig(contentBase);
-	const { presentation, engineSettings } = lessonConfiguration(
+	const { presentation } = lessonConfiguration(
 		config,
 		path.basename(resolvedFile),
 	);
@@ -378,6 +381,7 @@ export async function buildFileAsync(
 			projectRoot: contentBase,
 			config,
 			builtins: defaultExtensions,
+			...(options.isDev ? { buildCache: sharedExtensionBuildCache } : {}),
 		}));
 	const rawFileContent = readFileSync(resolvedFile, "utf8");
 	const content = await registry.beforeParse(rawFileContent, {
@@ -411,7 +415,7 @@ export async function buildFileAsync(
 		chapter = await registry.transformChapter(chapter, baseOpts);
 		await preloadChapterLanguages(chapter.lessons);
 		validateChapterSlugs(chapter, outDir);
-		const outPath = buildChapter(chapter, baseOpts);
+		const outPath = await buildChapterAsync(chapter, baseOpts);
 		await applyChapterHtmlTransforms(
 			registry,
 			chapter,
@@ -435,10 +439,9 @@ export async function buildFileAsync(
 		undefined,
 		path.basename(resolvedFile),
 	);
-	lesson = { ...lesson, engineSettings };
 	lesson = await registry.transformLesson(lesson, baseOpts);
 	await preloadChapterLanguages([lesson]);
-	const outPath = buildLesson(lesson, baseOpts);
+	const outPath = await buildLessonAsync(lesson, baseOpts);
 	if (hasExtensionHtmlTransform(registry)) {
 		const html = readFileSync(outPath, "utf8");
 		const next = await registry.transformHtml(html, {

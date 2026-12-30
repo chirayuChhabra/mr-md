@@ -246,6 +246,14 @@ export async function runDev(args: string[]) {
 				onClose(cleanup: ExtCleanup) {
 					cleanups.push(cleanup);
 				},
+				hot: {
+					send(event: string, payload?: unknown) {
+						server?.publish(
+							"livereload",
+							`hot:${JSON.stringify({ event, payload })}`,
+						);
+					},
+				},
 			});
 		} catch (err: unknown) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -268,6 +276,7 @@ export async function runDev(args: string[]) {
 	};
 
 	const extraWatchers = new Map<string, fs.FSWatcher>();
+	let lastBuildError: string | null = null;
 	let syncExtensionWatchers: (
 		registry: import("../extensions/registry.js").ExtensionRegistry,
 	) => void = () => {};
@@ -276,15 +285,21 @@ export async function runDev(args: string[]) {
 		logger.startSpinner("Rebuilding...");
 		try {
 			const { loadMrmdConfig } = require("../config.js");
+			const { sharedExtensionBuildCache } = require("../extensions/cache.js");
 			const { loadExtensionRegistry } = require("../extensions/loader.js");
 			const { defaultExtensions } = require("../stdlib/index.js");
 			const { buildFileAsync, buildProjectAsync } = require("../compiler.js");
+
+			if (reloadPage) {
+				sharedExtensionBuildCache.clear();
+			}
 
 			const registry = await loadExtensionRegistry({
 				projectRoot,
 				config: loadMrmdConfig(projectRoot),
 				builtins: defaultExtensions,
 				bustCache: true,
+				buildCache: sharedExtensionBuildCache,
 			});
 
 			if (isDirectory) {
@@ -315,6 +330,7 @@ export async function runDev(args: string[]) {
 			extRoutes = configured.routes;
 			extCleanups = configured.cleanups;
 			syncExtensionWatchers(registry);
+			lastBuildError = null;
 			logger.succeedSpinner(
 				`Build successful for ${path.relative(process.cwd(), targetPath) || path.basename(targetPath)}.`,
 			);
@@ -327,6 +343,7 @@ export async function runDev(args: string[]) {
 		} catch (err: unknown) {
 			logger.failSpinner(`Build failed`);
 			const msg = err instanceof Error ? err.message : String(err);
+			lastBuildError = msg;
 			logger.error(msg);
 			server?.publish("livereload", `error:${msg}`);
 		}
@@ -369,7 +386,7 @@ export async function runDev(args: string[]) {
 	};
 
 	const isExtAssetFile = (filename: string) =>
-		/\.(md|mdx|[cm]?[jt]sx?|json|css|png|jpg|jpeg|gif|svg|webp|ico)$/i.test(
+		/\.(md|mdx|[cm]?[jt]sx?|py|json|yaml|yml|toml|txt|wasm|css|png|jpg|jpeg|gif|svg|webp|ico)$/i.test(
 			filename,
 		);
 
@@ -554,45 +571,93 @@ export async function runDev(args: string[]) {
 					let text = await file.text();
 
 					const script = `<script>
-						const wsProtocol = location.protocol === "https:" ? "wss" : "ws";
-						const ws = new WebSocket(\`\${wsProtocol}://\${location.host}/\`);
+						(function() {
+							const wsProtocol = location.protocol === "https:" ? "wss" : "ws";
 							let reloadVersion = 0;
-						ws.onmessage = async (e) => { 
-								const version = ++reloadVersion;
-							if (typeof e.data === "string" && e.data.startsWith("redirect:")) {
-								window.location.href = e.data.slice(9);
-							} else if (e.data === "reload-config") {
-                                location.reload();
-                            } else if (e.data === "reload") {
-                                const url = location.href;
-                                try {
-                                    const response = await fetch(url);
-                                    if (!response.ok) throw new Error("Could not fetch the rebuilt lesson");
-                                    const next = new DOMParser().parseFromString(await response.text(), "text/html");
-                                    if (version !== reloadVersion || url !== location.href) return;
-                                    let update;
-                                    window.dispatchEvent(new CustomEvent("bk-dev-reload", {
-                                        detail: { document: next, complete: (result) => { update = result; } },
-                                    }));
-                                    if (!(await update) && version === reloadVersion && url === location.href) location.reload();
-                                } catch (error) {
-                                    if (version !== reloadVersion || url !== location.href) return;
-                                    console.error("Live reload failed:", error);
-                                    location.reload();
-                                }
-                            } else if (e.data.startsWith("error:")) {
-								const msg = e.data.slice(6);
+							let retryMs = 300;
+							function showDevError(msg) {
 								console.error("Build Error:", msg);
 								let overlay = document.getElementById("bk-dev-error");
 								if (!overlay) {
 									overlay = document.createElement("div");
 									overlay.id = "bk-dev-error";
-									overlay.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.85);color:#ff5555;padding:2rem;z-index:99999;font-family:monospace;white-space:pre-wrap;overflow:auto;backdrop-filter:blur(4px);";
+									overlay.setAttribute("role", "alertdialog");
+									overlay.style.cssText = "position:fixed;inset:0;background:rgba(12,12,14,0.92);color:#ff6b6b;padding:2rem;z-index:99999;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;backdrop-filter:blur(4px);";
+									const bar = document.createElement("div");
+									bar.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;padding-bottom:0.75rem;border-bottom:1px solid rgba(255,107,107,0.3);";
+									const title = document.createElement("strong");
+									title.textContent = "Mr. Markdown Build Error";
+									const close = document.createElement("button");
+									close.type = "button";
+									close.textContent = "Dismiss (Esc)";
+									close.style.cssText = "background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.28);border-radius:6px;padding:4px 10px;cursor:pointer;font:inherit;font-size:12px;";
+									close.onclick = () => overlay.remove();
+									bar.append(title, close);
+									const pre = document.createElement("pre");
+									pre.className = "bk-dev-error-body";
+									pre.style.cssText = "margin:0;white-space:pre-wrap;line-height:1.5;";
+									overlay.append(bar, pre);
 									document.body.appendChild(overlay);
+									const onEsc = (ev) => {
+										if (ev.key === "Escape") {
+											overlay.remove();
+											document.removeEventListener("keydown", onEsc);
+										}
+									};
+									document.addEventListener("keydown", onEsc);
 								}
-								overlay.textContent = "Build Error\\n\\n" + msg;
+								const body = overlay.querySelector(".bk-dev-error-body");
+								if (body) body.textContent = msg;
 							}
-						};
+							function connect() {
+								const ws = new WebSocket(\`\${wsProtocol}://\${location.host}/\`);
+								ws.onopen = () => { retryMs = 300; };
+								ws.onclose = () => {
+									setTimeout(connect, retryMs);
+									retryMs = Math.min(retryMs * 1.8, 5000);
+								};
+								ws.onmessage = async (e) => {
+									if (typeof e.data !== "string") return;
+									if (e.data.startsWith("hot:")) {
+										try {
+											const detail = JSON.parse(e.data.slice(4));
+											window.dispatchEvent(new CustomEvent("mrmd:hot", { detail }));
+										} catch (err) {
+											console.error("Invalid HMR message:", err);
+										}
+										return;
+									}
+									if (e.data.startsWith("error:")) {
+										showDevError(e.data.slice(6));
+										return;
+									}
+									const version = ++reloadVersion;
+									if (e.data.startsWith("redirect:")) {
+										window.location.href = e.data.slice(9);
+									} else if (e.data === "reload-config") {
+										location.reload();
+									} else if (e.data === "reload") {
+										const url = location.href;
+										try {
+											const response = await fetch(url);
+											if (!response.ok) throw new Error("Could not fetch the rebuilt lesson");
+											const next = new DOMParser().parseFromString(await response.text(), "text/html");
+											if (version !== reloadVersion || url !== location.href) return;
+											let update;
+											window.dispatchEvent(new CustomEvent("bk-dev-reload", {
+												detail: { document: next, complete: (result) => { update = result; } },
+											}));
+											if (!(await update) && version === reloadVersion && url === location.href) location.reload();
+										} catch (error) {
+											if (version !== reloadVersion || url !== location.href) return;
+											console.error("Live reload failed:", error);
+											location.reload();
+										}
+									}
+								};
+							}
+							connect();
+						})();
 					</script>`;
 
 					const lastBodyIndex = text.toLowerCase().lastIndexOf("</body>");
@@ -621,6 +686,26 @@ export async function runDev(args: string[]) {
 				});
 			}
 
+			if (
+				lastBuildError &&
+				(decodedPath === "/" || decodedPath.endsWith(".html"))
+			) {
+				const safeErr = lastBuildError
+					.replace(/&/g, "&amp;")
+					.replace(/</g, "&lt;")
+					.replace(/>/g, "&gt;");
+				return new Response(
+					`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Build Error</title></head><body style="margin:0;background:#0c0c0e;color:#ff6b6b;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;padding:2rem;"><h1 style="font-size:16px;margin-top:0;">Mr. Markdown Build Error</h1><pre style="white-space:pre-wrap;">${safeErr}</pre><script>const p=location.protocol==="https:"?"wss":"ws";const ws=new WebSocket(p+"://"+location.host+"/");ws.onmessage=(e)=>{if(e.data==="reload"||e.data==="reload-config")location.reload();};</script></body></html>`,
+					{
+						status: 500,
+						headers: {
+							"Content-Type": "text/html",
+							"Cache-Control": "no-store",
+						},
+					},
+				);
+			}
+
 			return new Response("Not found", { status: 404 });
 		};
 
@@ -642,8 +727,14 @@ export async function runDev(args: string[]) {
 
 	const wsHandler = {
 		message() {},
-		open(ws: { subscribe: (topic: string) => void }) {
+		open(ws: {
+			subscribe: (topic: string) => void;
+			send: (msg: string) => void;
+		}) {
 			ws.subscribe("livereload");
+			if (lastBuildError) {
+				ws.send(`error:${lastBuildError}`);
+			}
 		},
 	};
 

@@ -55,10 +55,15 @@ export function applyLessonDocument(
 		'meta[data-mrmd-sync="true"]',
 	) ?? []) {
 		const name = nextMeta.getAttribute("name");
-		if (
-			name &&
-			!document.head.querySelector(`meta[name="${CSS.escape(name)}"]`)
-		) {
+		if (!name) continue;
+		const existingMeta = document.head.querySelector(
+			`meta[name="${CSS.escape(name)}"]`,
+		);
+		if (existingMeta) {
+			const nextContent = nextMeta.getAttribute("content");
+			if (nextContent !== null)
+				existingMeta.setAttribute("content", nextContent);
+		} else {
 			document.head.append(document.importNode(nextMeta, true));
 		}
 	}

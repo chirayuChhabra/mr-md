@@ -92,9 +92,7 @@ Start writing your lesson here.
 `;
 
 	const lessons = [...(configuredLessons(config) ?? existing), fileName];
-	const updatedConfig = config.lessons
-		? { ...config, lessons }
-		: { ...config, content: { ...config.content, lessons } };
+	const updatedConfig = { ...config, lessons };
 	fs.writeFileSync(targetPath, content);
 	fs.writeFileSync(
 		path.join(targetDir, "mrmd.config.json"),

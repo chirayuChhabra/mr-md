@@ -4,13 +4,13 @@ import { marked, type Tokens } from "marked";
 import * as path from "path";
 import pc from "picocolors";
 import { z } from "zod";
-import { configuredBuildOptions } from "../blog-kit/configured.js";
 import {
 	extractYouTubeId,
 	extractYouTubeStart,
 	isYouTubeUrl,
 } from "../builder/utils.js";
 import { logger } from "../cli/logger.js";
+import { presentationOptions } from "../config.js";
 import type {
 	Block,
 	BuildOptions,
@@ -22,6 +22,7 @@ import type {
 	LessonMeta,
 } from "../types.js";
 import {
+	BUILTIN_BLOCK_NAMES,
 	buildExtensionBlock,
 	isExtensionDirective,
 	isExtensionTag,
@@ -61,7 +62,8 @@ export function parseLesson(
 	defaultTitle?: string,
 	filename?: string,
 ): Lesson {
-	const parsed = matter(content);
+	const normalizedContent = content.replace(/\r\n?/g, "\n");
+	const parsed = matter(normalizedContent);
 	const validation = LessonFrontmatterSchema.safeParse(parsed.data);
 
 	if (!validation.success) {
@@ -72,6 +74,30 @@ export function parseLesson(
 		throw new Error("Invalid Frontmatter in Lesson");
 	}
 	const data = validation.data;
+
+	const bodyStartIdx = Math.max(
+		0,
+		normalizedContent.length - parsed.content.length,
+	);
+	let frontmatterLineOffset = 0;
+	for (let i = 0; i < bodyStartIdx; i++) {
+		if (normalizedContent.charCodeAt(i) === 10) frontmatterLineOffset++;
+	}
+	let tokenCursor = 0;
+	const locateToken = (raw: string) => {
+		const idx = parsed.content.indexOf(raw, tokenCursor);
+		const pos = idx !== -1 ? idx : tokenCursor;
+		if (idx !== -1) tokenCursor = idx + raw.length;
+		let linesBefore = 0;
+		for (let i = 0; i < pos; i++) {
+			if (parsed.content.charCodeAt(i) === 10) linesBefore++;
+		}
+		return {
+			...(filename ? { file: filename } : {}),
+			line: frontmatterLineOffset + linesBefore + 1,
+			column: 1,
+		};
+	};
 
 	const tokens = marked.lexer(parsed.content);
 
@@ -114,6 +140,7 @@ export function parseLesson(
 	let strippedTitle = false;
 	for (let tokenIdx = 0; tokenIdx < tokens.length; tokenIdx++) {
 		const token = tokens[tokenIdx];
+		const tokenLoc = locateToken(token.raw);
 		if (
 			token.type === "heading" &&
 			token.depth === 1 &&
@@ -257,6 +284,7 @@ export function parseLesson(
 							completeTag.tag,
 							completeTag.attrString,
 							completeTag.body,
+							tokenLoc,
 						),
 					);
 					continue;
@@ -270,6 +298,7 @@ export function parseLesson(
 				!openTag.selfClosing &&
 				isExtensionTag(openTag.tag, options)
 			) {
+				const loc = tokenLoc;
 				const afterOpen = trimmedText.slice(openTag.endIndex);
 				const startDepth = updateTagDepth(afterOpen, openTag.tag, 1);
 				if (startDepth.depth === 0 && startDepth.closeStart !== -1) {
@@ -279,6 +308,7 @@ export function parseLesson(
 							openTag.tag,
 							openTag.attrString,
 							afterOpen.slice(0, startDepth.closeStart),
+							loc,
 						),
 					);
 					const trailing = afterOpen.slice(startDepth.closeEnd).trim();
@@ -313,9 +343,17 @@ export function parseLesson(
 						collected += nextRaw;
 					}
 					if (endIdx !== -1) {
+						for (let k = tokenIdx + 1; k <= endIdx; k++) {
+							locateToken(tokens[k].raw);
+						}
 						flushMarkdown();
 						blocks.push(
-							buildExtensionBlock(openTag.tag, openTag.attrString, collected),
+							buildExtensionBlock(
+								openTag.tag,
+								openTag.attrString,
+								collected,
+								loc,
+							),
 						);
 						if (trailingAfterClose) {
 							const extraTokens = marked.lexer(trailingAfterClose);
@@ -338,6 +376,7 @@ export function parseLesson(
 				const fenceLenMin = openDirMatch[1].length;
 				const extName = openDirMatch[2].toLowerCase();
 				if (isExtensionDirective(extName, options)) {
+					const loc = tokenLoc;
 					const rest = openDirMatch[4] ?? "";
 					const inlineClose = rest
 						? updateDirectiveDepth(rest, extName, 1, fenceLenMin)
@@ -349,6 +388,7 @@ export function parseLesson(
 								extName,
 								openDirMatch[3] || "",
 								rest.slice(0, inlineClose.closeStart),
+								loc,
 							),
 						);
 						const trailing = inlineClose.afterClose.trim();
@@ -385,9 +425,17 @@ export function parseLesson(
 						collected += nextRaw;
 					}
 					if (endIdx !== -1) {
+						for (let k = tokenIdx + 1; k <= endIdx; k++) {
+							locateToken(tokens[k].raw);
+						}
 						flushMarkdown();
 						blocks.push(
-							buildExtensionBlock(extName, openDirMatch[3] || "", collected),
+							buildExtensionBlock(
+								extName,
+								openDirMatch[3] || "",
+								collected,
+								loc,
+							),
 						);
 						if (trailingAfterClose) {
 							const extraTokens = marked.lexer(trailingAfterClose);
@@ -396,6 +444,24 @@ export function parseLesson(
 						tokenIdx = endIdx;
 						continue;
 					}
+				} else if (
+					options.extensionRegistry &&
+					!BUILTIN_BLOCK_NAMES.has(extName)
+				) {
+					const locStr = tokenLoc.file
+						? `${tokenLoc.file}:${tokenLoc.line}:1`
+						: `line ${tokenLoc.line}`;
+					const msg = `Unknown directive ":::${extName}" at ${locStr}. Did you forget to add its extension in mrmd.config.json (e.g. \`mr-md add <pkg>\`)?`;
+					options.extensionRegistry.recordDiagnostic(
+						{
+							severity: "warning",
+							code: "UNKNOWN_EXTENSION_BLOCK",
+							message: msg,
+							...tokenLoc,
+						},
+						options,
+					);
+					logger.warn(`  ⚠ ${msg}`);
 				}
 			}
 			const inlineCompleteTag = matchCompleteTag(rawTrimmed);
@@ -406,6 +472,7 @@ export function parseLesson(
 						inlineCompleteTag.tag,
 						inlineCompleteTag.attrString,
 						inlineCompleteTag.body,
+						tokenLoc,
 					),
 				);
 				continue;
@@ -416,6 +483,7 @@ export function parseLesson(
 				!inlineOpenTag.selfClosing &&
 				isExtensionTag(inlineOpenTag.tag, options)
 			) {
+				const loc = tokenLoc;
 				const afterOpen = rawTrimmed.slice(inlineOpenTag.endIndex);
 				const startDepth = updateTagDepth(afterOpen, inlineOpenTag.tag, 1);
 				if (startDepth.depth === 0 && startDepth.closeStart !== -1) {
@@ -425,6 +493,7 @@ export function parseLesson(
 							inlineOpenTag.tag,
 							inlineOpenTag.attrString,
 							afterOpen.slice(0, startDepth.closeStart),
+							loc,
 						),
 					);
 					const trailing = afterOpen.slice(startDepth.closeEnd).trim();
@@ -443,7 +512,11 @@ export function parseLesson(
 
 	flushMarkdown();
 
-	return { meta, blocks };
+	return {
+		meta,
+		blocks,
+		...(filename ? { sourceFile: filename } : {}),
+	};
 }
 
 const ChapterFrontmatterSchema = z
@@ -682,11 +755,15 @@ export async function parseChapterAsync(
 	return { meta, lessons };
 }
 
-import { presentationOptions } from "../blog-kit/settings.js";
 import { copyAssets } from "../builder/utils.js";
 import { validateLesson } from "../builder/validation.js";
 import type { PhoneAppData } from "../phone-app-data.js";
-import { render, renderChapter } from "../renderer/index.js";
+import {
+	render,
+	renderAsync,
+	renderChapter,
+	renderChapterAsync,
+} from "../renderer/index.js";
 import { phoneRouteFromHtml } from "../renderer/phone-app.js";
 
 function safeOutputPath(outDir: string, filename: string): string {
@@ -748,6 +825,33 @@ function writeLessonHtml(
 	return { outPath, html };
 }
 
+async function writeLessonHtmlAsync(
+	lesson: Lesson,
+	options: BuildOptions = {},
+	skipAssets = false,
+): Promise<{ outPath: string; html: string }> {
+	const outDir = path.resolve(options.outDir || "./out");
+	const filename = `${lesson.meta.slug}.html`;
+	const outPath = safeOutputPath(outDir, filename);
+	const lessonOptions = {
+		...pageBuildOptions(options, outDir, outPath),
+		contentBase: lesson.meta.contentBase || options.contentBase,
+	};
+	validateLesson(lesson.meta, lesson.blocks, lessonOptions);
+	const html = await renderAsync(lesson, lessonOptions);
+	const outPathDir = path.dirname(outPath);
+	if (!fs.existsSync(outPathDir)) fs.mkdirSync(outPathDir, { recursive: true });
+	fs.writeFileSync(outPath, html, "utf-8");
+	if (options.standalone === false && !skipAssets) {
+		copyAssets(outDir);
+	}
+	const relPath = path.relative(process.cwd(), outPath);
+	logger.log(
+		`  ${pc.gray("├─")} ${pc.green(relPath)} ${pc.gray(`(${lesson.blocks.length} blocks)`)}`,
+	);
+	return { outPath, html };
+}
+
 export function buildLesson(
 	lesson: Lesson,
 	options: BuildOptions = {},
@@ -755,11 +859,23 @@ export function buildLesson(
 	return writeLessonHtml(lesson, options, false).outPath;
 }
 
+export async function buildLessonAsync(
+	lesson: Lesson,
+	options: BuildOptions = {},
+): Promise<string> {
+	const { outPath } = await writeLessonHtmlAsync(lesson, options, false);
+	if (options.standalone === false && options.extensionRegistry) {
+		options.extensionRegistry.flushEmittedAssets(
+			path.resolve(options.outDir || "./out"),
+		);
+	}
+	return outPath;
+}
+
 export function buildChapter(
 	chapter: Chapter,
 	options: BuildOptions = {},
 ): string {
-	options = configuredBuildOptions(options);
 	options = presentationOptions(options, chapter.presentation);
 	options = { ...options, standalone: options.standalone ?? false };
 	if (!options.standalone && options.engineNavigation !== "document")
@@ -799,6 +915,70 @@ export function buildChapter(
 	}
 	if (options.standalone === false) {
 		copyAssets(outDir);
+	}
+	if (options.phoneApp) {
+		const courseRoute = phoneRouteFromHtml(html, chapter.meta.title, true);
+		phoneData.routes["index.html"] = courseRoute;
+		if (chapter.meta.slug)
+			phoneData.routes[`${chapter.meta.slug}.html`] = courseRoute;
+		fs.writeFileSync(
+			path.join(outDir, "assets/phone-app.json"),
+			JSON.stringify(phoneData),
+		);
+	}
+	const relPath = path.relative(process.cwd(), outPath);
+	logger.log(
+		`  ${pc.gray("├─")} ${pc.green(relPath)} ${pc.gray(`(${chapter.lessons.length} lessons)`)}`,
+	);
+	return outPath;
+}
+
+export async function buildChapterAsync(
+	chapter: Chapter,
+	options: BuildOptions = {},
+): Promise<string> {
+	options = presentationOptions(options, chapter.presentation);
+	options = { ...options, standalone: options.standalone ?? false };
+	if (!options.standalone && options.engineNavigation !== "document")
+		options.phoneApp = "assets/phone-app.json";
+	const phoneData: PhoneAppData = {
+		version: 1,
+		home: "index.html",
+		routes: {},
+	};
+	for (const lesson of chapter.lessons) {
+		const { html } = await writeLessonHtmlAsync(lesson, options, true);
+		if (options.phoneApp)
+			phoneData.routes[`${lesson.meta.slug}.html`] = phoneRouteFromHtml(
+				html,
+				lesson.meta.title,
+				false,
+			);
+	}
+	const outDir = path.resolve(options.outDir || "./out");
+	const outPath = path.join(outDir, "index.html");
+	const html = await renderChapterAsync(
+		chapter,
+		pageBuildOptions(options, outDir, outPath),
+	);
+	const outPathDir = path.dirname(outPath);
+	if (!fs.existsSync(outPathDir)) fs.mkdirSync(outPathDir, { recursive: true });
+	fs.writeFileSync(outPath, html, "utf-8");
+	if (chapter.meta.slug && chapter.meta.slug !== "index") {
+		const aliasPath = safeOutputPath(outDir, `${chapter.meta.slug}.html`);
+		fs.mkdirSync(path.dirname(aliasPath), { recursive: true });
+		const aliasHtml =
+			path.dirname(aliasPath) === outDir
+				? html
+				: await renderChapterAsync(
+						chapter,
+						pageBuildOptions(options, outDir, aliasPath),
+					);
+		fs.writeFileSync(aliasPath, aliasHtml, "utf-8");
+	}
+	if (options.standalone === false) {
+		copyAssets(outDir);
+		options.extensionRegistry?.flushEmittedAssets(outDir);
 	}
 	if (options.phoneApp) {
 		const courseRoute = phoneRouteFromHtml(html, chapter.meta.title, true);

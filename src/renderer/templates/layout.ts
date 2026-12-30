@@ -105,8 +105,14 @@ export function renderLayout(
 	const ui = opts.ui ?? "standard";
 	const safeFont = opts.font ? opts.font.replace(/[;{}<>\\]/g, "") : "";
 	const presentation = opts.presentation ?? {};
+	const slug = _isChapter
+		? (slotSubject.chapter?.meta.slug ?? "index")
+		: (slotSubject.lesson?.meta.slug ?? "");
 	const pageSettings = {
 		settings: presentation,
+		kind: _isChapter ? "chapter" : "lesson",
+		slug,
+		title,
 		theme: opts.theme ?? "auto",
 		palette,
 		ui,

@@ -26,7 +26,17 @@ export const OFFICIAL_EXTENSION_NAMES = new Set<string>([
 
 const EXT_DOM_PURIFY_CONFIG = {
 	USE_PROFILES: { html: true, mathMl: true, svg: true },
-	FORBID_TAGS: ["script", "iframe", "object", "embed", "base", "meta"],
+	FORBID_TAGS: [
+		"script",
+		"style",
+		"link",
+		"template",
+		"iframe",
+		"object",
+		"embed",
+		"base",
+		"meta",
+	],
 	FORBID_ATTR: ["formaction"],
 	ALLOW_DATA_ATTR: true,
 	ADD_TAGS: [
@@ -70,10 +80,45 @@ const EXT_DOM_PURIFY_CONFIG = {
 	],
 };
 
+/**
+ * Derive capabilities automatically from the hooks an extension defines, merged
+ * with any explicitly declared `permissions` (such as `"rawHtml"`).
+ */
+export function deriveExtensionPermissions(
+	extension: MrmdExtension,
+): ExtensionPermission[] {
+	const derived = new Set<ExtensionPermission>(extension.permissions ?? []);
+	if (extension.beforeParse || extension.markdown) derived.add("parse");
+	if (extension.blocks && Object.keys(extension.blocks).length > 0) {
+		derived.add("blocks");
+		for (const handler of Object.values(extension.blocks)) {
+			if (handler?.island?.entry) {
+				derived.add("scripts");
+			}
+		}
+	}
+	if (extension.transformLesson || extension.transformChapter) {
+		derived.add("ast");
+	}
+	if (
+		(extension.slots && Object.keys(extension.slots).length > 0) ||
+		extension.activityBar
+	) {
+		derived.add("slots");
+	}
+	if (extension.layout || extension.chapterLayout) derived.add("layout");
+	if (extension.transformHtml) derived.add("html");
+	if (extension.styles && extension.styles.length > 0) derived.add("assets");
+	if (extension.clientEntry) derived.add("scripts");
+	if (extension.buildEnd) derived.add("build");
+	if (extension.configureServer) derived.add("server");
+	return Array.from(derived);
+}
+
 export function getSecurityMode(
 	policy?: ExtensionSecurityPolicy,
 ): ExtensionSecurityMode {
-	return policy?.mode ?? "restricted";
+	return policy?.mode ?? "trusted";
 }
 
 export function validateDeclaredPermissions(extension: MrmdExtension): void {
@@ -92,19 +137,46 @@ export function resolveEffectivePermissions(
 	policy?: ExtensionSecurityPolicy,
 	official = false,
 ): Set<ExtensionPermission> | "all" {
+	const explicitMode = policy?.mode;
 	const mode = getSecurityMode(policy);
-	if (mode === "trusted") return "all";
-
-	const effective = new Set<ExtensionPermission>();
 	const name = extension.name.trim();
 	const allowList =
 		policy?.allow && Object.hasOwn(policy.allow, name)
 			? (policy.allow[name] ?? [])
 			: [];
 
+	if (mode === "trusted") {
+		// Explicit `mode: "trusted"` grants full privileges (unless allowRawHtml === false).
+		if (explicitMode === "trusted") {
+			if (policy?.allowRawHtml === false) {
+				const allMinusRaw = new Set<ExtensionPermission>(EXTENSION_PERMISSIONS);
+				allMinusRaw.delete("rawHtml");
+				return allMinusRaw;
+			}
+			return "all";
+		}
+		// Default trusted mode: all hook capabilities work out of the box; HTML stays
+		// sanitized unless the extension explicitly opts into `"rawHtml"` (or allow-listed).
+		const effective = new Set<ExtensionPermission>(
+			EXTENSION_PERMISSIONS.filter((p) => p !== "rawHtml"),
+		);
+		const declaredRaw = extension.permissions?.includes("rawHtml") ?? false;
+		if (
+			policy?.allowRawHtml !== false &&
+			(declaredRaw || allowList.includes("rawHtml"))
+		) {
+			effective.add("rawHtml");
+		}
+		return effective;
+	}
+
+	const effective = new Set<ExtensionPermission>();
 	if (mode === "restricted") {
 		const isOfficial = official && OFFICIAL_EXTENSION_NAMES.has(name);
-		for (const perm of extension.permissions ?? []) {
+		const sourcePerms = extension.permissions
+			? extension.permissions
+			: deriveExtensionPermissions(extension);
+		for (const perm of sourcePerms) {
 			if (isOfficial || !PRIVILEGED_PERMISSIONS.has(perm)) {
 				effective.add(perm);
 			}
@@ -130,13 +202,6 @@ export function hasPermission(
 	official = false,
 ): boolean {
 	if (builtin) return true;
-	const mode = getSecurityMode(policy);
-	if (mode === "trusted") {
-		if (permission === "rawHtml" && policy?.allowRawHtml === false) {
-			return false;
-		}
-		return true;
-	}
 	const effective = resolveEffectivePermissions(extension, policy, official);
 	if (effective === "all") return true;
 	return effective.has(permission);
@@ -153,9 +218,11 @@ export function assertPermission(
 	if (hasPermission(extension, permission, policy, builtin, official)) return;
 	const mode = getSecurityMode(policy);
 	const hint =
-		mode === "restricted" && PRIVILEGED_PERMISSIONS.has(permission)
-			? ` Add it to extensionSecurity.allow["${extension.name}"] or set extensionSecurity.mode to "trusted".`
-			: ` Declare "${permission}" in permissions, add it to extensionSecurity.allow["${extension.name}"], or set extensionSecurity.mode to "trusted".`;
+		permission === "rawHtml" && !policy?.mode
+			? ` Declare "rawHtml" in permissions or add it to extensionSecurity.allow["${extension.name}"].`
+			: mode === "restricted" && PRIVILEGED_PERMISSIONS.has(permission)
+				? ` Add it to extensionSecurity.allow["${extension.name}"] or set extensionSecurity.mode to "trusted".`
+				: ` Declare "${permission}" in permissions, add it to extensionSecurity.allow["${extension.name}"], or set extensionSecurity.mode to "trusted".`;
 	throw new Error(
 		`Extension "${extension.name}" denied permission "${permission}" for ${hook} (security mode: ${mode}).${hint}`,
 	);
@@ -171,7 +238,32 @@ export function shouldSanitizeExtensionHtml(
 	return !hasPermission(extension, "rawHtml", policy, false, official);
 }
 
+let mrmdAttrHookInstalled = false;
+
+function ensureMrmdSanitizeHook(): void {
+	if (mrmdAttrHookInstalled) return;
+	mrmdAttrHookInstalled = true;
+	DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
+		const name = data.attrName.toLowerCase();
+		// Prevent untrusted HTML from injecting core island/runtime attributes
+		// (especially `data-mrmd-island-entry`, which triggers dynamic import()).
+		if (
+			name === "data-mrmd-island-entry" ||
+			name === "data-mrmd-island" ||
+			name === "data-mrmd-hydrate" ||
+			name === "data-mrmd-phone-view" ||
+			name === "data-mrmd-trusted" ||
+			name === "data-mrmd-ext-action" ||
+			name === "data-mrmd-action-id"
+		) {
+			data.keepAttr = false;
+			node.removeAttribute?.(data.attrName);
+		}
+	});
+}
+
 export function sanitizeExtensionHtml(html: string): string {
+	ensureMrmdSanitizeHook();
 	return DOMPurify.sanitize(html, EXT_DOM_PURIFY_CONFIG);
 }
 

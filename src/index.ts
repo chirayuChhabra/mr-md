@@ -1,35 +1,3 @@
-export { configuredBuildOptions } from "./blog-kit/configured.js";
-export type {
-	BlockEngine,
-	BlockRenderContext,
-	BlockRenderResult,
-	BlogKit,
-	BlogKitEngine,
-	BlogKitEngineIssue,
-	BlogKitEngines,
-	ChapterEngine,
-	LayoutEngine,
-} from "./blog-kit/contracts.js";
-export {
-	BLOG_KIT_API_VERSION,
-	BlogKitEngineError,
-} from "./blog-kit/contracts.js";
-export {
-	blogKit,
-	createBlogKit,
-	defaultBlogKitEngines,
-} from "./blog-kit/engine.js";
-export type {
-	CodeEngine,
-	ContentEngine,
-	EngineContext,
-	EngineOutput,
-	SectionEngine,
-	SectionEngines,
-	SimulationEngine,
-	TestingEngine,
-	ThemeEngine,
-} from "./blog-kit/sections.js";
 export type {
 	CompiledDocument,
 	CompiledProjectWithExtensions,
@@ -42,30 +10,46 @@ export {
 	compileProjectAsync,
 } from "./compiler.js";
 export type {
-	BlogKitSettings,
 	ConfigIssue,
-	EngineSectionName,
+	LessonEntry,
 	MrmdConfig,
+	PresentationSettings,
 } from "./config.js";
 export {
-	blogKitSettingsSchema,
 	configuredLessons,
-	engineSectionSchema,
-	engineSections,
+	lessonConfiguration,
+	lessonSettings,
 	loadMrmdConfig,
 	MrmdConfigError,
 	mrmdConfigJsonSchema,
 	mrmdConfigSchema,
+	presentationOptions,
+	presentationSettingsSchema,
+	projectSettings,
 	resolveSettings,
 	validateMrmdConfig,
 } from "./config.js";
 export {
+	defineBlock,
+	defineExtension,
+	MRMD_EXTENSION_API_VERSION,
+	type MrmdExtension,
+} from "./kit/index.js";
+export {
 	buildChapter,
+	buildChapterAsync,
 	buildLesson,
+	buildLessonAsync,
 	parseChapter,
 	parseLesson,
 } from "./parser/mdx.js";
-export { render } from "./renderer/index.js";
+export {
+	type RenderedLessonResult,
+	render,
+	renderAsync,
+	renderChapter,
+	renderChapterAsync,
+} from "./renderer/index.js";
 export {
 	ensureLanguageLoaded,
 	initHighlighter,
@@ -81,9 +65,12 @@ export type {
 	BlockType,
 	BuildOptions,
 	CalloutBlock,
+	Chapter,
+	ChapterMeta,
 	ColumnItem,
 	ColumnsBlock,
 	ColumnsOptions,
+	ExtensionBlock,
 	HeadingBlock,
 	ImageBlock,
 	Lesson,

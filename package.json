@@ -15,9 +15,20 @@
       "default": "./dist/index.js"
     },
     "./config.schema.json": "./dist/config.schema.json",
-    "./blog-kit": {
-      "types": "./dist/blog-kit/engine.d.ts",
-      "import": "./dist/blog-kit/engine.js"
+    "./kit": {
+      "types": "./dist/kit/index.d.ts",
+      "import": "./dist/kit/index.js",
+      "default": "./dist/kit/index.js"
+    },
+    "./kit/client": {
+      "types": "./dist/kit/client.d.ts",
+      "import": "./dist/kit/client.js",
+      "default": "./dist/kit/client.js"
+    },
+    "./kit/testing": {
+      "types": "./dist/kit/testing.d.ts",
+      "import": "./dist/kit/testing.js",
+      "default": "./dist/kit/testing.js"
     },
     "./extensions": {
       "types": "./dist/extensions/index.d.ts",
@@ -48,6 +59,8 @@
     "lint": "biome lint .",
     "format": "biome format --write .",
     "check": "biome check --write .",
+    "api:check": "bun scripts/api-report.ts",
+    "api:update": "bun scripts/api-report.ts --update",
     "prepare": "husky"
   },
   "lint-staged": {

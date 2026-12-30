@@ -428,10 +428,7 @@ function makeRendererOverrides(
 			return '<hr class="bk-divider">';
 		},
 		code({ text, lang }: { text: string; lang?: string }) {
-			const opts = getState()?.options;
-			return opts?.codeRenderer
-				? opts.codeRenderer({ code: text, language: lang ?? "", options: opts })
-				: renderCodeBlock(text, lang);
+			return renderCodeBlock(text, lang);
 		},
 		image({
 			href,

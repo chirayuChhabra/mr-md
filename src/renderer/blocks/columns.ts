@@ -30,8 +30,7 @@ export function renderColumns(
 									column.latex != null
 										? `<div class="bk-latex-block">${sanitizeHtml(katex.renderToString(column.latex, { throwOnError: false, displayMode: true }))}</div>`
 										: column.code != null
-											? options.extensionRegistry?.hasMarkdownExtensions() ||
-												options.codeRenderer
+											? options.extensionRegistry?.hasMarkdownExtensions()
 												? mdToHtml(
 														`\`\`\`\n${column.code}\n\`\`\``,
 														options,

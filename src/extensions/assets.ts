@@ -8,10 +8,28 @@ import {
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { logger } from "../cli/logger.js";
 import type { ExtensionRegistry } from "./registry.js";
 import { assertPermission } from "./security.js";
 import type { ExtensionAsset } from "./types.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function resolveOwnKitClientPath(): string | undefined {
+	const candidates = [
+		path.resolve(__dirname, "../kit/client.js"),
+		path.resolve(__dirname, "../kit/client.ts"),
+		path.resolve(__dirname, "../../dist/kit/client.js"),
+	];
+	for (const candidate of candidates) {
+		if (existsSync(candidate) && statSync(candidate).isFile()) {
+			return realpathSync(candidate);
+		}
+	}
+	return undefined;
+}
 
 function copyAssetWithoutSourceEvent(src: string, dest: string): void {
 	const srcStat = statSync(src);
@@ -54,7 +72,7 @@ function resolveConfinedAsset(
 	baseDir: string,
 	relPath: string,
 	extName: string,
-	kind: "style" | "clientEntry",
+	kind: "style" | "clientEntry" | "islandEntry",
 ): string {
 	const realBase = realpathSync(baseDir);
 	const candidate = path.resolve(realBase, relPath);
@@ -81,14 +99,306 @@ function resolveConfinedAsset(
 	return realTarget;
 }
 
+async function bundleBrowserEntry(opts: {
+	entrySrc: string;
+	baseDir: string;
+	extName: string;
+	extId: string;
+	extOutDir: string;
+	outBase: string;
+	standalone: boolean;
+	emittedStyleHrefs: Set<string>;
+	usedStyleNames: Set<string>;
+	assets: ExtensionAsset[];
+}): Promise<{ href: string; inlineContent?: string }> {
+	const {
+		entrySrc,
+		baseDir,
+		extName,
+		extId,
+		extOutDir,
+		outBase,
+		standalone,
+		emittedStyleHrefs,
+		usedStyleNames,
+		assets,
+	} = opts;
+	const extNameLower = path.extname(entrySrc).toLowerCase();
+	const isTransformRequired = /\.(ts|tsx|mts|cts|jsx)$/i.test(extNameLower);
+	const outName = `${outBase}.js`;
+	const kitClientPath = resolveOwnKitClientPath();
+
+	const bunRuntime = (
+		globalThis as unknown as {
+			Bun?: {
+				build?: (opts: Record<string, unknown>) => Promise<{
+					success: boolean;
+					logs: Array<{ message: string }>;
+					outputs?: Array<{
+						path?: string;
+						type?: string;
+						text: () => Promise<string>;
+					}>;
+				}>;
+			};
+		}
+	).Bun;
+
+	let inlineContent: string | undefined;
+	if (typeof bunRuntime?.build === "function") {
+		const realBase = realpathSync(baseDir);
+		let escapeError: Error | undefined;
+		const recordEscape = (importPath: string) => {
+			if (!escapeError) {
+				escapeError = new Error(
+					`Extension "${extName}" clientEntry import escapes extension directory: ${importPath}`,
+				);
+			}
+		};
+		const confineImportsPlugin = {
+			name: "mrmd-confine-ext-imports",
+			setup(build: {
+				onResolve: (
+					filter: { filter: RegExp },
+					callback: (args: { path: string; resolveDir: string }) => unknown,
+				) => void;
+				onLoad?: (
+					filter: { filter: RegExp },
+					callback: (args: { path: string }) => unknown,
+				) => void;
+			}) {
+				build.onResolve({ filter: /.*/ }, (args) => {
+					// Always resolve `mr-md/kit/client` to mr-md's own tiny browser SDK so
+					// local, scaffolded, hoisted, and global-CLI extensions bundle cleanly.
+					if (args.path === "mr-md/kit/client" && kitClientPath) {
+						return { path: kitClientPath };
+					}
+					if (args.path.toLowerCase().startsWith("file:")) {
+						recordEscape(args.path);
+						return { path: "mrmd-escape-blocked", external: true };
+					}
+					if (!args.path.startsWith(".") && !path.isAbsolute(args.path)) {
+						// Block node_modules escapes outside realBase (mr-md/kit/client is explicitly allowed above).
+						let dir = args.resolveDir;
+						while (dir) {
+							const nmCandidate = path.join(dir, "node_modules", args.path);
+							const nmProbes = [
+								nmCandidate,
+								`${nmCandidate}.ts`,
+								`${nmCandidate}.tsx`,
+								`${nmCandidate}.mts`,
+								`${nmCandidate}.cts`,
+								`${nmCandidate}.js`,
+								`${nmCandidate}.jsx`,
+								`${nmCandidate}.mjs`,
+								`${nmCandidate}.cjs`,
+							];
+							for (const probe of nmProbes) {
+								if (!existsSync(probe)) continue;
+								const realTarget = realpathSync(probe);
+								const rel = path.relative(realBase, realTarget);
+								if (
+									rel === ".." ||
+									rel.startsWith(`..${path.sep}`) ||
+									path.isAbsolute(rel)
+								) {
+									recordEscape(args.path);
+									return { path: "mrmd-escape-blocked", external: true };
+								}
+							}
+							const parent = path.dirname(dir);
+							if (parent === dir) break;
+							dir = parent;
+						}
+						return undefined;
+					}
+					const candidate = path.resolve(args.resolveDir, args.path);
+					if (
+						kitClientPath &&
+						args.resolveDir === path.dirname(kitClientPath)
+					) {
+						return undefined;
+					}
+					const rawRel = path.relative(realBase, candidate);
+					if (
+						rawRel === ".." ||
+						rawRel.startsWith(`..${path.sep}`) ||
+						path.isAbsolute(rawRel)
+					) {
+						recordEscape(args.path);
+						return { path: "mrmd-escape-blocked", external: true };
+					}
+					const probePaths = [
+						candidate,
+						`${candidate}.ts`,
+						`${candidate}.tsx`,
+						`${candidate}.mts`,
+						`${candidate}.cts`,
+						`${candidate}.js`,
+						`${candidate}.jsx`,
+						`${candidate}.mjs`,
+						`${candidate}.cjs`,
+						path.join(candidate, "index.ts"),
+						path.join(candidate, "index.tsx"),
+						path.join(candidate, "index.mts"),
+						path.join(candidate, "index.cts"),
+						path.join(candidate, "index.js"),
+						path.join(candidate, "index.jsx"),
+						path.join(candidate, "index.mjs"),
+						path.join(candidate, "index.cjs"),
+					];
+					for (const probe of probePaths) {
+						if (!existsSync(probe)) continue;
+						const realTarget = realpathSync(probe);
+						const rel = path.relative(realBase, realTarget);
+						if (
+							rel === ".." ||
+							rel.startsWith(`..${path.sep}`) ||
+							path.isAbsolute(rel)
+						) {
+							recordEscape(args.path);
+							return { path: "mrmd-escape-blocked", external: true };
+						}
+					}
+					return undefined;
+				});
+				build.onLoad?.({ filter: /.*/ }, (args) => {
+					if (!args.path || !existsSync(args.path)) return undefined;
+					const realTarget = realpathSync(args.path);
+					if (
+						realTarget === kitClientPath ||
+						(kitClientPath &&
+							path.dirname(realTarget) === path.dirname(kitClientPath))
+					) {
+						return undefined;
+					}
+					const rel = path.relative(realBase, realTarget);
+					if (
+						rel === ".." ||
+						rel.startsWith(`..${path.sep}`) ||
+						path.isAbsolute(rel)
+					) {
+						recordEscape(args.path);
+						return { contents: "", loader: "js" };
+					}
+					return undefined;
+				});
+			},
+		};
+		if (!standalone) {
+			mkdirSync(extOutDir, { recursive: true });
+		}
+		let result: {
+			success: boolean;
+			logs: Array<{ message: string }>;
+			outputs?: Array<{
+				path?: string;
+				type?: string;
+				text: () => Promise<string>;
+			}>;
+		};
+		try {
+			result = await bunRuntime.build({
+				entrypoints: [entrySrc],
+				...(standalone
+					? {}
+					: {
+							outdir: extOutDir,
+							naming: {
+								entry: `${outBase}.[ext]`,
+								chunk: "[name]-[hash].[ext]",
+								asset: "[name]-[hash].[ext]",
+							},
+						}),
+				target: "browser",
+				format: "esm",
+				minify: process.env.NODE_ENV === "production",
+				plugins: [confineImportsPlugin],
+			});
+		} catch (error) {
+			if (escapeError) throw escapeError;
+			throw error;
+		}
+		if (escapeError) throw escapeError;
+		if (!result.success) {
+			const messages = result.logs.map((l) => l.message).join("\n");
+			throw new Error(
+				`Failed to bundle clientEntry for extension "${extName}":\n${messages}`,
+			);
+		}
+		const outputs = result.outputs ?? [];
+		const cssOutputs = outputs.filter(
+			(o) =>
+				o.path?.toLowerCase().endsWith(".css") ||
+				o.type?.toLowerCase().includes("css"),
+		);
+		if (standalone) {
+			const jsOutput =
+				outputs.find(
+					(o) =>
+						o.path?.toLowerCase().endsWith(".js") ||
+						o.type?.toLowerCase().includes("javascript"),
+				) ?? outputs[0];
+			if (!jsOutput) {
+				throw new Error(
+					`Failed to inline clientEntry for extension "${extName}": empty build output`,
+				);
+			}
+			inlineContent = await jsOutput.text();
+			for (let i = 0; i < cssOutputs.length; i++) {
+				const cssOut = cssOutputs[i];
+				const rawCssName = cssOut.path
+					? path.basename(cssOut.path)
+					: `bundle-${i}.css`;
+				const cssText = await cssOut.text();
+				const baseHref = `assets/ext/${extId}/${rawCssName}`;
+				if (emittedStyleHrefs.has(baseHref.toLowerCase())) continue;
+				emittedStyleHrefs.add(baseHref.toLowerCase());
+				assets.push({
+					kind: "style",
+					href: baseHref,
+					inlineContent: cssText,
+				});
+			}
+		} else {
+			for (const cssOut of cssOutputs) {
+				if (!cssOut.path) continue;
+				const cssName = path.basename(cssOut.path);
+				const baseHref = `assets/ext/${extId}/${cssName}`;
+				if (emittedStyleHrefs.has(baseHref.toLowerCase())) continue;
+				emittedStyleHrefs.add(baseHref.toLowerCase());
+				usedStyleNames.add(cssName.toLowerCase());
+				assets.push({
+					kind: "style",
+					href: baseHref,
+				});
+			}
+		}
+	} else if (isTransformRequired) {
+		throw new Error(
+			`Bundling "${entrySrc}" for extension "${extName}" requires Bun runtime.`,
+		);
+	} else if (standalone) {
+		inlineContent = readFileSync(entrySrc, "utf8");
+	} else {
+		mkdirSync(extOutDir, { recursive: true });
+		copyAssetWithoutSourceEvent(entrySrc, path.join(extOutDir, outName));
+	}
+
+	return {
+		href: `assets/ext/${extId}/${outName}`,
+		...(inlineContent !== undefined ? { inlineContent } : {}),
+	};
+}
+
 export interface EmitExtensionAssetsOptions {
 	standalone?: boolean;
 }
 
 /**
- * Copies extension stylesheets and bundles/copies extension clientEntry scripts
- * into `<outDir>/assets/ext/<ext-id>/`, returning the relative URLs to inject.
- * When `standalone` is true, also populates `inlineContent` for single-file HTML.
+ * Copies extension stylesheets and bundles/copies extension `clientEntry` and
+ * per-block `island.entry` scripts into `<outDir>/assets/ext/<ext-id>/`,
+ * returning the relative URLs to inject.
  */
 export async function emitExtensionAssets(
 	registry: ExtensionRegistry,
@@ -107,7 +417,12 @@ export async function emitExtensionAssets(
 	} of registry.getLoaded()) {
 		const hasStyles = Boolean(extension.styles?.length);
 		const hasClient = Boolean(extension.clientEntry);
-		if (!hasStyles && !hasClient) continue;
+		const islandBlocks = Object.entries(extension.blocks ?? {}).filter(
+			([, handler]) => Boolean(handler?.island?.entry),
+		);
+		const hasIslands = islandBlocks.length > 0;
+		if (!hasStyles && !hasClient && !hasIslands) continue;
+
 		if (hasStyles) {
 			assertPermission(
 				extension,
@@ -118,11 +433,11 @@ export async function emitExtensionAssets(
 				official,
 			);
 		}
-		if (hasClient) {
+		if (hasClient || hasIslands) {
 			assertPermission(
 				extension,
 				"scripts",
-				"clientEntry",
+				hasClient ? "clientEntry" : "blocks.island.entry",
 				registry.getSecurityPolicy(),
 				builtin,
 				official,
@@ -130,7 +445,7 @@ export async function emitExtensionAssets(
 		}
 		if (!baseDir) {
 			logger.warn(
-				`Extension "${extension.name}" declares styles/clientEntry without a baseDir; skipping asset emission.`,
+				`Extension "${extension.name}" declares styles/clientEntry/island.entry without a baseDir; skipping asset emission.`,
 			);
 			continue;
 		}
@@ -154,17 +469,16 @@ export async function emitExtensionAssets(
 					fileName = `${suffix++}-${baseName}`;
 				}
 				usedStyleNames.add(fileName.toLowerCase());
+				const cssBuf = readFileSync(srcPath);
 				if (!standalone) {
 					copyAssetWithoutSourceEvent(srcPath, path.join(extOutDir, fileName));
 				}
-				const href = `assets/ext/${extId}/${fileName}`;
-				emittedStyleHrefs.add(href.toLowerCase());
+				const baseHref = `assets/ext/${extId}/${fileName}`;
+				emittedStyleHrefs.add(baseHref.toLowerCase());
 				assets.push({
 					kind: "style",
-					href,
-					...(standalone
-						? { inlineContent: readFileSync(srcPath, "utf8") }
-						: {}),
+					href: baseHref,
+					...(standalone ? { inlineContent: cssBuf.toString("utf8") } : {}),
 				});
 			}
 		}
@@ -176,261 +490,60 @@ export async function emitExtensionAssets(
 				extension.name,
 				"clientEntry",
 			);
-			const extNameLower = path.extname(entrySrc).toLowerCase();
-			const isTransformRequired = /\.(ts|tsx|mts|cts|jsx)$/i.test(extNameLower);
 			const outBase = path.basename(entrySrc, path.extname(entrySrc));
-			const outName = `${outBase}.js`;
-
-			const bunRuntime = (
-				globalThis as unknown as {
-					Bun?: {
-						build?: (opts: Record<string, unknown>) => Promise<{
-							success: boolean;
-							logs: Array<{ message: string }>;
-							outputs?: Array<{
-								path?: string;
-								type?: string;
-								text: () => Promise<string>;
-							}>;
-						}>;
-					};
-				}
-			).Bun;
-
-			let inlineContent: string | undefined;
-			if (typeof bunRuntime?.build === "function") {
-				const realBase = realpathSync(baseDir);
-				let escapeError: Error | undefined;
-				const recordEscape = (importPath: string) => {
-					if (!escapeError) {
-						escapeError = new Error(
-							`Extension "${extension.name}" clientEntry import escapes extension directory: ${importPath}`,
-						);
-					}
-				};
-				const confineImportsPlugin = {
-					name: "mrmd-confine-ext-imports",
-					setup(build: {
-						onResolve: (
-							filter: { filter: RegExp },
-							callback: (args: { path: string; resolveDir: string }) => unknown,
-						) => void;
-						onLoad?: (
-							filter: { filter: RegExp },
-							callback: (args: { path: string }) => unknown,
-						) => void;
-					}) {
-						build.onResolve({ filter: /.*/ }, (args) => {
-							if (args.path.toLowerCase().startsWith("file:")) {
-								recordEscape(args.path);
-								return { path: "mrmd-escape-blocked", external: true };
-							}
-							if (!args.path.startsWith(".") && !path.isAbsolute(args.path)) {
-								// Check node_modules symlinks in onResolve to block escapes before Bun's
-								// Windows resolver can panic formatting backslash paths in onLoad.
-								let dir = args.resolveDir;
-								while (dir) {
-									const nmCandidate = path.join(dir, "node_modules", args.path);
-									const nmProbes = [
-										nmCandidate,
-										`${nmCandidate}.ts`,
-										`${nmCandidate}.tsx`,
-										`${nmCandidate}.mts`,
-										`${nmCandidate}.cts`,
-										`${nmCandidate}.js`,
-										`${nmCandidate}.jsx`,
-										`${nmCandidate}.mjs`,
-										`${nmCandidate}.cjs`,
-									];
-									for (const probe of nmProbes) {
-										if (!existsSync(probe)) continue;
-										const realTarget = realpathSync(probe);
-										const rel = path.relative(realBase, realTarget);
-										if (
-											rel === ".." ||
-											rel.startsWith(`..${path.sep}`) ||
-											path.isAbsolute(rel)
-										) {
-											recordEscape(args.path);
-											return { path: "mrmd-escape-blocked", external: true };
-										}
-									}
-									const parent = path.dirname(dir);
-									if (parent === dir) break;
-									dir = parent;
-								}
-								return undefined;
-							}
-							const candidate = path.resolve(args.resolveDir, args.path);
-							const rawRel = path.relative(realBase, candidate);
-							if (
-								rawRel === ".." ||
-								rawRel.startsWith(`..${path.sep}`) ||
-								path.isAbsolute(rawRel)
-							) {
-								recordEscape(args.path);
-								return { path: "mrmd-escape-blocked", external: true };
-							}
-							const probePaths = [
-								candidate,
-								`${candidate}.ts`,
-								`${candidate}.tsx`,
-								`${candidate}.mts`,
-								`${candidate}.cts`,
-								`${candidate}.js`,
-								`${candidate}.jsx`,
-								`${candidate}.mjs`,
-								`${candidate}.cjs`,
-								path.join(candidate, "index.ts"),
-								path.join(candidate, "index.tsx"),
-								path.join(candidate, "index.mts"),
-								path.join(candidate, "index.cts"),
-								path.join(candidate, "index.js"),
-								path.join(candidate, "index.jsx"),
-								path.join(candidate, "index.mjs"),
-								path.join(candidate, "index.cjs"),
-							];
-							for (const probe of probePaths) {
-								if (!existsSync(probe)) continue;
-								const realTarget = realpathSync(probe);
-								const rel = path.relative(realBase, realTarget);
-								if (
-									rel === ".." ||
-									rel.startsWith(`..${path.sep}`) ||
-									path.isAbsolute(rel)
-								) {
-									recordEscape(args.path);
-									return { path: "mrmd-escape-blocked", external: true };
-								}
-							}
-							return undefined;
-						});
-						build.onLoad?.({ filter: /.*/ }, (args) => {
-							if (!args.path || !existsSync(args.path)) return undefined;
-							const realTarget = realpathSync(args.path);
-							const rel = path.relative(realBase, realTarget);
-							if (
-								rel === ".." ||
-								rel.startsWith(`..${path.sep}`) ||
-								path.isAbsolute(rel)
-							) {
-								// Avoid throwing inside onLoad: Bun 1.3 on Windows panics formatting backslash paths.
-								recordEscape(args.path);
-								return { contents: "", loader: "js" };
-							}
-							return undefined;
-						});
-					},
-				};
-				if (!standalone) {
-					mkdirSync(extOutDir, { recursive: true });
-				}
-				let result: {
-					success: boolean;
-					logs: Array<{ message: string }>;
-					outputs?: Array<{
-						path?: string;
-						type?: string;
-						text: () => Promise<string>;
-					}>;
-				};
-				try {
-					result = await bunRuntime.build({
-						entrypoints: [entrySrc],
-						...(standalone
-							? {}
-							: {
-									outdir: extOutDir,
-									naming: {
-										entry: `${outBase}.[ext]`,
-										chunk: "[name]-[hash].[ext]",
-										asset: "[name]-[hash].[ext]",
-									},
-								}),
-						target: "browser",
-						format: "esm",
-						minify: process.env.NODE_ENV === "production",
-						plugins: [confineImportsPlugin],
-					});
-				} catch (error) {
-					if (escapeError) throw escapeError;
-					throw error;
-				}
-				if (escapeError) throw escapeError;
-				if (!result.success) {
-					const messages = result.logs.map((l) => l.message).join("\n");
-					throw new Error(
-						`Failed to bundle clientEntry for extension "${extension.name}":\n${messages}`,
-					);
-				}
-				const outputs = result.outputs ?? [];
-				const cssOutputs = outputs.filter(
-					(o) =>
-						o.path?.toLowerCase().endsWith(".css") ||
-						o.type?.toLowerCase().includes("css"),
-				);
-				if (standalone) {
-					const jsOutput =
-						outputs.find(
-							(o) =>
-								o.path?.toLowerCase().endsWith(".js") ||
-								o.type?.toLowerCase().includes("javascript"),
-						) ?? outputs[0];
-					if (!jsOutput) {
-						throw new Error(
-							`Failed to inline clientEntry for extension "${extension.name}": empty build output`,
-						);
-					}
-					inlineContent = await jsOutput.text();
-					for (let i = 0; i < cssOutputs.length; i++) {
-						const cssOut = cssOutputs[i];
-						const rawCssName = cssOut.path
-							? path.basename(cssOut.path)
-							: `bundle-${i}.css`;
-						const cssText = await cssOut.text();
-						const baseHref = `assets/ext/${extId}/${rawCssName}`;
-						if (emittedStyleHrefs.has(baseHref.toLowerCase())) {
-							continue;
-						}
-						emittedStyleHrefs.add(baseHref.toLowerCase());
-						assets.push({
-							kind: "style",
-							href: baseHref,
-							inlineContent: cssText,
-						});
-					}
-				} else {
-					for (const cssOut of cssOutputs) {
-						if (!cssOut.path) continue;
-						const cssName = path.basename(cssOut.path);
-						const href = `assets/ext/${extId}/${cssName}`;
-						if (emittedStyleHrefs.has(href.toLowerCase())) {
-							continue;
-						}
-						emittedStyleHrefs.add(href.toLowerCase());
-						usedStyleNames.add(cssName.toLowerCase());
-						assets.push({
-							kind: "style",
-							href,
-						});
-					}
-				}
-			} else if (isTransformRequired) {
-				throw new Error(
-					`Bundling "${entrySrc}" for extension "${extension.name}" requires Bun runtime.`,
-				);
-			} else if (standalone) {
-				inlineContent = readFileSync(entrySrc, "utf8");
-			} else {
-				mkdirSync(extOutDir, { recursive: true });
-				copyAssetWithoutSourceEvent(entrySrc, path.join(extOutDir, outName));
-			}
-
+			const bundled = await bundleBrowserEntry({
+				entrySrc,
+				baseDir,
+				extName: extension.name,
+				extId,
+				extOutDir,
+				outBase,
+				standalone,
+				emittedStyleHrefs,
+				usedStyleNames,
+				assets,
+			});
 			assets.push({
 				kind: "script",
-				href: `assets/ext/${extId}/${outName}`,
-				...(inlineContent !== undefined ? { inlineContent } : {}),
+				href: bundled.href,
+				...(bundled.inlineContent !== undefined
+					? { inlineContent: bundled.inlineContent }
+					: {}),
 			});
+		}
+
+		for (const [blockName, handler] of islandBlocks) {
+			const islandEntry = handler.island?.entry;
+			if (!islandEntry) continue;
+			const entrySrc = resolveConfinedAsset(
+				baseDir,
+				islandEntry,
+				extension.name,
+				"islandEntry",
+			);
+			const outBase = `island-${blockName.replace(/[^a-zA-Z0-9._-]+/g, "-")}`;
+			const bundled = await bundleBrowserEntry({
+				entrySrc,
+				baseDir,
+				extName: extension.name,
+				extId,
+				extOutDir,
+				outBase,
+				standalone,
+				emittedStyleHrefs,
+				usedStyleNames,
+				assets,
+			});
+			if (standalone && bundled.inlineContent !== undefined) {
+				assets.push({
+					kind: "script",
+					href: bundled.href,
+					inlineContent: bundled.inlineContent,
+					islandFor: blockName,
+				});
+			} else {
+				registry.setIslandEntryHref(extension.name, blockName, bundled.href);
+			}
 		}
 	}
 

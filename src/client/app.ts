@@ -1,9 +1,9 @@
+import type { ClientExtensionLifecycle } from "../kit/types.js";
 import { bkIsPhone, bkWatchDevice } from "./device.js";
 import {
+	markClientRuntimeReady,
 	mountClientExtensions,
 	registerClientExtension,
-	setExtensionActivityActive,
-	unmountClientExtensions,
 	wireExtensionBar,
 } from "./extensions.js";
 import {
@@ -15,6 +15,7 @@ import { lessonHistory } from "./lesson-history.js";
 import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
 import { bkInitRouter } from "./router.js";
+import { createMrmdClientSdk } from "./sdk.js";
 import type { MrMdWindow } from "./shared/contracts.js";
 import { bkBroadcastTheme, bkWireThemeControls } from "./theme.js";
 import {
@@ -74,17 +75,27 @@ function initOnPageLoad(): void {
 }
 
 const historyApi = lessonHistory();
-window.MrMarkdown = {
-	registerExtension: registerClientExtension,
-	mountExtensions: mountClientExtensions,
-	unmountExtensions: unmountClientExtensions,
-	setActivityActive: setExtensionActivityActive,
-	history: {
-		openTransient: (view) => historyApi.openTransient(view),
-		dismissTransient: (kind) => historyApi.dismissTransient(kind),
-		forgetTransient: (kind) => historyApi.forgetTransient(kind),
-	},
-};
+window.MrMarkdown = createMrmdClientSdk({
+	openTransient: (view) => historyApi.openTransient(view),
+	dismissTransient: (kind) => historyApi.dismissTransient(kind),
+	forgetTransient: (kind) => historyApi.forgetTransient(kind),
+});
+
+// Replay any extensions registered before window.MrMarkdown finished initializing.
+const pendingExts = (
+	window as Window & {
+		__mrmdPendingExtensions?: Array<{
+			name: string;
+			lifecycle: ClientExtensionLifecycle;
+		}>;
+	}
+).__mrmdPendingExtensions;
+if (Array.isArray(pendingExts) && pendingExts.length > 0) {
+	for (const item of pendingExts) {
+		registerClientExtension(item.name, item.lifecycle);
+	}
+	pendingExts.length = 0;
+}
 
 window.addEventListener("bk-dev-reload", (event) => {
 	const request = (
@@ -105,6 +116,7 @@ window.addEventListener("bk-dev-reload", (event) => {
 document.addEventListener("DOMContentLoaded", () => {
 	bkApplyPageSettings();
 	wireOnce();
+	markClientRuntimeReady();
 	initOnPageLoad();
 });
 

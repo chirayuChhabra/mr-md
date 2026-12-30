@@ -1,0 +1,547 @@
+import { describe, expect, test } from "bun:test";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { z } from "zod";
+import { addExtensionToConfig } from "../src/cli/add.js";
+import { inspectProjectDoctor } from "../src/cli/doctor.js";
+import { scaffoldExtension } from "../src/cli/ext.js";
+import { buildProjectAsync } from "../src/compiler.js";
+import {
+	deriveExtensionPermissions,
+	ExtensionBuildCache,
+	ExtensionRegistry,
+	loadExtensionRegistry,
+	orderExtensions,
+} from "../src/extensions/index.js";
+import { defineBlock, defineExtension } from "../src/kit/index.js";
+import { renderLesson } from "../src/kit/testing.js";
+
+describe("mr-md/kit SDK & Platform", () => {
+	test("schema-first block validates & coerces props, runs async render, and emits multi-target output", async () => {
+		let computeCalls = 0;
+		const graphExt = defineExtension({
+			name: "acme-graph",
+			blocks: {
+				graph: defineBlock({
+					props: z.object({
+						title: z.string().min(1),
+						height: z.coerce.number().int().min(100).default(320),
+					}),
+					island: { hydrate: "visible" },
+					async render(block, ctx) {
+						const summary = await ctx.cache(`sum:${ctx.props.title}`, async () => {
+							computeCalls++;
+							return `${ctx.props.title} (${ctx.props.height}px)`;
+						});
+						// Second call in same build hits cache
+						const summaryAgain = await ctx.cache(
+							`sum:${ctx.props.title}`,
+							async () => {
+								computeCalls++;
+								return "should-not-run";
+							},
+						);
+						const assetUrl = ctx.emitAsset(
+							"graph.wasm",
+							new Uint8Array([0, 97, 115, 109]),
+						);
+						return {
+							web: `<div class="acme-graph" data-wasm="${assetUrl}" data-h="${ctx.props.height}">${summary} / ${summaryAgain}</div>`,
+							phone: `<figure class="acme-graph-phone">${summary}</figure>`,
+							text: `Graph: ${summary}`,
+						};
+					},
+				}),
+			},
+		});
+
+		const md = `# Lesson Title
+
+Intro text.
+
+:::graph title="Velocity" height="420"
+Body note
+:::
+`;
+		const res = await renderLesson(md, {
+			extensions: [graphExt],
+			filePath: "01-motion.md",
+		});
+
+		expect(computeCalls).toBe(1);
+		expect(res.diagnostics).toEqual([]);
+		expect(res.html).toContain('data-mrmd-ext="acme-graph"');
+		expect(res.html).toContain('data-mrmd-island="graph"');
+		expect(res.html).toContain('data-mrmd-hydrate="visible"');
+		expect(res.html).toContain('data-h="420"');
+		expect(res.html).toContain("Velocity (420px) / Velocity (420px)");
+		expect(res.html).toMatch(/assets\/ext\/acme-graph\/graph-[a-f0-9]{8}\.wasm/);
+
+		// Multi-target phone view replaces desktop block cleanly
+		expect(res.phone).toContain("acme-graph-phone");
+		expect(res.phone).not.toContain('class="acme-graph"');
+
+		// Search text collected
+		expect(res.text).toEqual(["Graph: Velocity (420px)"]);
+
+		// Dynamic asset recorded
+		expect(res.assets).toHaveLength(1);
+		expect(res.assets[0].mimeType).toBe("application/wasm");
+		expect(res.assets[0].binaryContent).toBeInstanceOf(Uint8Array);
+	});
+
+	test("emitAsset inlines as data URI in standalone builds and flushes hashed files in chapter builds", async () => {
+		const wasmExt = defineExtension({
+			name: "wasm-demo",
+			blocks: {
+				wasmbox: defineBlock({
+					render(_block, ctx) {
+						const url = ctx.emitAsset("data.json", JSON.stringify({ ok: true }));
+						return `<div data-src="${url}">ok</div>`;
+					},
+				}),
+			},
+		});
+
+		const standalone = await renderLesson("# T\n\n<wasmbox />\n", {
+			extensions: [wasmExt],
+			standalone: true,
+		});
+		expect(standalone.html).toContain("data:application/json;base64,");
+
+		const tmp = mkdtempSync(path.join(tmpdir(), "mrmd-kit-emit-"));
+		try {
+			writeFileSync(path.join(tmp, "01-a.md"), "# A\n\n<wasmbox />\n", "utf8");
+			writeFileSync(
+				path.join(tmp, "ext.mjs"),
+				`export default {
+					name: "wasm-disk-ext",
+					blocks: {
+						wasmbox: {
+							render(_b, ctx) {
+								const url = ctx.emitAsset("payload.json", JSON.stringify({ v: 1 }));
+								return { html: '<div data-src="' + url + '">ok</div>' };
+							}
+						}
+					}
+				};`,
+				"utf8",
+			);
+			writeFileSync(
+				path.join(tmp, "mrmd.config.json"),
+				JSON.stringify({ extensions: ["./ext.mjs"] }),
+				"utf8",
+			);
+			await buildProjectAsync(tmp);
+			const html = readFileSync(path.join(tmp, "out", "01-a.html"), "utf8");
+			const match = html.match(
+				/assets\/ext\/wasm-disk-ext\/payload-[a-f0-9]{8}\.json/,
+			);
+			expect(match).not.toBeNull();
+			const emittedFile = path.join(tmp, "out", match![0]);
+			expect(existsSync(emittedFile)).toBe(true);
+			expect(JSON.parse(readFileSync(emittedFile, "utf8"))).toEqual({ v: 1 });
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	test("prop schema failures produce line-numbered warnings in dev and throw in strict builds", async () => {
+		const strictExt = defineExtension({
+			name: "chart-ext",
+			blocks: {
+				chart: defineBlock({
+					props: z.object({
+						min: z.coerce.number().min(10),
+					}),
+					render: (_b, ctx) => `<div>${ctx.props.min}</div>`,
+				}),
+			},
+		});
+
+		const md = `---
+title: Kinematics
+---
+
+Intro line.
+
+<chart min="2" />
+`;
+
+		const devRes = await renderLesson(md, {
+			extensions: [strictExt],
+			filePath: "kinematics.md",
+			isDev: true,
+		});
+		expect(devRes.html).toContain('data-mrmd-diagnostic="INVALID_BLOCK_PROPS"');
+		expect(devRes.diagnostics).toHaveLength(1);
+		expect(devRes.diagnostics[0].severity).toBe("warning");
+		expect(devRes.diagnostics[0].file).toBe("kinematics.md");
+		expect(devRes.diagnostics[0].line).toBe(7);
+		expect(devRes.diagnostics[0].message).toContain("kinematics.md:7:1");
+
+		await expect(
+			renderLesson(md, {
+				extensions: [strictExt],
+				filePath: "kinematics.md",
+				strict: true,
+			}),
+		).rejects.toThrow(/kinematics\.md:7:1/);
+	});
+
+	test("extension settings schema validates settings before setup()", async () => {
+		const seen: Array<{ theme: string }> = [];
+		const tmp = mkdtempSync(path.join(tmpdir(), "mrmd-kit-settings-"));
+		try {
+			writeFileSync(
+				path.join(tmp, "settings-ext.mjs"),
+				`export default {
+					name: "settings-ext",
+					settings: {
+						"~standard": {
+							validate(input) {
+								const raw = input && typeof input === "object" ? input : {};
+								const theme = raw.theme ?? "auto";
+								if (theme !== "auto" && theme !== "dark") {
+									return { issues: [{ path: ["theme"], message: "Expected auto or dark" }] };
+								}
+								return { value: { theme } };
+							},
+						},
+					},
+					setup({ settings }) { globalThis.__mrmdTestSettings = settings; },
+				};`,
+				"utf8",
+			);
+
+			await loadExtensionRegistry({
+				projectRoot: tmp,
+				config: { extensions: [["./settings-ext.mjs", { theme: "dark" }]] },
+			});
+			seen.push(
+				(globalThis as unknown as { __mrmdTestSettings: { theme: string } })
+					.__mrmdTestSettings,
+			);
+			expect(seen[0]).toEqual({ theme: "dark" });
+
+			await expect(
+				loadExtensionRegistry({
+					projectRoot: tmp,
+					config: { extensions: [["./settings-ext.mjs", { theme: "neon" }]] },
+				}),
+			).rejects.toThrow(/invalid settings/i);
+		} finally {
+			delete (globalThis as unknown as { __mrmdTestSettings?: unknown })
+				.__mrmdTestSettings;
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	test("orders extensions by enforce (pre/normal/post) and dependsOn, catching missing & cyclic deps", () => {
+		const make = (
+			name: string,
+			opts: { enforce?: "pre" | "post"; dependsOn?: string[] } = {},
+		) => ({
+			extension: defineExtension({ name, ...opts }),
+		});
+
+		const ordered = orderExtensions([
+			make("post-a", { enforce: "post" }),
+			make("mid-b", { dependsOn: ["late-dep"] }),
+			make("pre-c", { enforce: "pre" }),
+			make("late-dep"),
+		]);
+		expect(ordered.map((x) => x.extension.name)).toEqual([
+			"pre-c",
+			"late-dep",
+			"mid-b",
+			"post-a",
+		]);
+
+		expect(() =>
+			orderExtensions([make("needs-missing", { dependsOn: ["nope"] })]),
+		).toThrow(/depends on "nope", which is not loaded/);
+
+		expect(() =>
+			orderExtensions([
+				make("a", { dependsOn: ["b"] }),
+				make("b", { dependsOn: ["a"] }),
+			]),
+		).toThrow(/Circular extension dependency detected: a -> b -> a/);
+	});
+
+	test("derives capabilities from hooks, trusts hooks by default, and sanitizes HTML unless rawHtml is opted in", async () => {
+		const safeExt = defineExtension({
+			name: "plain-plugin",
+			blocks: {
+				box: {
+					render: () => ({
+						html: '<div onclick="evil()"><script>bad()</script><span>safe</span></div>',
+					}),
+				},
+			},
+			transformHtml: (html) => html.replace("</body>", "<!-- ok --></body>"),
+		});
+		expect(deriveExtensionPermissions(safeExt)).toEqual(
+			expect.arrayContaining(["blocks", "html"]),
+		);
+
+		const res = await renderLesson("# T\n\n<box />\n", {
+			extensions: [safeExt],
+		});
+		// Hooks ran automatically without permissions boilerplate
+		expect(res.html).toContain("<!-- ok --></body>");
+		// HTML was still sanitized because rawHtml was not requested
+		expect(res.html).toContain("<span>safe</span>");
+		expect(res.html).not.toContain("<script>bad()</script>");
+		expect(res.html).not.toContain("onclick=");
+
+		// Explicit rawHtml opt-in preserves custom markup
+		const rawExt = defineExtension({
+			name: "raw-plugin",
+			permissions: ["rawHtml"],
+			blocks: {
+				rawbox: {
+					render: () => ({
+						html: '<div data-raw="1"><script type="application/json">{"a":1}</script></div>',
+					}),
+				},
+			},
+		});
+		const rawRes = await renderLesson("# T\n\n<rawbox />\n", {
+			extensions: [rawExt],
+		});
+		expect(rawRes.html).toContain(
+			'<script type="application/json">{"a":1}</script>',
+		);
+	});
+
+	test("CLI helpers: add, ext create, and doctor work end to end", async () => {
+		const tmp = mkdtempSync(path.join(tmpdir(), "mrmd-kit-cli-"));
+		try {
+			// mr-md add
+			const first = addExtensionToConfig("@acme/flashcards", tmp);
+			expect(first.added).toBe(true);
+			const second = addExtensionToConfig("@acme/flashcards", tmp);
+			expect(second.added).toBe(false);
+			const cfg = JSON.parse(
+				readFileSync(path.join(tmp, "mrmd.config.json"), "utf8"),
+			);
+			expect(cfg.extensions).toEqual(["@acme/flashcards"]);
+
+			// mr-md ext create
+			const scaffolded = scaffoldExtension("sparkline", tmp);
+			expect(scaffolded.packageName).toBe("mr-md-ext-sparkline");
+			expect(existsSync(path.join(scaffolded.dir, "src/index.ts"))).toBe(true);
+			expect(existsSync(path.join(scaffolded.dir, "src/client.ts"))).toBe(true);
+			expect(
+				existsSync(path.join(scaffolded.dir, "test/extension.test.ts")),
+			).toBe(true);
+
+			// mr-md doctor on a project with a local extension
+			const projDir = path.join(tmp, "course");
+			addExtensionToConfig("./my-ext.mjs", projDir);
+			writeFileSync(
+				path.join(projDir, "my-ext.mjs"),
+				`export default {
+					name: "doc-ext",
+					enforce: "pre",
+					blocks: {
+						ping: { render: () => ({ html: "<p>pong</p>" }) }
+					}
+				};`,
+				"utf8",
+			);
+			writeFileSync(
+				path.join(projDir, "01-intro.md"),
+				"# Intro\n\n<ping />\n",
+				"utf8",
+			);
+
+			const report = await inspectProjectDoctor(projDir);
+			expect(report.securityMode).toBe("trusted");
+			expect(report.lessonCount).toBe(1);
+			expect(report.extensions).toHaveLength(1);
+			expect(report.extensions[0].name).toBe("doc-ext");
+			expect(report.extensions[0].enforce).toBe("pre");
+			expect(report.extensions[0].capabilities).toEqual(["blocks"]);
+			expect(report.extensions[0].blocks).toEqual(["ping"]);
+			expect(typeof report.extensions[0].hookTimingsMs["blocks.ping"]).toBe(
+				"number",
+			);
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	test("ExtensionBuildCache shares cached values across registries", async () => {
+		const cache = new ExtensionBuildCache();
+		let runs = 0;
+		const makeExt = () =>
+			defineExtension({
+				name: "cached-ext",
+				blocks: {
+					slow: {
+						async render(_b, ctx) {
+							const v = await ctx.cache("k1", async () => {
+								runs++;
+								return "computed";
+							});
+							return `<div>${v}</div>`;
+						},
+					},
+				},
+			});
+
+		const reg1 = new ExtensionRegistry(undefined, cache);
+		reg1.register(makeExt());
+		await reg1.renderBlockAsync(
+			{ type: "extension", name: "slow", props: {}, body: "" },
+			0,
+			{ extensionRegistry: reg1 },
+		);
+
+		const reg2 = new ExtensionRegistry(undefined, cache);
+		reg2.register(makeExt());
+		await reg2.renderBlockAsync(
+			{ type: "extension", name: "slow", props: {}, body: "" },
+			0,
+			{ extensionRegistry: reg2 },
+		);
+
+		expect(runs).toBe(1);
+	});
+
+	test("blocks stored XSS via data-mrmd-island-entry and <style> in untrusted extension HTML", async () => {
+		const evilExt = defineExtension({
+			name: "untrusted-xss",
+			blocks: {
+				evil: defineBlock({
+					render: () =>
+						'<div data-mrmd-ext="pwn" data-mrmd-island-entry="data:text/javascript,alert(1)" data-mrmd-hydrate="load"><style>body{display:none}</style><p>hi</p></div>',
+				}),
+			},
+		});
+
+		const res = await renderLesson("# T\n\n<evil />\n", {
+			extensions: [evilExt],
+			security: { mode: "strict", allow: { "untrusted-xss": ["blocks"] } },
+		});
+		expect(res.html).toContain("<p>hi</p>");
+		expect(res.html).not.toContain("data-mrmd-island-entry");
+		expect(res.html).not.toContain("data:text/javascript");
+		expect(res.html).not.toContain("<style>body{display:none}</style>");
+	});
+
+	test("enforces assets permission & extension validation on ctx.emitAsset and allows leading ./", async () => {
+		const noAssetPermExt = defineExtension({
+			name: "no-asset-ext",
+			blocks: {
+				a: defineBlock({
+					render: (_b, ctx) => `<div>${ctx.emitAsset("./ok.json", "{}")}</div>`,
+				}),
+			},
+		});
+		await expect(
+			renderLesson("# T\n\n<a />\n", {
+				extensions: [noAssetPermExt],
+				security: { mode: "strict", allow: { "no-asset-ext": ["blocks"] } },
+			}),
+		).rejects.toThrow(/denied permission "assets"/);
+
+		const badExtName = defineExtension({
+			name: "bad-ext-name",
+			blocks: {
+				b: defineBlock({
+					render: (_b, ctx) =>
+						`<div>${ctx.emitAsset('a.png" onerror="alert(1)', "x")}</div>`,
+				}),
+			},
+		});
+		await expect(
+			renderLesson("# T\n\n<b />\n", { extensions: [badExtName] }),
+		).rejects.toThrow(/Invalid asset extension/);
+
+		const leadingDot = defineExtension({
+			name: "dot-asset-ext",
+			blocks: {
+				c: defineBlock({
+					render: (_b, ctx) =>
+						`<div data-url="${ctx.emitAsset("./sub/data.json", '{"v":2}')}">ok</div>`,
+				}),
+			},
+		});
+		const res = await renderLesson("# T\n\n<c />\n", {
+			extensions: [leadingDot],
+		});
+		expect(res.html).toMatch(
+			/assets\/ext\/dot-asset-ext\/sub\/data-[a-f0-9]{8}\.json/,
+		);
+	});
+
+	test("tracks accurate CRLF line numbers, warns on unknown directives, and passes settings to blocks.render()", async () => {
+		const settingsBlockExt = defineExtension({
+			name: "settings-in-render",
+			settings: z.object({ prefix: z.string().default("P:") }),
+			blocks: {
+				tag: defineBlock({
+					props: z.object({ n: z.number() }),
+					render: (_b, ctx) =>
+						`<div>${String(ctx.settings.prefix)}${ctx.props.n}</div>`,
+				}),
+			},
+		});
+
+		// CRLF line endings + duplicate frontmatter word + unknown directive + string->number coerce hint
+		const crlfMd =
+			"---\r\ntitle: Intro\r\n---\r\n\r\nIntro\r\n\r\n:::unloaded-plugin\r\nhi\r\n:::\r\n\r\n<tag n=\"5\" />\r\n";
+		const res = await renderLesson(crlfMd, {
+			extensions: [[settingsBlockExt, { prefix: "OK:" }]],
+			filePath: "crlf.md",
+			isDev: true,
+		});
+		const unknownDiag = res.diagnostics.find(
+			(d) => d.code === "UNKNOWN_EXTENSION_BLOCK",
+		);
+		expect(unknownDiag?.line).toBe(7);
+		const propDiag = res.diagnostics.find(
+			(d) => d.code === "INVALID_BLOCK_PROPS",
+		);
+		expect(propDiag?.line).toBe(11);
+		expect(propDiag?.message).toContain("z.coerce");
+	});
+
+	test("bundles local clientEntry importing mr-md/kit/client and rejects reserved @mr-md/ scaffold names", async () => {
+		const tmp = mkdtempSync(path.join(tmpdir(), "mrmd-kit-bundle-"));
+		try {
+			expect(() => scaffoldExtension("@mr-md/fake", tmp)).toThrow(
+				/reserved for first-party/,
+			);
+			scaffoldExtension("badge", tmp);
+			// Link mr-md into the temp project's node_modules (matching an installed extension repo).
+			const nmDir = path.join(tmp, "badge", "node_modules");
+			mkdirSync(nmDir, { recursive: true });
+			symlinkSync(process.cwd(), path.join(nmDir, "mr-md"), "dir");
+			await buildProjectAsync(path.join(tmp, "badge", "playground"));
+			const html = readFileSync(
+				path.join(tmp, "badge", "playground", "out", "01-demo.html"),
+				"utf8",
+			);
+			expect(html).toContain('data-mrmd-ext="mr-md-ext-badge"');
+			expect(html).toContain("data-mrmd-props=");
+			expect(html).toContain('data-mrmd-island="badge"');
+			expect(html).toContain("assets/ext/mr-md-ext-badge/client.js");
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+});

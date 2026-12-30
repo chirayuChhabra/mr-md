@@ -1,0 +1,224 @@
+import type {
+	ClientExtensionLifecycle,
+	MrmdBlockState,
+	MrmdClientSdk,
+	MrmdPageInfo,
+	MrmdPanelHandle,
+	MrmdStateStorage,
+} from "./types.js";
+
+export type {
+	ClientExtensionActionContext,
+	ClientExtensionLifecycle,
+	IslandHydrateStrategy,
+	MrMarkdownClientApi,
+	MrMarkdownHistoryApi,
+	MrmdBlockState,
+	MrmdClientSdk,
+	MrmdCommandOptions,
+	MrmdEventMap,
+	MrmdPageInfo,
+	MrmdPanelHandle,
+	MrmdPanelOptions,
+	MrmdServicesApi,
+	MrmdStateApi,
+	MrmdStateStorage,
+	MrmdThemeEvent,
+	MrmdToastOptions,
+	MrmdUiApi,
+} from "./types.js";
+
+const noop = () => {};
+
+type PendingExtensionWindow = Window & {
+	__mrmdPendingExtensions?: Array<{
+		name: string;
+		lifecycle: ClientExtensionLifecycle;
+	}>;
+};
+
+function createFallbackSdk(): MrmdClientSdk {
+	const memory = new Map<string, string>();
+	let storage: MrmdStateStorage = {
+		get: (k) => memory.get(k) ?? null,
+		set: (k, v) => {
+			memory.set(k, v);
+		},
+		remove: (k) => {
+			memory.delete(k);
+		},
+	};
+	const stateListeners = new Map<string, Set<(v: unknown) => void>>();
+	const services = new Map<string, unknown>();
+	const serviceWaiters = new Map<string, Set<(v: unknown) => void>>();
+
+	const notifyState = (key: string, value: unknown) => {
+		const set = stateListeners.get(key);
+		if (!set) return;
+		for (const fn of set) fn(value);
+	};
+
+	const makeStateHandle = <T = Record<string, unknown>>(
+		key: string,
+	): MrmdBlockState<T> => {
+		const read = (): T | undefined => {
+			const raw = storage.get(key);
+			if (raw === null) return undefined;
+			try {
+				return JSON.parse(raw) as T;
+			} catch {
+				return undefined;
+			}
+		};
+		return {
+			key,
+			get: read,
+			set: (value) => {
+				if (value === undefined) {
+					storage.remove(key);
+					notifyState(key, undefined);
+					return;
+				}
+				storage.set(key, JSON.stringify(value));
+				notifyState(key, value);
+			},
+			patch: (partial) => {
+				const prev = read();
+				const next = {
+					...(prev && typeof prev === "object" ? prev : {}),
+					...partial,
+				} as T;
+				storage.set(key, JSON.stringify(next));
+				notifyState(key, next);
+				return next;
+			},
+			clear: () => {
+				storage.remove(key);
+				notifyState(key, undefined);
+			},
+			subscribe: (listener) => {
+				let set = stateListeners.get(key);
+				if (!set) {
+					set = new Set();
+					stateListeners.set(key, set);
+				}
+				const wrapped = listener as (v: unknown) => void;
+				set.add(wrapped);
+				return () => {
+					set?.delete(wrapped);
+					if (set && set.size === 0) stateListeners.delete(key);
+				};
+			},
+		};
+	};
+
+	const page: MrmdPageInfo = {
+		kind: "lesson",
+		title: "",
+		slug: "",
+		path: "",
+		theme: "light",
+		palette: "ink",
+		ui: "standard",
+		device: "desktop",
+	};
+
+	return {
+		registerExtension: noop,
+		mountExtensions: noop,
+		unmountExtensions: noop,
+		setActivityActive: () => false,
+		get page() {
+			return page;
+		},
+		on: () => noop,
+		ui: {
+			panel: (opts): MrmdPanelHandle => ({
+				id: opts.id ?? "panel",
+				open: noop,
+				close: noop,
+				toggle: noop,
+				isOpen: () => false,
+				destroy: noop,
+			}),
+			command: () => noop,
+			openCommandPalette: noop,
+			toast: noop,
+		},
+		state: {
+			block: <T = Record<string, unknown>>(id: string) =>
+				makeStateHandle<T>(`mrmd:state:${JSON.stringify(["", id])}`),
+			course: <T = Record<string, unknown>>(key: string) =>
+				makeStateHandle<T>(`mrmd:course:${JSON.stringify(key)}`),
+			setStorage: (adapter) => {
+				storage = adapter;
+			},
+		},
+		services: {
+			provide: <T>(key: string, value: T) => {
+				services.set(key, value);
+				const waiters = serviceWaiters.get(key);
+				if (waiters) {
+					for (const cb of Array.from(waiters)) cb(value);
+				}
+				return () => {
+					if (services.get(key) === value) services.delete(key);
+				};
+			},
+			inject: <T>(key: string) => services.get(key) as T | undefined,
+			has: (key: string) => services.has(key),
+			when: <T>(key: string, listener: (value: T) => void) => {
+				let disposed = false;
+				let set = serviceWaiters.get(key);
+				if (!set) {
+					set = new Set();
+					serviceWaiters.set(key, set);
+				}
+				const wrapped = listener as (v: unknown) => void;
+				set.add(wrapped);
+				if (services.has(key)) {
+					const val = services.get(key) as T;
+					queueMicrotask(() => {
+						if (!disposed) listener(val);
+					});
+				}
+				return () => {
+					disposed = true;
+					set?.delete(wrapped);
+					if (set && set.size === 0) serviceWaiters.delete(key);
+				};
+			},
+		},
+	};
+}
+
+let fallbackSdk: MrmdClientSdk | undefined;
+
+/**
+ * Access the typed Mr. Markdown browser SDK (`window.MrMarkdown`).
+ * Returns a safe fallback if called outside a browser page.
+ */
+export function useMrmd(): MrmdClientSdk {
+	if (typeof window !== "undefined" && window.MrMarkdown) {
+		return window.MrMarkdown;
+	}
+	fallbackSdk ??= createFallbackSdk();
+	return fallbackSdk;
+}
+
+/**
+ * Register a client-side extension lifecycle with the Mr. Markdown runtime.
+ * Queues safely if called before `window.MrMarkdown` finishes initializing.
+ */
+export function registerExtension(
+	name: string,
+	lifecycle: ClientExtensionLifecycle,
+): void {
+	if (typeof window !== "undefined" && !window.MrMarkdown) {
+		const win = window as PendingExtensionWindow;
+		win.__mrmdPendingExtensions ??= [];
+		win.__mrmdPendingExtensions.push({ name, lifecycle });
+		return;
+	}
+	useMrmd().registerExtension(name, lifecycle);
+}
