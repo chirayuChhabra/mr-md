@@ -115,7 +115,6 @@ function parseCodeBlockMeta(_text: string, lang?: string): ParsedCodeBlockMeta {
 				f === "runnable" ||
 				f.startsWith("run=") ||
 				f === "challenge" ||
-				f === "quiz" ||
 				f === "test",
 		);
 	const safeLang = rawLang || "text";
@@ -449,6 +448,14 @@ function makeRendererOverrides(
 				/\.(?:ts|js|tsx|jsx)$/.test(cleanHref)
 			) {
 				const message = `Simulation script "${href}" requires the "@mr-md/simulations" extension in mrmd.config.json.`;
+				logger.warn(message);
+				return `<span class="bk-callout bk-callout--warning">${escHtml(message)}</span>`;
+			}
+			if (
+				!/^(?:https?:|data:|\/\/)/i.test(href.trim()) &&
+				(cleanHref.endsWith(".quiz.md") || cleanHref.endsWith(".json"))
+			) {
+				const message = `Quiz file "${href}" requires a quiz extension (such as "@mr-md/quiz") in mrmd.config.json.`;
 				logger.warn(message);
 				return `<span class="bk-callout bk-callout--warning">${escHtml(message)}</span>`;
 			}

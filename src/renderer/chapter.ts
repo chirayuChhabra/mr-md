@@ -21,13 +21,11 @@ export function renderChapterContent(chapter: Chapter): {
 		.join("\n");
 
 	let totalSims = 0;
-	let totalQuizzes = 0;
 	let totalMinutes = 0;
 
 	for (const lesson of lessons) {
 		const s = getLessonStats(lesson);
 		totalSims += s.simulationsCount;
-		totalQuizzes += s.quizzesCount;
 		totalMinutes += s.estimatedMinutes;
 	}
 
@@ -64,14 +62,6 @@ export function renderChapterContent(chapter: Chapter): {
 							? `<div class="bk-chapter-stat">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
             <span><strong>${totalSims}</strong> Simulation${totalSims > 1 ? "s" : ""}</span>
-          </div>`
-							: ""
-					}
-          ${
-						totalQuizzes > 0
-							? `<div class="bk-chapter-stat">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-            <span><strong>${totalQuizzes}</strong> Quiz${totalQuizzes > 1 ? "zes" : ""}</span>
           </div>`
 							: ""
 					}

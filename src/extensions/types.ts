@@ -197,7 +197,7 @@ export interface MrmdExtension {
 		ctx: ExtensionMarkdownContext,
 	): MarkedExtension | MarkedExtension[] | undefined;
 
-	/** Block renderers keyed by block type (e.g. "marimo", "quiz", "markdown"). */
+	/** Block renderers keyed by block type (e.g. "marimo", "callout", "markdown"). */
 	blocks?: Record<string, ExtensionBlockHandler<Block>>;
 
 	/** Transform a parsed lesson AST before rendering. */

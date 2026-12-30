@@ -54,11 +54,11 @@ describe("Chapter Renderer", () => {
 		expect(html).not.toContain('class="bk-deck"');
 	});
 
-	test("should render rich course dashboard stats and feature badges", () => {
+	test("should render rich course dashboard stats and simulation badges", () => {
 		const richChapter: Chapter = {
 			meta: {
 				title: "Interactive Physics",
-				description: "Learn physics with sims and quizzes",
+				description: "Learn physics with sims",
 			},
 			lessons: [
 				{
@@ -69,10 +69,8 @@ describe("Chapter Renderer", () => {
 					],
 				},
 				{
-					meta: { title: "Particle Quiz", slug: "particle-quiz" },
-					blocks: [
-						{ type: "quiz", questions: [] } as any,
-					],
+					meta: { title: "Next Steps", slug: "next-steps" },
+					blocks: [{ type: "markdown", src: "More reading." }],
 				},
 			],
 		};
@@ -81,11 +79,20 @@ describe("Chapter Renderer", () => {
 		expect(html).toContain("bk-chapter-stats-bar");
 		expect(html).toContain("<strong>2</strong> Lessons");
 		expect(html).toContain("<strong>1</strong> Simulation");
-		expect(html).toContain("<strong>1</strong> Quiz");
+		expect(html).not.toContain("bk-badge-quiz");
 		expect(html).toContain('id="bk-hero-continue-btn"');
 		expect(html).toContain("quantum-intro.html");
 		expect(html).toContain("bk-badge-sim");
-		expect(html).toContain("bk-badge-quiz");
 		expect(html).toContain("bk-timeline-node-index");
+	});
+
+	test("phone chapter uses singular lesson label for one lesson", () => {
+		const singleLessonChapter: Chapter = {
+			meta: { title: "Solo Chapter", slug: "solo" },
+			lessons: [{ meta: { title: "Only Lesson", slug: "only" }, blocks: [] }],
+		};
+		const html = renderChapter(singleLessonChapter);
+		expect(html).toContain("<span>1 lesson</span>");
+		expect(html).not.toContain("<span>1 lessons</span>");
 	});
 });

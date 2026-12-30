@@ -1308,13 +1308,13 @@ real end
 		const defaultReg = await loadExtensionRegistry({ projectRoot: autoProj });
 		expect(defaultReg.getLoaded()).toHaveLength(0);
 
-		// 2. Built-in block names (<section>, :::note, <quiz>) are NOT hijacked
+		// 2. Built-in block names (<section>, :::note) are NOT hijacked; <quiz> is extension-owned
 		const stdReg = new ExtensionRegistry({ mode: "trusted" });
 		for (const ext of defaultExtensions) {
 			stdReg.register(ext, undefined, { builtin: true });
 		}
 		const builtinLesson = parseLesson(
-			`---\ntitle: Builtins\n---\n\n<section>\nHello world\n</section>\n\n:::note\nA note\n:::\n\n<quiz>body</quiz>\n`,
+			`---\ntitle: Builtins\n---\n\n<section>\nHello world\n</section>\n\n:::note\nA note\n:::\n`,
 			{ extensionRegistry: stdReg },
 		);
 		for (const b of builtinLesson.blocks) {
@@ -2087,7 +2087,7 @@ after
 
 		// 1. Registry-less parseLesson ignores built-in block names (no crash on render)
 		const rawLesson = parseLesson(
-			`---\ntitle: No Registry\n---\n\n:::note\nignore\n:::\n\n<quiz>\nhello\n</quiz>\n`,
+			`---\ntitle: No Registry\n---\n\n:::note\nignore\n:::\n`,
 		);
 		for (const b of rawLesson.blocks) {
 			expect(b.type).not.toBe("extension");

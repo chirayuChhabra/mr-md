@@ -12,6 +12,15 @@ interface NetworkInfo {
 	effectiveType?: string;
 }
 
+function decodeHashId(hash: string): string {
+	const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		return raw;
+	}
+}
+
 export function bkInitRouter(): void {
 	const win = window as RouterWindow;
 	if (document.querySelector('meta[name="bk-engine-navigation"]')) return;
@@ -320,14 +329,15 @@ export function bkInitRouter(): void {
 					}
 					const hash = targetUrl.hash;
 					if (hash && hash !== "#" && hash !== "#top") {
-						const targetEl = document.getElementById(hash.slice(1));
+						const hashId = decodeHashId(hash);
+						const targetEl = document.getElementById(hashId);
 						if (targetEl) {
 							targetEl.scrollIntoView({ behavior: "smooth" });
 							if (!leavingTransient && window.history.pushState) {
 								window.history.pushState({}, "", targetUrl.href);
 							}
 							window.dispatchEvent(
-								new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
+								new CustomEvent("bk-hash-nav", { detail: hashId }),
 							);
 						}
 					} else {
@@ -365,11 +375,12 @@ export function bkInitRouter(): void {
 		if (targetUrl.pathname === currentPathname) {
 			const hash = targetUrl.hash;
 			if (hash) {
-				const targetEl = document.getElementById(hash.slice(1));
+				const hashId = decodeHashId(hash);
+				const targetEl = document.getElementById(hashId);
 				if (targetEl) {
 					targetEl.scrollIntoView({ behavior: "smooth" });
 					window.dispatchEvent(
-						new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
+						new CustomEvent("bk-hash-nav", { detail: hashId }),
 					);
 					return;
 				}
@@ -385,7 +396,9 @@ export function bkInitRouter(): void {
 
 	if (window.location.hash) {
 		setTimeout(() => {
-			const initialEl = document.getElementById(window.location.hash.slice(1));
+			const initialEl = document.getElementById(
+				decodeHashId(window.location.hash),
+			);
 			if (initialEl) {
 				initialEl.scrollIntoView();
 			}

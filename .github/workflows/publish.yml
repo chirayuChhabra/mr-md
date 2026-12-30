@@ -104,6 +104,9 @@ jobs:
           echo "npm tag will be: $LANE"
           echo "npm_tag=$LANE" >> $GITHUB_ENV
 
+      - name: Build
+        run: bun run build
+
       - name: Strip workspace devDependencies before npm publish
         run: |
           node -e '
@@ -118,7 +121,7 @@ jobs:
           '
 
       - name: Publish to npm
-        run: npm publish --tag ${{ env.npm_tag }}
+        run: npm publish --ignore-scripts --tag ${{ env.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 

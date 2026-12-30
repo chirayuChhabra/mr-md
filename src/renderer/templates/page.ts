@@ -7,11 +7,9 @@ export function renderNavItem(item: NavItem): string {
 	const kindClass =
 		item.kind === "heading"
 			? "bk-nav-heading"
-			: item.kind === "quiz"
-				? "bk-nav-quiz"
-				: item.kind === "simulation"
-					? "bk-nav-sim"
-					: "bk-nav-sub";
+			: item.kind === "simulation"
+				? "bk-nav-sim"
+				: "bk-nav-sub";
 	return `<a href="#${item.id}" class="bk-nav-item ${kindClass}" data-id="${item.id}">${escHtml(item.label)}</a>`;
 }
 

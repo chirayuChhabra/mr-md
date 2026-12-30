@@ -8,7 +8,7 @@ export function renderPhoneChapter(chapter: Chapter): string {
 	return `<nav class="bk-phone-reading-header" aria-label="Course navigation"><span>Course</span><a href="#top">Back to top</a></nav><article class="bk-phone-catalogue">
   <header><h1>${escHtml(chapter.meta.title)}</h1>
   ${chapter.meta.description ? `<p>${escHtml(chapter.meta.description)}</p>` : ""}
-  <span>${lessons.length} lessons</span></header>
+  <span>${lessons.length} ${lessons.length === 1 ? "lesson" : "lessons"}</span></header>
   ${lessons[0] ? `<a class="bk-phone-start" href="${escAttr(lessons[0].meta.slug)}.html"><span>Start learning</span><span aria-hidden="true">›</span></a>` : ""}
   <h2>Lessons</h2>
   <ol>${lessons

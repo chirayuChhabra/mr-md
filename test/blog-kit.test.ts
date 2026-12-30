@@ -9,30 +9,30 @@ import { renderChapter as renderDefaultChapter } from "../src/renderer/chapter.j
 
 const lesson: Lesson = {
 	meta: { title: "A lesson", slug: "lesson" },
-	blocks: [{ type: "quiz", src: "quiz.json" }],
+	blocks: [{ type: "steps", src: "lab.steps.js" }],
 };
 
 test("a replacement learning engine feeds the selected layout without changing content", () => {
 	const kit = createBlogKit({ engines: {
-		learning: { name: "alternative", apiVersion: 1, blockTypes: ["quiz", "steps"],
-			render: ({ block }) => ({ html: `<section>${block.type}</section>`, navItems: [{ id: "custom", label: "Try it", kind: "quiz" }] }) },
+		learning: { name: "alternative", apiVersion: 1, blockTypes: ["steps"],
+			render: ({ block }) => ({ html: `<section>${block.type}</section>`, navItems: [{ id: "custom", label: "Try it", kind: "section" }] }) },
 		layout: { name: "plain", apiVersion: 1,
 			render: ({ lesson, bodyHtml, navItems }) => `${lesson.meta.title}|${navItems[0].label}|${bodyHtml}` },
 	} });
-	expect(kit.renderLesson(lesson)).toBe('A lesson|Try it|<section data-bk-src="quiz.json">quiz</section>');
-	expect(lesson.blocks[0].type).toBe("quiz");
+	expect(kit.renderLesson(lesson)).toBe('A lesson|Try it|<section data-bk-src="lab.steps.js">steps</section>');
+	expect(lesson.blocks[0].type).toBe("steps");
 });
 
 test("block source is added only to a complete leading tag", () => {
-	const block = { type: "quiz", src: 'quiz"name.json' } as const;
+	const block = { type: "steps", src: 'steps"name.js' } as const;
 	const complete = renderBlock(block, 0, {}, () => ({
-		html: '<custom-quiz aria-label="Check > review"></custom-quiz>',
+		html: '<custom-steps aria-label="Check > review"></custom-steps>',
 	}));
 	expect(complete.html).toBe(
-		'<custom-quiz data-bk-src="quiz&quot;name.json" aria-label="Check > review"></custom-quiz>',
+		'<custom-steps data-bk-src="steps&quot;name.js" aria-label="Check > review"></custom-steps>',
 	);
-	const incomplete = renderBlock(block, 0, {}, () => ({ html: "<custom-quiz" }));
-	expect(incomplete.html).toBe("<custom-quiz");
+	const incomplete = renderBlock(block, 0, {}, () => ({ html: "<custom-steps" }));
+	expect(incomplete.html).toBe("<custom-steps");
 });
 
 test("engine failures preserve strict and tolerant rendering behavior", () => {

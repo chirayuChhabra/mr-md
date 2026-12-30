@@ -20,7 +20,6 @@ export type BlockType =
 	| "youtube"
 	| "image"
 	| "columns"
-	| "quiz"
 	| "steps"
 	| "caution"
 	| "extension";
@@ -154,11 +153,6 @@ export interface ColumnsBlock extends BaseBlock, CaptionedBlock {
 	columns: ColumnItem[];
 }
 
-export interface QuizBlock extends BaseBlock, CaptionedBlock {
-	type: "quiz";
-	src: string; // path to .json file or inline json
-}
-
 export interface SimulationStep {
 	id?: string;
 	title?: string;
@@ -214,7 +208,6 @@ export type Block =
 	| YouTubeBlock
 	| ImageBlock
 	| ColumnsBlock
-	| QuizBlock
 	| StepsBlock
 	| ExtensionBlock;
 
@@ -248,19 +241,6 @@ export interface LessonPreset {
 	layout?: "lesson" | "article" | "lab";
 	density?: "comfortable" | "compact";
 	tone?: "scholarly" | "studio" | "minimal";
-}
-
-// ─── Quiz Schema (for .json files) ───────────────────────────────────────────
-
-export interface QuizQuestion {
-	q: string;
-	options: string[];
-	answer: number; // index of correct option
-	explanation?: string;
-}
-
-export interface QuizFile {
-	questions: QuizQuestion[];
 }
 
 // ─── Build Options ────────────────────────────────────────────────────────────

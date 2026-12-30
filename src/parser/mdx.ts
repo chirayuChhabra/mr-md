@@ -150,12 +150,6 @@ export function parseLesson(
 				const cleanSrc = src.split(/[?#]/, 1)[0];
 				const ext = path.extname(cleanSrc).toLowerCase();
 
-				// Quiz
-				if (ext === ".json" || src.endsWith(".quiz.md")) {
-					blocks.push({ type: "quiz", src, caption });
-					continue;
-				}
-
 				// Media (Video, Audio)
 				if (
 					[".mp4", ".webm", ".mov", ".mp3", ".wav", ".ogg", ".m4a"].includes(

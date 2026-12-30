@@ -10,7 +10,7 @@ import type { Lesson } from "../src/types.js";
 
 const roots: string[] = [];
 const lesson: Lesson = { meta: {title: "Example", slug: "example"}, blocks: [
- {type: "markdown", src: "Before"}, {type: "quiz", src: "questions.json"}, {type: "markdown", src: "After"},
+ {type: "markdown", src: "Before"}, {type: "steps", src: "steps.js"}, {type: "markdown", src: "After"},
 ] };
 function fixture(config: object, source: string) {
  const root = mkdtempSync(join(tmpdir(), "mrmd-engine-")); roots.push(root);
@@ -41,9 +41,8 @@ test("invalid module and output fail instead of silently keeping old quizzes", (
  expect(() => render(lesson,{contentBase:root})).toThrow("render must return");
 });
 test("chapter build applies a replacement to every lesson and reloads edited modules", () => {
- const root = fixture({content:{lessons:["b.md","a.md"]},testing:{engine:"./custom.cjs"}}, `module.exports={render(){return {html:'<article>Version one</article>'}}}`);
- writeFileSync(join(root,"questions.json"), JSON.stringify({questions:[{question:"One?",options:["Yes","No"],answer:0}]}));
- for (const name of ["a","b"]) writeFileSync(join(root,name+".md"), `# ${name}\n\n![quiz](./questions.json)`);
+ const root = fixture({content:{engine:"./custom.cjs",lessons:["b.md","a.md"]}}, `module.exports={render(){return {html:'<article>Version one</article>'}}}`);
+ for (const name of ["a","b"]) writeFileSync(join(root,name+".md"), `# ${name}\n\nBody.`);
  buildProject(root);
  for (const name of ["a","b"]) expect(readFileSync(join(root,"out",name+".html"),"utf8")).toContain("Version one");
  writeFileSync(join(root,"custom.cjs"), `module.exports={render(){return {html:'<article>Version two</article>'}}}`);
