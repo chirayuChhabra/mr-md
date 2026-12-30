@@ -1,13 +1,19 @@
-// @ts-nocheck
+import { useMrmd } from "mr-md/kit/client";
 import { bkInitCodeRunners, bkWireCodeRunners } from "./runner.js";
 
-function wireOnce() {
-	if (window.__bk_code_runner_wired) return;
-	window.__bk_code_runner_wired = true;
-	bkWireCodeRunners();
+interface CodeRunnerWindow extends Window {
+	__bk_code_runner_wired?: boolean;
 }
 
-function init() {
+function wireOnce(): void {
+	const win = window as CodeRunnerWindow;
+	if (win.__bk_code_runner_wired) return;
+	win.__bk_code_runner_wired = true;
+	bkWireCodeRunners();
+	useMrmd().on("navigate", () => bkInitCodeRunners());
+}
+
+function init(): void {
 	wireOnce();
 	bkInitCodeRunners();
 }
@@ -17,7 +23,3 @@ if (document.readyState === "loading") {
 } else {
 	init();
 }
-
-window.addEventListener("bk-page-loaded", () => {
-	bkInitCodeRunners();
-});

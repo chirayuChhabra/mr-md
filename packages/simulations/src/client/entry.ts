@@ -1,3 +1,4 @@
+import { registerExtension, useMrmd } from "mr-md/kit/client";
 import { bkIsPhone } from "./device.js";
 import { bkInitInspectors } from "./inspector.js";
 import type { MrMdWindow } from "./shared/contracts.js";
@@ -152,12 +153,19 @@ function initAll(): void {
 	initManagedInteractiveFrames();
 }
 
-let beforeSwapRegistered = false;
+function wireOnce(): void {
+	const win = window as MrMdWindow;
+	if (win.__bk_sims_ext_wired) return;
+	win.__bk_sims_ext_wired = true;
 
-function registerBeforeSwap(win: MrMdWindow): void {
-	if (beforeSwapRegistered || !win.MrMarkdown?.registerExtension) return;
-	beforeSwapRegistered = true;
-	win.MrMarkdown.registerExtension("@mr-md/simulations", {
+	bkWireSimControls();
+	bkWireTelemetry();
+	bkWireSteps();
+	bkWireWorldPortals();
+	bkWireWorkspace();
+	wireManagedInteractiveFrames();
+
+	registerExtension("@mr-md/simulations", {
 		beforeSwap: () => {
 			bkCollapseLab(true);
 			bkExitWorld(undefined, { fromPopstate: true, immediate: true });
@@ -166,21 +174,19 @@ function registerBeforeSwap(win: MrMdWindow): void {
 			}
 		},
 	});
-}
 
-function wireOnce(): void {
-	const win = window as MrMdWindow;
-	if (!win.__bk_sims_ext_wired) {
-		win.__bk_sims_ext_wired = true;
-
-		bkWireSimControls();
-		bkWireTelemetry();
-		bkWireSteps();
-		bkWireWorldPortals();
-		bkWireWorkspace();
-		wireManagedInteractiveFrames();
-	}
-	registerBeforeSwap(win);
+	const mrmd = useMrmd();
+	mrmd.on("navigate", initAll);
+	mrmd.on("device", ({ isPhone }) => {
+		if (isPhone) {
+			bkCollapseLab();
+			bkExitWorld();
+		}
+		bkInitSimControls();
+		bkInitSteps();
+		bkInitWorldPortals();
+		initManagedInteractiveFrames();
+	});
 }
 
 function boot(): void {
@@ -193,19 +199,3 @@ if (document.readyState === "loading") {
 } else {
 	boot();
 }
-
-window.addEventListener("bk-page-loaded", () => {
-	wireOnce();
-	initAll();
-});
-
-window.addEventListener("bk-device-change", () => {
-	if (bkIsPhone()) {
-		bkCollapseLab();
-		bkExitWorld();
-	}
-	bkInitSimControls();
-	bkInitSteps();
-	bkInitWorldPortals();
-	initManagedInteractiveFrames();
-});

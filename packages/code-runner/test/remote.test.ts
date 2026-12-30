@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
 	buildRemotePayload,
+	codeRunnerExtension,
 	codeRunnerSettingsSchema,
-	createCodeRunner,
 	parseRemoteResponse,
 	resolveRemoteConfig,
 } from "../src/index.js";
+import { renderLesson } from "mr-md/kit/testing";
 
 describe("Code runner remote presets and schema", () => {
 	test("wandbox preset resolves multi-language payloads and merges compile + runtime stderr", () => {
@@ -127,45 +128,38 @@ describe("Code runner remote presets and schema", () => {
 		}
 	});
 
-	test("createCodeRunner accepts wandbox and URL string shorthands", () => {
-		const wandbox = createCodeRunner({ remote: "wandbox" });
-		const out = wandbox.render({
-			code: "int main() { return 0; }",
-			language: "cpp run",
+	test("codeRunnerExtension accepts wandbox and URL string shorthands", async () => {
+		const wandbox = await renderLesson("# T\n\n```cpp run\nint main() { return 0; }\n```\n", {
+			extensions: [codeRunnerExtension({ remote: "wandbox" })],
 		});
-		expect(out.html).toContain('class="bk-code-runner"');
-		expect(out.js).toContain('"preset":"wandbox"');
+		expect(wandbox.html).toContain('class="bk-code-runner"');
+		expect(wandbox.html).toContain('"preset":"wandbox"');
 
-		const customUrl = createCodeRunner({
-			remote: "https://run.example.com/execute",
+		const customUrl = await renderLesson("# T\n\n```rust run\nfn main() {}\n```\n", {
+			extensions: [
+				codeRunnerExtension({ remote: "https://run.example.com/execute" }),
+			],
 		});
-		const out2 = customUrl.render({
-			code: "fn main() {}",
-			language: "rust run",
-		});
-		expect(out2.html).toContain('class="bk-code-runner"');
-		expect(out2.js).toContain('"url":"https://run.example.com/execute"');
+		expect(customUrl.html).toContain('class="bk-code-runner"');
+		expect(customUrl.html).toContain('"url":"https://run.example.com/execute"');
 	});
 
-	test("web: false routes JS and Python to remote when remote is configured, and disables them otherwise", () => {
-		const remoteOnly = createCodeRunner({
-			web: false,
-			remote: "https://run.example.com/execute",
-		});
-		const pyRemote = remoteOnly.render({
-			code: "print(1)",
-			language: "python run",
+	test("web: false routes JS and Python to remote when remote is configured, and disables them otherwise", async () => {
+		const pyRemote = await renderLesson("# T\n\n```python run\nprint(1)\n```\n", {
+			extensions: [
+				codeRunnerExtension({
+					web: false,
+					remote: "https://run.example.com/execute",
+				}),
+			],
 		});
 		expect(pyRemote.html).toContain('class="bk-code-runner"');
-		expect(pyRemote.js).toContain('"web":false');
+		expect(pyRemote.html).toContain('"web":false');
 
-		const disabled = createCodeRunner({ web: false });
-		const pyStatic = disabled.render({
-			code: "print(1)",
-			language: "python run",
-			renderDefault: () => '<div class="bk-code-block">static</div>',
+		const pyStatic = await renderLesson("# T\n\n```python run\nprint(1)\n```\n", {
+			extensions: [codeRunnerExtension({ web: false })],
 		});
 		expect(pyStatic.html).toContain("bk-code-block");
-		expect(pyStatic.js).toBeUndefined();
+		expect(pyStatic.html).not.toContain('class="bk-code-runner"');
 	});
 });

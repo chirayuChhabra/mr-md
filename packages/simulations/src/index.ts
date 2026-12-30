@@ -7,6 +7,12 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+	type Block,
+	defineExtension,
+	type ExtensionBlock,
+	type MrmdExtension,
+} from "mr-md/kit";
 import { renderAnimation } from "./renderer/animation.js";
 import { iframeDoc } from "./renderer/iframe.js";
 import { renderSimulation } from "./renderer/simulation.js";
@@ -128,29 +134,17 @@ const SIM_EXTENSION_NAMES = new Set([
 	"animation",
 ]);
 
-interface GenericBlock {
+type AnyBlock = {
 	type: string;
-	name?: string;
 	src?: string;
 	caption?: string;
 	body?: string;
+	name?: string;
 	props?: Record<string, unknown>;
-	columns?: Array<{ blocks?: GenericBlock[]; [key: string]: unknown }>;
-	blocks?: GenericBlock[];
+	columns?: Array<{ blocks?: AnyBlock[]; [key: string]: unknown }>;
+	blocks?: AnyBlock[];
 	[key: string]: unknown;
-}
-
-interface GenericLesson {
-	blocks: GenericBlock[];
-	[key: string]: unknown;
-}
-
-interface BlockRenderCtx {
-	index: number;
-	options: BuildOptions;
-	renderMarkdown?: (markdown: string) => string;
-	renderInlineMarkdown?: (markdown: string) => string;
-}
+};
 
 function parseBoolProp(value: unknown): boolean | undefined {
 	if (typeof value === "boolean") return value;
@@ -220,7 +214,7 @@ function extractExtensionOptions(
 	return out;
 }
 
-function parseJsonBody(block: GenericBlock): Record<string, unknown> | null {
+function parseJsonBody(block: AnyBlock): Record<string, unknown> | null {
 	if (typeof block.src === "string" && block.src.trim()) return null;
 	const propSrc = block.props?.src;
 	if (typeof propSrc === "string" && propSrc.trim()) return null;
@@ -235,8 +229,9 @@ function parseJsonBody(block: GenericBlock): Record<string, unknown> | null {
 	return null;
 }
 
-function getBlockSrc(block: GenericBlock): string {
-	if (typeof block.src === "string" && block.src.trim()) return block.src;
+function getBlockSrc(block: AnyBlock | ExtensionBlock): string {
+	const maybeSrc = (block as { src?: unknown }).src;
+	if (typeof maybeSrc === "string" && maybeSrc.trim()) return maybeSrc;
 	const propSrc = block.props?.src;
 	if (typeof propSrc === "string" && propSrc.trim()) return propSrc;
 	if (typeof block.body === "string" && block.body.trim()) return block.body;
@@ -251,18 +246,16 @@ function compactObject<T extends Record<string, unknown>>(obj: T): T {
 	return out as T;
 }
 
-const transformedBlocks = new WeakSet<GenericBlock>();
+const transformedBlocks = new WeakSet<object>();
 
 function resolveSimulationBlock(
-	block: GenericBlock,
+	block: ExtensionBlock,
 	options: BuildOptions,
 ): SimulationBlock | WorldBlock | StepsBlock {
-	if (block.type !== "extension") {
-		return block as unknown as SimulationBlock;
-	}
 	const src = getBlockSrc(block);
-	const rawProps = block.props ?? {};
-	const inline = extractExtensionOptions(rawProps) as SimulationOptions &
+	const inline = extractExtensionOptions(
+		block.props ?? {},
+	) as SimulationOptions &
 		WorldOptions &
 		StepsOptions & { dependencies?: string[]; type?: string };
 	const fileConfig =
@@ -294,15 +287,11 @@ function resolveSimulationBlock(
 }
 
 function resolveWorldBlock(
-	block: GenericBlock,
+	block: ExtensionBlock,
 	options: BuildOptions,
 ): WorldBlock {
-	if (block.type !== "extension") {
-		return block as unknown as WorldBlock;
-	}
 	const src = getBlockSrc(block);
-	const rawProps = block.props ?? {};
-	const inline = extractExtensionOptions(rawProps) as WorldOptions & {
+	const inline = extractExtensionOptions(block.props ?? {}) as WorldOptions & {
 		dependencies?: string[];
 	};
 	const fileConfig = (
@@ -326,15 +315,11 @@ function resolveWorldBlock(
 }
 
 function resolveStepsBlock(
-	block: GenericBlock,
+	block: ExtensionBlock,
 	options: BuildOptions,
 ): StepsBlock {
-	if (block.type !== "extension") {
-		return block as unknown as StepsBlock;
-	}
 	const src = getBlockSrc(block);
-	const rawProps = block.props ?? {};
-	const inline = extractExtensionOptions(rawProps) as StepsOptions & {
+	const inline = extractExtensionOptions(block.props ?? {}) as StepsOptions & {
 		dependencies?: string[];
 	};
 	const fileConfig =
@@ -372,13 +357,9 @@ function resolveStepsBlock(
 	} as StepsBlock;
 }
 
-function resolveAnimationBlock(block: GenericBlock): AnimationBlock {
-	if (block.type !== "extension") {
-		return block as unknown as AnimationBlock;
-	}
+function resolveAnimationBlock(block: ExtensionBlock): AnimationBlock {
 	const src = getBlockSrc(block);
-	const rawProps = block.props ?? {};
-	const inline = extractExtensionOptions(rawProps) as AnimationOptions;
+	const inline = extractExtensionOptions(block.props ?? {}) as AnimationOptions;
 	return {
 		type: "animation",
 		src,
@@ -390,10 +371,7 @@ function resolveAnimationBlock(block: GenericBlock): AnimationBlock {
 	};
 }
 
-function transformBlock(
-	block: GenericBlock,
-	options: BuildOptions,
-): GenericBlock {
+function transformBlock(block: AnyBlock, options: BuildOptions): Block {
 	if (block.type === "image" && typeof block.src === "string") {
 		if (isSimScriptPath(block.src)) {
 			const fileConfig = loadSimulationConfig(block.src, options);
@@ -418,17 +396,17 @@ function transformBlock(
 						? { caption }
 						: {}),
 			};
-			const resultBlock: GenericBlock = {
+			const resultBlock = {
 				type: "extension",
 				name,
 				src: block.src,
 				props: compactObject(baseProps),
 				body: "",
-			};
+			} as unknown as Block;
 			transformedBlocks.add(resultBlock);
 			return resultBlock;
 		}
-		return block;
+		return block as unknown as Block;
 	}
 
 	if (
@@ -460,7 +438,7 @@ function transformBlock(
 					(cleanInline.dependencies as string[] | undefined) ??
 					fileConfig?.dependencies,
 				...normalized,
-			} as GenericBlock;
+			} as unknown as Block;
 			transformedBlocks.add(resultBlock);
 			return resultBlock;
 		}
@@ -478,7 +456,7 @@ function transformBlock(
 					(cleanInline.dependencies as string[] | undefined) ??
 					fileConfig?.dependencies,
 				...normalized,
-			} as GenericBlock;
+			} as unknown as Block;
 			transformedBlocks.add(resultBlock);
 			return resultBlock;
 		}
@@ -508,7 +486,7 @@ function transformBlock(
 			src: blockSrc,
 			steps:
 				(cleanInline.steps as unknown[] | undefined) ?? fileConfig?.steps ?? [],
-		} as GenericBlock;
+		} as unknown as Block;
 		transformedBlocks.add(resultBlock);
 		return resultBlock;
 	}
@@ -519,7 +497,7 @@ function transformBlock(
 		SIM_EXTENSION_NAMES.has(block.name)
 	) {
 		const jsonBody = parseJsonBody(block);
-		const effectiveBlock: GenericBlock = jsonBody
+		const effectiveBlock: AnyBlock = jsonBody
 			? {
 					...block,
 					src: typeof jsonBody.src === "string" ? jsonBody.src : block.src,
@@ -558,7 +536,7 @@ function transformBlock(
 				(fileConfig?.type === "world" || fileConfig?.type === "steps")
 					? fileConfig.type
 					: effectiveBlock.name;
-			const resultBlock: GenericBlock = {
+			const resultBlock = {
 				...effectiveBlock,
 				name: nextName,
 				src,
@@ -566,21 +544,21 @@ function transformBlock(
 					...mergedRest,
 					...(normalizedType !== undefined ? { type: normalizedType } : {}),
 				}),
-			};
+			} as unknown as Block;
 			transformedBlocks.add(resultBlock);
 			return resultBlock;
 		}
-		return effectiveBlock;
+		return effectiveBlock as unknown as Block;
 	}
 
-	let next: GenericBlock | undefined;
+	let next: AnyBlock | undefined;
 	if (Array.isArray(block.columns)) {
 		let changed = false;
 		const nextColumns = block.columns.map((col) => {
 			if (!Array.isArray(col.blocks)) return col;
 			let colChanged = false;
 			const nextColBlocks = col.blocks.map((child) => {
-				const mapped = transformBlock(child, options);
+				const mapped = transformBlock(child, options) as unknown as AnyBlock;
 				if (mapped !== child) colChanged = true;
 				return mapped;
 			});
@@ -594,79 +572,21 @@ function transformBlock(
 		const target = next ?? block;
 		let changed = false;
 		const nextBlocks = block.blocks.map((child) => {
-			const mapped = transformBlock(child, options);
+			const mapped = transformBlock(child, options) as unknown as AnyBlock;
 			if (mapped !== child) changed = true;
 			return mapped;
 		});
 		if (changed) next = { ...target, blocks: nextBlocks };
 	}
 
-	return next ?? block;
-}
-
-export interface SimulationsExtension {
-	readonly name: string;
-	readonly apiVersion: 1;
-	readonly permissions: readonly (
-		| "parse"
-		| "blocks"
-		| "ast"
-		| "slots"
-		| "assets"
-		| "scripts"
-		| "build"
-		| "rawHtml"
-	)[];
-	styles: string[];
-	clientEntry: string;
-	slots: {
-		topBar: () => string;
-	};
-	markdown?: (ctx: {
-		options: BuildOptions;
-		trustHtml: (html: string) => string;
-		renderInlineMarkdown?: (markdown: string) => string;
-	}) => {
-		renderer: {
-			image: (token: { href: string; text: string }) => string | false;
-		};
-	};
-	transformLesson: (
-		lesson: GenericLesson,
-		ctx: { options: BuildOptions },
-	) => GenericLesson;
-	blocks: {
-		simulation: {
-			render: (
-				block: GenericBlock,
-				ctx: BlockRenderCtx,
-			) => { html: string; navItems?: NavItem[] };
-		};
-		steps: {
-			render: (
-				block: GenericBlock,
-				ctx: BlockRenderCtx,
-			) => { html: string; navItems?: NavItem[] };
-		};
-		world: {
-			render: (
-				block: GenericBlock,
-				ctx: BlockRenderCtx,
-			) => { html: string; navItems?: NavItem[] };
-		};
-		animation: {
-			render: (block: GenericBlock, ctx: BlockRenderCtx) => { html: string };
-		};
-	};
-	buildEnd: (ctx: { outDir: string; options: BuildOptions }) => void;
+	return (next ?? block) as unknown as Block;
 }
 
 export function simulationsExtension(
 	_settings: Record<string, unknown> = {},
-): SimulationsExtension {
-	return {
+): MrmdExtension {
+	return defineExtension({
 		name: "@mr-md/simulations",
-		apiVersion: 1,
 		permissions: [
 			"parse",
 			"blocks",
@@ -762,64 +682,66 @@ export function simulationsExtension(
 			};
 		},
 		transformLesson(lesson, { options }) {
-			const lessonMeta = lesson.meta as { contentBase?: string } | undefined;
 			const resolvedOptions: BuildOptions =
-				options.contentBase || !lessonMeta?.contentBase
+				options.contentBase || !lesson.meta?.contentBase
 					? options
-					: { ...options, contentBase: lessonMeta.contentBase };
+					: { ...options, contentBase: lesson.meta.contentBase };
 			return {
 				...lesson,
 				blocks: lesson.blocks.map((block) =>
-					transformBlock(block, resolvedOptions),
+					transformBlock(block as AnyBlock, resolvedOptions),
 				),
 			};
 		},
 		blocks: {
-			simulation: {
-				render(block, ctx) {
-					const resolved = resolveSimulationBlock(block, ctx.options);
-					const md = ctx.renderInlineMarkdown ?? ctx.renderMarkdown;
-					if (resolved.type === "world") {
-						return renderWorld(resolved, ctx.index, ctx.options, md);
-					}
-					if (resolved.type === "steps") {
-						return renderSteps(resolved, ctx.index, ctx.options, md);
-					}
-					return renderSimulation(resolved, ctx.index, ctx.options, md);
-				},
-			},
-			steps: {
-				render(block, ctx) {
-					const resolved = resolveStepsBlock(block, ctx.options);
-					return renderSteps(
-						resolved,
-						ctx.index,
-						ctx.options,
-						ctx.renderInlineMarkdown ?? ctx.renderMarkdown,
-					);
-				},
-			},
-			world: {
-				render(block, ctx) {
-					const resolved = resolveWorldBlock(block, ctx.options);
+			simulation(block, ctx) {
+				const resolved = resolveSimulationBlock(block, ctx.options);
+				if (resolved.type === "world") {
 					return renderWorld(
 						resolved,
 						ctx.index,
 						ctx.options,
-						ctx.renderInlineMarkdown ?? ctx.renderMarkdown,
+						ctx.renderInlineMarkdown,
 					);
-				},
-			},
-			animation: {
-				render(block, ctx) {
-					const resolved = resolveAnimationBlock(block);
-					return renderAnimation(
+				}
+				if (resolved.type === "steps") {
+					return renderSteps(
 						resolved,
 						ctx.index,
 						ctx.options,
-						ctx.renderInlineMarkdown ?? ctx.renderMarkdown,
+						ctx.renderInlineMarkdown,
 					);
-				},
+				}
+				return renderSimulation(
+					resolved,
+					ctx.index,
+					ctx.options,
+					ctx.renderInlineMarkdown,
+				);
+			},
+			steps(block, ctx) {
+				return renderSteps(
+					resolveStepsBlock(block, ctx.options),
+					ctx.index,
+					ctx.options,
+					ctx.renderInlineMarkdown,
+				);
+			},
+			world(block, ctx) {
+				return renderWorld(
+					resolveWorldBlock(block, ctx.options),
+					ctx.index,
+					ctx.options,
+					ctx.renderInlineMarkdown,
+				);
+			},
+			animation(block, ctx) {
+				return renderAnimation(
+					resolveAnimationBlock(block),
+					ctx.index,
+					ctx.options,
+					ctx.renderInlineMarkdown,
+				);
 			},
 		},
 		buildEnd(ctx) {
@@ -843,7 +765,7 @@ export function simulationsExtension(
 			// Read/write instead of copyFileSync to avoid macOS clonefile FSEvents on the watched source file.
 			writeFileSync(dest, readFileSync(source));
 		},
-	};
+	});
 }
 
 export default simulationsExtension;

@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { renderLesson } from "mr-md/kit/testing";
 import { buildProjectAsync } from "../../../src/compiler.js";
 import marimoExtension, {
 	extractMarimoCells,
@@ -152,10 +153,13 @@ describe("@mr-md/marimo extension", () => {
 			string,
 			(req: Request) => Response | Promise<Response>
 		>();
-		ext.configureServer({
+		ext.configureServer?.({
+			projectRoot: process.cwd(),
 			use(prefix, handler) {
 				routes.set(prefix, handler);
 			},
+			onClose() {},
+			hot: { send() {} },
 		});
 
 		expect(routes.has(`/${MARIMO_SW_FILENAME}`)).toBe(true);
@@ -234,24 +238,17 @@ describe("@mr-md/marimo extension", () => {
 		expect(html).toContain("assets/ext/mr-md-marimo/marimo.css");
 	});
 
-	test("rejects .py paths that escape contentBase", () => {
+	test("rejects .py paths that escape contentBase", async () => {
 		const outerDir = makeTempDir("mrmd-marimo-outer-");
 		const lessonDir = path.join(outerDir, "lesson");
 		mkdirSync(lessonDir, { recursive: true });
 		writeFileSync(path.join(outerDir, "secret.py"), "secret = 'nope'\n");
 
-		const ext = marimoExtension();
-		expect(() =>
-			ext.blocks.marimo.render(
-				{
-					type: "extension",
-					name: "marimo",
-					src: "../secret.py",
-					props: { src: "../secret.py" },
-					body: "",
-				},
-				{ index: 0, options: { contentBase: lessonDir } },
-			),
-		).toThrow(/escapes lesson directory/);
+		await expect(
+			renderLesson('# Escape\n\n<marimo src="../secret.py" />\n', {
+				extensions: [marimoExtension()],
+				projectRoot: lessonDir,
+			}),
+		).rejects.toThrow(/escapes lesson directory/);
 	});
 });

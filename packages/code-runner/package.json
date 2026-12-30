@@ -68,6 +68,7 @@
   "devDependencies": {
     "@types/node": "^26.6.5",
     "@types/prismjs": "^1.26.6",
+    "mr-md": "workspace:*",
     "typescript": "^7.0.2"
   },
   "license": "Apache-2.0"

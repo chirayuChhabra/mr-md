@@ -1,3 +1,4 @@
+import { registerExtension, useMrmd } from "mr-md/kit/client";
 import {
 	bkInitMarimoIslands,
 	bkPrepareMarimoForSwap,
@@ -7,22 +8,6 @@ import { patchMainPreservingMarimoFrames } from "./patch.js";
 
 interface MarimoWindow extends Window {
 	__bk_marimo_ext_wired?: boolean;
-	MrMarkdown?: {
-		registerExtension?: (
-			name: string,
-			lifecycle: {
-				beforeSwap?: (
-					nextDocument: Document,
-					reason: "navigation" | "reload",
-				) => void | Promise<void>;
-				patchDocument?: (
-					targetMain: HTMLElement,
-					sourceMain: HTMLElement,
-					nextDocument: Document,
-				) => boolean;
-			},
-		) => void;
-	};
 }
 
 function wireOnce(): void {
@@ -30,7 +15,7 @@ function wireOnce(): void {
 	if (win.__bk_marimo_ext_wired) return;
 	win.__bk_marimo_ext_wired = true;
 	bkWireMarimoIslands();
-	win.MrMarkdown?.registerExtension?.("@mr-md/marimo", {
+	registerExtension("@mr-md/marimo", {
 		async beforeSwap(nextDocument, reason) {
 			if (reason === "reload" || !nextDocument.querySelector("marimo-island")) {
 				await bkPrepareMarimoForSwap();
@@ -40,6 +25,7 @@ function wireOnce(): void {
 			return patchMainPreservingMarimoFrames(targetMain, sourceMain);
 		},
 	});
+	useMrmd().on("navigate", () => bkInitMarimoIslands());
 }
 
 function init(): void {
@@ -52,8 +38,3 @@ if (document.readyState === "loading") {
 } else {
 	init();
 }
-
-window.addEventListener("bk-page-loaded", () => {
-	wireOnce();
-	bkInitMarimoIslands();
-});

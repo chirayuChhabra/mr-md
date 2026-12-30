@@ -240,6 +240,8 @@ export interface LoadExtensionsOptions {
 	bustCache?: boolean;
 	/** Suppress per-extension load logs (used by `--json` CLI commands and tests). */
 	silent?: boolean;
+	/** Allow official `@mr-md/*` names on inline object extensions passed via `extra` (test harness only). */
+	allowOfficialExtra?: boolean;
 	/** Optional shared build cache persisted across incremental dev rebuilds. */
 	buildCache?: ExtensionBuildCache;
 }
@@ -417,7 +419,10 @@ export async function loadExtensionRegistry(
 				extension: entry,
 				settings: {},
 				builtin: false,
-				official: false,
+				official: Boolean(
+					opts.allowOfficialExtra &&
+						OFFICIAL_EXTENSION_NAMES.has(entry.name.trim()),
+				),
 			});
 			continue;
 		}
@@ -426,7 +431,10 @@ export async function loadExtensionRegistry(
 				extension: entry[0],
 				settings: entry[1] ?? {},
 				builtin: false,
-				official: false,
+				official: Boolean(
+					opts.allowOfficialExtra &&
+						OFFICIAL_EXTENSION_NAMES.has(entry[0].name.trim()),
+				),
 			});
 			continue;
 		}

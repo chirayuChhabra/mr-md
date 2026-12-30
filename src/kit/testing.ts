@@ -69,6 +69,7 @@ export async function renderLesson(
 		builtins: defaultExtensions,
 		extra: options.extensions ?? [],
 		silent: true,
+		allowOfficialExtra: !options.security,
 		config: options.security
 			? { extensionSecurity: options.security }
 			: undefined,

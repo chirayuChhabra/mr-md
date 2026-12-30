@@ -1,3 +1,7 @@
+import type { BuildOptions, NavItem } from "mr-md/kit";
+
+export type { BuildOptions, NavItem };
+
 export type BlockAccent =
 	| "neutral"
 	| "blue"
@@ -9,21 +13,6 @@ export type BlockAccent =
 export interface CaptionedBlock {
 	label?: string;
 	caption?: string;
-}
-
-export interface NavItem {
-	id: string;
-	label: string;
-	kind: "heading" | "section" | "quiz" | "simulation";
-}
-
-export interface BuildOptions {
-	isDev?: boolean;
-	outDir?: string;
-	contentBase?: string;
-	contentRoot?: string;
-	strict?: boolean;
-	standalone?: boolean;
 }
 
 export interface SimulationAction {
