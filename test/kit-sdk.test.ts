@@ -722,9 +722,16 @@ tags: [a, b, c, 'evil" onmouseover="alert(1)']
 			expect(existsSync(path.join(tmp, "out/unit-1/01-intro.html"))).toBe(true);
 			expect(existsSync(path.join(tmp, "out/unit-2/01-intro.html"))).toBe(true);
 
+			const cliEnv = {
+				...process.env,
+				INIT_CWD: "",
+				npm_config_local_prefix: "",
+			};
+
 			// mr-md generate --help exits 0 and does NOT create 01---help.md
 			const helpProc = Bun.spawnSync(["bun", cliPath, "generate", "--help"], {
 				cwd: tmp,
+				env: cliEnv,
 			});
 			expect(helpProc.exitCode).toBe(0);
 			expect(existsSync(path.join(tmp, "01---help.md"))).toBe(false);
@@ -732,6 +739,7 @@ tags: [a, b, c, 'evil" onmouseover="alert(1)']
 			// mr-md doctor --json emits valid, pure JSON on stdout
 			const docProc = Bun.spawnSync(["bun", cliPath, "doctor", "--json"], {
 				cwd: tmp,
+				env: cliEnv,
 			});
 			expect(docProc.exitCode).toBe(0);
 			const parsed = JSON.parse(docProc.stdout.toString());
