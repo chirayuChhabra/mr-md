@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
+import { ExtensionRegistry } from "../../../src/extensions/registry.js";
 import {
 	parseQuizMarkdown,
 	quizExtension,
@@ -284,15 +285,163 @@ describe("quizExtension", () => {
 		const ext = quizExtension({ retry: true, explanations: false });
 		expect(ext.name).toBe("@mr-md/quiz");
 		expect(ext.apiVersion).toBe(1);
-		expect(ext.permissions).toEqual(["blocks", "assets", "scripts", "rawHtml"]);
+		expect(ext.permissions).toEqual([
+			"parse",
+			"blocks",
+			"ast",
+			"assets",
+			"scripts",
+			"rawHtml",
+		]);
 		expect(ext.settings).toBe(quizSettingsSchema);
 		expect(ext.styles).toEqual(["./dist/styles/quiz.css"]);
 		expect(ext.clientEntry).toBe("./dist/client.bundle.js");
+		expect(typeof ext.embeds?.[".quiz.md"]).toBe("function");
+		expect(typeof ext.embeds?.[".json"]).toBe("function");
+		expect(typeof ext.lessonBadges).toBe("function");
 		const quizBlock = ext.blocks?.quiz;
 		const renderFn =
 			typeof quizBlock === "function" ? quizBlock : quizBlock?.render;
 		expect(typeof renderFn).toBe("function");
 		expect(() => quizExtension({ unknown: true } as never)).toThrow();
+	});
+
+	test("handles .quiz.md and .json embeds via embeds hook and renders them", async () => {
+		const testDir = fs.mkdtempSync(path.join(tmpdir(), "mrmd-quiz-embeds-"));
+		try {
+			fs.writeFileSync(
+				path.join(testDir, "check.quiz.md"),
+				"## Sky color?\n-- Green\n++ Blue\n",
+			);
+			fs.writeFileSync(
+				path.join(testDir, "math.json"),
+				JSON.stringify({
+					questions: [{ q: "1+1?", options: ["1", "2"], answer: 1 }],
+				}),
+			);
+
+			const registry = new ExtensionRegistry();
+			registry.register(quizExtension());
+			const options = { contentBase: testDir, strict: true };
+
+			expect(registry.hasEmbedHandler("./check.QUIZ.MD?v=1")).toBe(true);
+			expect(registry.hasEmbedHandler("./math.json")).toBe(true);
+			expect(registry.hasEmbedHandler("./diagram.png")).toBe(false);
+
+			const mdBlock = await registry.matchEmbed(
+				{
+					src: "./check.quiz.md",
+					alt: "Quick Check",
+					title: "Test yourself",
+				},
+				options,
+			);
+			expect(mdBlock).toEqual({
+				type: "extension",
+				name: "quiz",
+				props: {
+					src: "./check.quiz.md",
+					label: "Quick Check",
+					caption: "Test yourself",
+				},
+				body: "",
+				src: "./check.quiz.md",
+			});
+
+			const jsonBlock = await registry.matchEmbed(
+				{ src: "./math.json", alt: "Math Quiz" },
+				options,
+			);
+			expect(jsonBlock).toEqual({
+				type: "extension",
+				name: "quiz",
+				props: {
+					src: "./math.json",
+					label: "Math Quiz",
+				},
+				body: "",
+				src: "./math.json",
+			});
+
+			// Remote URLs are ignored by embeds
+			const remote = await registry.matchEmbed(
+				{ src: "https://example.com/data.json", alt: "Remote" },
+				options,
+			);
+			expect(remote).toBeUndefined();
+
+			// Matched blocks render cleanly through the quiz block handler
+			const renderedMd = registry.renderBlock(mdBlock!, 0, options);
+			expect(renderedMd?.html).toContain("Quick Check");
+			expect(renderedMd?.html).toContain("Test yourself");
+			expect(renderedMd?.html).toContain("Sky color?");
+
+			const renderedJson = registry.renderBlock(jsonBlock!, 1, options);
+			expect(renderedJson?.html).toContain("Math Quiz");
+			expect(renderedJson?.html).toContain("1+1?");
+		} finally {
+			fs.rmSync(testDir, { recursive: true, force: true });
+		}
+	});
+
+	test("contributes lessonBadges for quiz extension blocks", () => {
+		const registry = new ExtensionRegistry();
+		registry.register(quizExtension());
+
+		expect(
+			registry.collectLessonBadges(
+				{
+					meta: { title: "No Quiz", slug: "no-quiz" },
+					blocks: [{ type: "markdown", src: "Plain text" }],
+				},
+				{},
+			),
+		).toEqual([]);
+
+		const single = registry.collectLessonBadges(
+			{
+				meta: { title: "One Quiz", slug: "one-quiz" },
+				blocks: [
+					{
+						type: "extension",
+						name: "quiz",
+						props: { src: "./a.quiz.md" },
+						body: "",
+					},
+				],
+			},
+			{},
+		);
+		expect(single).toHaveLength(1);
+		expect(single[0]).toMatchObject({
+			extensionName: "@mr-md/quiz",
+			id: "quiz",
+			count: 1,
+			label: "1 Quiz",
+			summaryLabel: "Quiz",
+			pluralLabel: "Quizzes",
+			minutes: 2,
+		});
+
+		const multiple = registry.collectLessonBadges(
+			{
+				meta: { title: "Two Quizzes", slug: "two-quizzes" },
+				blocks: [
+					{ type: "extension", name: "quiz", props: { src: "./a.quiz.md" }, body: "" },
+					{ type: "extension", name: "quiz", props: { src: "./b.json" }, body: "" },
+				],
+			},
+			{},
+		);
+		expect(multiple).toHaveLength(1);
+		expect(multiple[0]).toMatchObject({
+			id: "quiz",
+			count: 2,
+			label: "2 Quizzes",
+			summaryLabel: "Quiz",
+			pluralLabel: "Quizzes",
+			minutes: 4,
+		});
 	});
 
 	test("uses ctx.settings defaults (retry: false, explanations: true) and overrides", () => {

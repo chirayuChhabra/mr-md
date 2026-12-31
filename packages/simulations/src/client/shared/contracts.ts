@@ -14,14 +14,5 @@ export interface MrMdWindow extends Window {
 	__bk_workspace_wired?: boolean;
 	__measurementRuntime?: unknown;
 	bkTelemetry?: (data: Record<string, unknown>) => void;
-	MrMarkdown?: MrmdClientSdk & {
-		history?: {
-			openTransient: (view: {
-				kind: "lab" | "world";
-				close: (reason: "back" | "navigation") => void;
-			}) => void;
-			dismissTransient: (kind: "lab" | "world") => void;
-			forgetTransient: (kind: "lab" | "world") => void;
-		};
-	};
+	MrMarkdown?: MrmdClientSdk;
 }

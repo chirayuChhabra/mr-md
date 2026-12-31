@@ -1,16 +1,18 @@
-export type TransientKind = "lab" | "world";
-export type CloseReason = "back" | "navigation";
+import type {
+	MrmdClientSdk,
+	MrmdTransientCloseReason,
+	MrmdTransientView,
+} from "mr-md/kit/client";
 
-export interface TransientView {
+export type TransientKind = "lab" | "world";
+export type CloseReason = MrmdTransientCloseReason;
+
+export interface TransientView extends MrmdTransientView {
 	kind: TransientKind;
 	close: (reason: CloseReason) => void;
 }
 
-export interface HistoryAdapter {
-	openTransient(view: TransientView): void;
-	dismissTransient(kind: TransientKind): void;
-	forgetTransient(kind: TransientKind): void;
-}
+export type HistoryAdapter = MrmdClientSdk["history"];
 
 const noopHistory: HistoryAdapter = {
 	openTransient() {},
@@ -20,9 +22,7 @@ const noopHistory: HistoryAdapter = {
 
 export function lessonHistory(win?: Window): HistoryAdapter {
 	const scope = win ?? (typeof window !== "undefined" ? window : undefined);
-	const coreHistory = (
-		scope as { MrMarkdown?: { history?: HistoryAdapter } } | undefined
-	)?.MrMarkdown?.history;
+	const coreHistory = scope?.MrMarkdown?.history;
 	if (
 		coreHistory &&
 		typeof coreHistory.openTransient === "function" &&

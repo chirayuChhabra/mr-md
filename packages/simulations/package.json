@@ -27,7 +27,10 @@
 		"./package.json": "./package.json"
 	},
 	"mr-md": {
-		"extension": true
+		"extension": true,
+		"skill": {
+			"name": "mr-md-simulations"
+		}
 	},
 	"files": [
 		"dist",

@@ -17,7 +17,7 @@ const configuredRunner = codeRunnerExtension({
 
 function mdToHtml(md: string, ext = configuredRunner) {
 	const extensionRegistry = new ExtensionRegistry();
-	extensionRegistry.register(ext, undefined, { official: true });
+	extensionRegistry.register(ext);
 	return coreMdToHtml(md, { extensionRegistry });
 }
 
