@@ -34,7 +34,9 @@ export function renderImage(
 		};
 	}
 	if (isQuizEmbedPath(block.src)) {
-		const message = `Quiz file "${block.src}" requires a quiz extension (such as "@mr-md/quiz") in mrmd.config.json.`;
+		const message = options.extensionRegistry?.hasBlock("quiz")
+			? `Quiz file "${block.src}" was not transformed by the loaded quiz extension (handle .quiz.md embeds via transformLesson, or use a <quiz src="..." /> block).`
+			: `Quiz file "${block.src}" requires a quiz extension (such as "@mr-md/quiz") in mrmd.config.json.`;
 		if (options.strict !== false) {
 			throw new Error(message);
 		}
