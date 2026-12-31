@@ -20,9 +20,9 @@ test("configuration flows through CLI, navigation, quizzes, phone views, and liv
 		"dir",
 	);
 	const config = {
-		extensions: ["@mr-md/quiz", "@mr-md/simulations"],
+		extensions: [["@mr-md/quiz", { retry: true }], "@mr-md/simulations"],
 		lessons: ["first.md", { file: "second.md", theme: { accent: "#abcdef" }, density: "compact" }],
-		theme: { mode: "dark", accent: "#123456" }, layout: "wide", learning: { retry: true },
+		theme: { mode: "dark", accent: "#123456" }, layout: "wide",
 	};
 	const configPath = join(directory, "mrmd.config.json");
 	writeFileSync(configPath, JSON.stringify(config));

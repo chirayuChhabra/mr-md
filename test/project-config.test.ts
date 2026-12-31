@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compileProject, compileProjectAsync, buildProject } from "../src/compiler.js";
-import { MrmdConfigError, lessonSettings, validateMrmdConfig } from "../src/config.js";
+import { MrmdConfigError, lessonSettings, mrmdConfigJsonSchema, validateMrmdConfig } from "../src/config.js";
 
 const directories: string[] = [];
 function fixture(config: unknown = {}) {
@@ -41,8 +41,29 @@ describe("project configuration", () => {
 		for (const value of [
 			{ lessons: ["../outside.md"] }, { lessons: ["first.md", "first.md"] },
 			{ theme: { accent: "red;}</style><script>" } }, { theme: { font: "Inter; color: red" } },
+			{ theme: { palette: "UpperCase" } }, { theme: { palette: "has space" } },
+			{ theme: { palette: "" } }, { theme: { palette: "-leading-hyphen" } },
+			{ ui: "Bad UI" }, { ui: "" }, { learning: { retry: true } },
 			{ themes: {} }, { simulations: { open: "unknown" } },
 		]) expect(() => validateMrmdConfig(value)).toThrow(MrmdConfigError);
+	});
+	test("accepts custom lowercase slug palettes and UI variants while preserving JSON schema enum hints", () => {
+		const config = validateMrmdConfig({
+			theme: { palette: "ocean-dusk" },
+			ui: "editorial-2",
+		});
+		expect(config.theme?.palette).toBe("ocean-dusk");
+		expect(config.ui).toBe("editorial-2");
+		const schemaProps = (mrmdConfigJsonSchema as { properties?: Record<string, any> }).properties;
+		const paletteAnyOf = schemaProps?.theme?.properties?.palette?.anyOf;
+		const uiAnyOf = schemaProps?.ui?.anyOf;
+		expect(paletteAnyOf?.some((entry: any) => Array.isArray(entry.enum) && entry.enum.includes("ink"))).toBe(true);
+		expect(uiAnyOf?.some((entry: any) => Array.isArray(entry.enum) && entry.enum.includes("standard"))).toBe(true);
+	});
+	test("sync compileProject and buildProject throw when extensions are configured without a registry", () => {
+		const directory = fixture({ extensions: ["@mr-md/quiz"] });
+		expect(() => compileProject(directory)).toThrow(/compileProjectAsync|buildProjectAsync/);
+		expect(() => buildProject(directory)).toThrow(/compileProjectAsync|buildProjectAsync/);
 	});
 	test("resolves nested defaults and preserves the source configuration", () => {
 		const config = validateMrmdConfig({ theme: { accent: "#123456", font: "Inter" }, lessons: ["first.md", { file: "second.md", theme: { font: "Georgia" } }] });

@@ -65,7 +65,7 @@ describe("Chapter Renderer", () => {
 					meta: { title: "Quantum Intro", slug: "quantum-intro" },
 					blocks: [
 						{ type: "markdown", src: "Welcome to quantum mechanics. This is a very interesting field of physics." },
-						{ type: "simulation", src: "./sims/wave.js" },
+						{ type: "extension", name: "simulation", props: {}, body: "", src: "./sims/wave.js" },
 					],
 				},
 				{
