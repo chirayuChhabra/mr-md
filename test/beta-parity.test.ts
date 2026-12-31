@@ -55,4 +55,36 @@ describe("v1 beta core isolation", () => {
 			}
 		}
 	});
+
+	test("src/client/ contains no extension-specific selectors", () => {
+		const forbiddenSelectors = [
+			".bk-code-runner",
+			".bk-runner-editor",
+			".bk-quiz",
+			".bk-steps-object",
+			".bk-steps-frame",
+			".bk-sim-preview",
+			".bk-world-portal",
+			".bk-world-fullscreen",
+			".bk-object--world",
+		];
+		const walk = (dir: string): string[] =>
+			readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+				const full = path.join(dir, entry.name);
+				if (entry.isDirectory()) return walk(full);
+				return entry.name.endsWith(".ts") ? [full] : [];
+			});
+		const clientFiles = walk(path.join(ROOT, "src/client"));
+		expect(clientFiles.length).toBeGreaterThan(0);
+
+		for (const file of clientFiles) {
+			const content = readFileSync(file, "utf8");
+			const rel = path.relative(ROOT, file);
+			for (const selector of forbiddenSelectors) {
+				expect(content, `${rel} should not contain ${selector}`).not.toContain(
+					selector,
+				);
+			}
+		}
+	});
 });

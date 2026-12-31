@@ -25,7 +25,7 @@ export function renderAnimation(
             <div class="bk-embed-overlay" tabindex="0" role="button" aria-label="Activate interactive animation">
               <span class="bk-embed-overlay-text">Click to interact</span>
             </div>
-            <iframe title="${escAttr(block.label || "Animation")}" srcdoc="${iframeDoc(animSrc, "{}", block.loop)}"
+            <iframe title="${escAttr(block.label || "Animation")}" data-mrmd-theme-frame="true" srcdoc="${iframeDoc(animSrc, "{}", block.loop)}"
               sandbox="allow-scripts"
               style="width:100%;height:100%;border:none;display:block;">
             </iframe>

@@ -355,7 +355,7 @@ export function renderMarimoCellsHtml(
 				: 120;
 		const srcdoc = buildMarimoIframeDoc(cells, frameId, options.assetBase);
 		const docAttr = isLazy ? "data-bk-marimo-srcdoc" : "srcdoc";
-		stageContent = `    <iframe class="bk-marimo-frame" data-bk-theme-frame="true" data-bk-marimo-frame="${escAttr(frameId)}" title="${escAttr(title || "Marimo Python embed")}" sandbox="allow-scripts allow-same-origin" ${docAttr}="${escAttr(srcdoc)}" style="width:100%;height:${initialHeight}px;border:none;display:block;"></iframe>`;
+		stageContent = `    <iframe class="bk-marimo-frame" data-mrmd-theme-frame="true" data-bk-theme-frame="true" data-bk-marimo-frame="${escAttr(frameId)}" title="${escAttr(title || "Marimo Python embed")}" sandbox="allow-scripts allow-same-origin" ${docAttr}="${escAttr(srcdoc)}" style="width:100%;height:${initialHeight}px;border:none;display:block;"></iframe>`;
 	} else {
 		stageContent = renderMarimoIslandElements(cells);
 	}

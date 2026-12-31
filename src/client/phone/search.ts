@@ -106,7 +106,9 @@ export function createPhoneSearch(opts: PhoneSearchOptions): {
 				section = el.textContent?.trim() || section;
 			const text = (
 				el.getAttribute("data-mrmd-search-text") ??
-				el.querySelector<HTMLTextAreaElement>(".bk-runner-editor")?.value ??
+				el.querySelector<HTMLTextAreaElement | HTMLInputElement>(
+					"[data-mrmd-search-value]",
+				)?.value ??
 				el.textContent ??
 				""
 			)

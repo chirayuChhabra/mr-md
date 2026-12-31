@@ -230,7 +230,7 @@ export function renderRunnableCodeBlock(
 	const highlightedCode = highlightCode(studentCode, normalizedLang);
 	const langLabel = getLangDisplay(safeLang, normalizedLang);
 
-	return `<div class="bk-code-runner" data-lang="${escAttr(normalizedLang)}" data-initial-code="${escAttr(studentCode)}" data-editable="${isEditable ? "true" : "false"}" data-autorun="${autorun ? "true" : "false"}" data-timeout="${timeout}" data-mode="${escAttr(mode)}" ${isChallenge ? 'data-challenge="true"' : ""} ${expected ? `data-expected="${escAttr(expected)}"` : ""} ${match ? `data-match="${escAttr(match)}"` : ""} ${hint ? `data-hint="${escAttr(hint)}"` : ""} ${title ? `data-title="${escAttr(title)}"` : ""} ${stdin ? `data-stdin="${escAttr(stdin)}"` : ""}>
+	return `<div class="bk-code-runner" data-mrmd-no-code-copy="true" data-mrmd-search-self="true" data-lang="${escAttr(normalizedLang)}" data-initial-code="${escAttr(studentCode)}" data-editable="${isEditable ? "true" : "false"}" data-autorun="${autorun ? "true" : "false"}" data-timeout="${timeout}" data-mode="${escAttr(mode)}" ${isChallenge ? 'data-challenge="true"' : ""} ${expected ? `data-expected="${escAttr(expected)}"` : ""} ${match ? `data-match="${escAttr(match)}"` : ""} ${hint ? `data-hint="${escAttr(hint)}"` : ""} ${title ? `data-title="${escAttr(title)}"` : ""} ${stdin ? `data-stdin="${escAttr(stdin)}"` : ""}>
   <div class="bk-runner-header">
     <div class="bk-runner-header-left">
       ${
@@ -309,7 +309,7 @@ export function renderRunnableCodeBlock(
     <div class="bk-runner-lines" aria-hidden="true">${linesHtml}</div>
     <div class="bk-runner-code-area">
       <pre class="bk-runner-highlight" aria-hidden="true"><code class="bk-runner-code-layer language-${escAttr(normalizedLang)}">${highlightedCode}</code></pre>
-      <textarea class="bk-runner-editor" spellcheck="false" autocomplete="off" autocapitalize="off" ${!isEditable ? "readonly" : ""}>${escapeHtml(studentCode)}</textarea>
+      <textarea class="bk-runner-editor" data-mrmd-search-value="true" spellcheck="false" autocomplete="off" autocapitalize="off" ${!isEditable ? "readonly" : ""}>${escapeHtml(studentCode)}</textarea>
     </div>
   </div>
   <div class="bk-runner-output" style="display: none;">

@@ -248,7 +248,7 @@ export function renderQuiz(
 	}
 
 	return {
-		html: `<div class="bk-quiz" id="quiz-${idx}" data-bk-explanations="${showExplanations}">
+		html: `<div class="bk-quiz" id="quiz-${idx}" data-mrmd-no-toc="true" data-mrmd-no-search="true" data-bk-explanations="${showExplanations}">
           <div class="bk-quiz-head">
             <span>${escHtml(label ?? "Check your understanding")}</span>
             ${caption ? `<small>${renderInlineMd(caption)}</small>` : ""}

@@ -63,14 +63,15 @@ export function arrowIcon(left = false): string {
 }
 
 const PASSAGE_SELECTOR =
-	".bk-content h1, .bk-content h2, .bk-content h3, .bk-content h4, .bk-content p, .bk-content pre, .bk-content li, .bk-content .bk-code-runner, .bk-content [data-mrmd-search-text]";
+	".bk-content h1, .bk-content h2, .bk-content h3, .bk-content h4, .bk-content p, .bk-content pre, .bk-content li, .bk-content [data-mrmd-search-self], .bk-content [data-mrmd-search-text]";
 
 export function preparePassages(root: ParentNode): HTMLElement[] {
 	return Array.from(root.querySelectorAll<HTMLElement>(PASSAGE_SELECTOR))
 		.filter(
 			(el) =>
-				!el.closest(".bk-end-nav, .bk-quiz, .bk-object") &&
-				(!el.closest(".bk-code-runner") || el.matches(".bk-code-runner")),
+				!el.closest(".bk-end-nav, [data-mrmd-no-search], .bk-object") &&
+				(!el.closest("[data-mrmd-search-self]") ||
+					el.matches("[data-mrmd-search-self]")),
 		)
 		.map((el, index) => {
 			if (!el.id) el.id = `bk-phone-match-${index}`;

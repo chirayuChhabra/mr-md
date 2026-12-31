@@ -53,7 +53,7 @@ export function bkBroadcastTheme(targetWindow?: Window | null): void {
 	} else {
 		document
 			.querySelectorAll<HTMLIFrameElement>(
-				".bk-embed-interactive iframe, .bk-steps-frame iframe, .bk-world-fullscreen iframe, iframe[data-bk-theme-frame]",
+				"iframe[data-mrmd-theme-frame], iframe[data-bk-theme-frame], .bk-embed-interactive iframe",
 			)
 			.forEach((iframe) => {
 				if (iframe.contentWindow)
