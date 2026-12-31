@@ -272,9 +272,9 @@ test("preserves world and simulation options when config includes schema or pass
 			{ contentBase: dir },
 			dir,
 		);
-		const transformed = ext.transformLesson(parsed as any, {
+		const transformed = ext.transformLesson?.(parsed as any, {
 			options: { contentBase: dir },
-		});
+		}) as any;
 		const worldBlock = transformed.blocks.find(
 			(b: any) => b.name === "world",
 		) as any;
@@ -284,7 +284,12 @@ test("preserves world and simulation options when config includes schema or pass
 		expect(worldBlock).toBeDefined();
 		expect(simBlock).toBeDefined();
 
-		const worldRendered = ext.blocks.world.render(worldBlock, {
+		const renderWorldBlock = ext.blocks?.world as any;
+		const worldRendered = (
+			typeof renderWorldBlock === "function"
+				? renderWorldBlock
+				: renderWorldBlock.render
+		)(worldBlock, {
 			index: 0,
 			options: { contentBase: dir },
 		});
@@ -293,7 +298,12 @@ test("preserves world and simulation options when config includes schema or pass
 			'data-world-title="Solar System 3D Explorer"',
 		);
 
-		const simRendered = ext.blocks.simulation.render(simBlock, {
+		const renderSimBlock = ext.blocks?.simulation as any;
+		const simRendered = (
+			typeof renderSimBlock === "function"
+				? renderSimBlock
+				: renderSimBlock.render
+		)(simBlock, {
 			index: 1,
 			options: { contentBase: dir },
 		});

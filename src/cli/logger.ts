@@ -15,18 +15,19 @@ export const consola = createConsola({
 
 let currentSpinner: ReturnType<typeof ora> | null = null;
 
-const safeLog = (msg: string) => {
+const safeLog = (msg: string, stream: "out" | "err" = "out") => {
+	const write = stream === "err" ? console.error : console.log;
 	if (currentSpinner) {
 		const spinnerOpts = { text: currentSpinner.text };
 		currentSpinner.stop();
-		console.log(msg);
+		write(msg);
 		currentSpinner = ora({
 			prefixText: badge("BUILD", pc.bgBlue),
 			text: spinnerOpts.text,
 			color: "cyan",
 		}).start();
 	} else {
-		console.log(msg);
+		write(msg);
 	}
 };
 
@@ -36,13 +37,13 @@ const badge = (text: string, bgColor: (s: string) => string) =>
 export const logger = {
 	info: (msg: string) => safeLog(`${badge("INFO", pc.bgBlue)} ${msg}`),
 	success: (msg: string) => safeLog(`${badge("BUILD", pc.bgGreen)} ${msg}`),
-	warn: (msg: string) => safeLog(`${badge("WARN", pc.bgYellow)} ${msg}`),
+	warn: (msg: string) => safeLog(`${badge("WARN", pc.bgYellow)} ${msg}`, "err"),
 	error: (msg: string, err?: unknown) => {
 		if (currentSpinner) {
 			currentSpinner.fail(`${badge("BUILD", pc.bgRed)} Process failed.`);
 			currentSpinner = null;
 		}
-		safeLog(`${badge("ERROR", pc.bgRed)} ${msg}`);
+		safeLog(`${badge("ERROR", pc.bgRed)} ${msg}`, "err");
 		if (err) console.error(err);
 	},
 	log: (msg: string) => safeLog(msg),
@@ -68,7 +69,7 @@ export const logger = {
 			currentSpinner.stop();
 			currentSpinner = null;
 		}
-		safeLog(`${badge("BUILD", pc.bgRed)} ${pc.red(msg)}`);
+		safeLog(`${badge("BUILD", pc.bgRed)} ${pc.red(msg)}`, "err");
 	},
 	box: (msg: string) => consola.box(msg),
 	http: (

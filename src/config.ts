@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import type { BuildOptions } from "./types.js";
 
 const font = z
 	.string()
@@ -13,7 +14,8 @@ const color = z
 		/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i,
 		"Use a hex color",
 	);
-export const blogKitSettingsSchema = z.strictObject({
+
+export const presentationSettingsSchema = z.strictObject({
 	theme: z
 		.strictObject({
 			mode: z.enum(["light", "dark", "auto"]).optional(),
@@ -51,59 +53,14 @@ const lessonPath = z
 				.some((part) => part === ".." || part === "." || part === ""),
 		"Use a relative Markdown path inside the chapter folder",
 	);
-export const engineSections = [
-	"theme",
-	"content",
-	"testing",
-	"simulation",
-	"code",
-] as const;
-export type EngineSectionName = (typeof engineSections)[number];
-export const engineSectionSchema = z.strictObject({
-	engine: z
-		.string()
-		.trim()
-		.min(1)
-		.optional()
-		.describe(
-			"Implementation module, relative to this chapter or an installed package",
-		),
-	settings: z
-		.record(z.string(), z.unknown())
-		.optional()
-		.describe("Settings defined by the selected implementation"),
-});
-const lessonSection = engineSectionSchema.pick({ settings: true });
+
 export const lessonEntrySchema = z.union([
 	lessonPath,
-	blogKitSettingsSchema.extend({
+	presentationSettingsSchema.extend({
 		file: lessonPath,
-		theme: blogKitSettingsSchema.shape.theme
-			.unwrap()
-			.extend(lessonSection.shape)
-			.optional(),
-		content: lessonSection.optional(),
-		testing: lessonSection.optional(),
-		simulation: lessonSection.optional(),
-		code: lessonSection.optional(),
 	}),
 ]);
 
-const contentSectionSchema = engineSectionSchema.extend({
-	lessons: z
-		.array(lessonEntrySchema)
-		.min(1)
-		.optional()
-		.describe("Lessons in reading order"),
-});
-const defaultThemeSettingsSchema = blogKitSettingsSchema.shape.theme
-	.unwrap()
-	.extend({
-		layout: blogKitSettingsSchema.shape.layout,
-		ui: blogKitSettingsSchema.shape.ui,
-		density: blogKitSettingsSchema.shape.density,
-		tone: blogKitSettingsSchema.shape.tone,
-	});
 export const extensionConfigEntrySchema = z.union([
 	z.string().trim().min(1),
 	z.tuple([z.string().trim().min(1), z.record(z.string(), z.unknown())]),
@@ -133,17 +90,9 @@ export const extensionSecurityPolicySchema = z
 	})
 	.strict();
 
-export const mrmdConfigSchema = blogKitSettingsSchema
+export const mrmdConfigSchema = presentationSettingsSchema
 	.extend({
 		$schema: z.string().optional(),
-		theme: blogKitSettingsSchema.shape.theme
-			.unwrap()
-			.extend(engineSectionSchema.shape)
-			.optional(),
-		content: contentSectionSchema.optional(),
-		testing: engineSectionSchema.optional(),
-		simulation: engineSectionSchema.optional(),
-		code: engineSectionSchema.optional(),
 		title: z.string().min(1).optional(),
 		description: z.string().optional(),
 		lessons: z.array(lessonEntrySchema).min(1).optional(),
@@ -152,62 +101,29 @@ export const mrmdConfigSchema = blogKitSettingsSchema
 		extensionSecurity: extensionSecurityPolicySchema.optional(),
 	})
 	.superRefine((config, context) => {
-		for (const section of ["content", "code", "simulation"] as const) {
-			const entry = config[section];
-			if (
-				(!entry?.engine || entry.engine === "default") &&
-				entry?.settings &&
-				Object.keys(entry.settings).length
-			)
-				context.addIssue({
-					code: "custom",
-					path: [section, "settings"],
-					message: `The default ${section} implementation has no settings`,
-				});
-		}
 		const seen = new Set<string>();
-		const lessonPath = config.content?.lessons
-			? ["content", "lessons"]
-			: ["lessons"];
-		if (config.content?.lessons && config.lessons)
-			context.addIssue({
-				code: "custom",
-				path: ["lessons"],
-				message:
-					"Set lesson order in content.lessons only; remove the duplicate lessons field",
-			});
-		(config.content?.lessons ?? config.lessons)?.forEach((entry, index) => {
+		config.lessons?.forEach((entry, index) => {
 			const file = typeof entry === "string" ? entry : entry.file;
-			if (seen.has(file))
+			if (seen.has(file)) {
 				context.addIssue({
 					code: "custom",
-					path: [...lessonPath, index],
+					path: ["lessons", index],
 					message: `Duplicate lesson: ${file}`,
 				});
-			seen.add(file);
-			if (typeof entry === "string") return;
-			for (const section of ["content", "simulation", "code"] as const) {
-				const engine = config[section]?.engine;
-				if (
-					(!engine || engine === "default") &&
-					Object.keys(entry[section]?.settings ?? {}).length
-				)
-					context.addIssue({
-						code: "custom",
-						path: [...lessonPath, index, section, "settings"],
-						message: `The default ${section} implementation has no settings`,
-					});
 			}
+			seen.add(file);
 		});
 	});
 
-export type BlogKitSettings = z.infer<typeof blogKitSettingsSchema>;
+export type PresentationSettings = z.infer<typeof presentationSettingsSchema>;
 export type MrmdConfig = z.infer<typeof mrmdConfigSchema>;
 export type LessonEntry = z.infer<typeof lessonEntrySchema>;
+
 export interface ConfigIssue {
 	path: string;
 	message: string;
 }
+
 export class MrmdConfigError extends Error {
 	readonly code = "INVALID_CONFIG";
 	constructor(
@@ -260,9 +176,9 @@ export function loadMrmdConfig(directory: string): MrmdConfig {
 }
 
 export function resolveSettings(
-	base: BlogKitSettings,
-	override: BlogKitSettings = {},
-): BlogKitSettings {
+	base: PresentationSettings,
+	override: PresentationSettings = {},
+): PresentationSettings {
 	return {
 		...base,
 		...override,
@@ -278,104 +194,76 @@ export function resolveSettings(
 export function configuredLessons(
 	config: MrmdConfig,
 ): LessonEntry[] | undefined {
-	return config.content?.lessons ?? config.lessons;
+	return config.lessons;
 }
 
-export function projectSettings(config: MrmdConfig): BlogKitSettings {
-	const settings: BlogKitSettings = {};
-	for (const key of ["layout", "ui", "density", "tone", "learning"] as const) {
+export function projectSettings(config: MrmdConfig): PresentationSettings {
+	const settings: PresentationSettings = {};
+	for (const key of [
+		"theme",
+		"layout",
+		"ui",
+		"density",
+		"tone",
+		"learning",
+	] as const) {
 		if (config[key] !== undefined)
 			Object.assign(settings, { [key]: config[key] });
 	}
-	if (config.theme) {
-		const {
-			engine: _engine,
-			settings: customSettings,
-			...theme
-		} = config.theme;
-		settings.theme = theme;
-		if (!config.theme.engine || config.theme.engine === "default") {
-			const result = defaultThemeSettingsSchema.safeParse(customSettings ?? {});
-			if (!result.success)
-				throw new MrmdConfigError(
-					result.error.issues.map((issue) => ({
-						path: `theme.settings.${issue.path.join(".")}`,
-						message: issue.message,
-					})),
-				);
-			const { layout, ui, density, tone, ...themeSettings } = result.data;
-			settings.theme = { ...theme, ...themeSettings };
-			for (const [key, value] of Object.entries({
-				layout,
-				ui,
-				density,
-				tone,
-			})) {
-				if (value !== undefined) Object.assign(settings, { [key]: value });
-			}
-		}
-	}
-	if (
-		config.testing?.settings &&
-		(!config.testing.engine || config.testing.engine === "default")
-	) {
-		const result = blogKitSettingsSchema.shape.learning.safeParse(
-			config.testing.settings,
-		);
-		if (!result.success)
-			throw new MrmdConfigError(
-				result.error.issues.map((issue) => ({
-					path: `testing.settings.${issue.path.join(".")}`,
-					message: issue.message,
-				})),
-			);
-		settings.learning = { ...settings.learning, ...result.data };
-	}
 	return settings;
 }
-
-export type LessonEngineSettings = Partial<
-	Record<EngineSectionName, Record<string, unknown>>
->;
 
 export function lessonConfiguration(
 	config: MrmdConfig,
 	file: string,
 ): {
-	presentation: BlogKitSettings;
-	engineSettings?: LessonEngineSettings;
+	presentation: PresentationSettings;
 } {
 	const base = projectSettings(config);
 	const entry = configuredLessons(config)?.find(
-		(entry) => typeof entry !== "string" && entry.file === file,
+		(item) => typeof item !== "string" && item.file === file,
 	);
 	if (!entry || typeof entry === "string") return { presentation: base };
-	const overrides = projectSettings({
-		...entry,
-		theme: entry.theme && { ...entry.theme, engine: config.theme?.engine },
-		testing: entry.testing && {
-			...entry.testing,
-			engine: config.testing?.engine,
-		},
-	});
-	const engineSettings: LessonEngineSettings = {};
-	for (const section of engineSections) {
-		const engine = config[section]?.engine;
-		const settings = entry[section]?.settings;
-		if (engine && engine !== "default" && settings)
-			engineSettings[section] = settings;
-	}
+	const overrides = projectSettings(entry);
 	return {
 		presentation: resolveSettings(base, overrides),
-		...(Object.keys(engineSettings).length ? { engineSettings } : {}),
 	};
 }
 
 export function lessonSettings(
 	config: MrmdConfig,
 	file: string,
-): BlogKitSettings {
+): PresentationSettings {
 	return lessonConfiguration(config, file).presentation;
+}
+
+export function presentationOptions(
+	options: BuildOptions,
+	override?: PresentationSettings,
+): BuildOptions {
+	const settings = resolveSettings(options.presentation ?? {}, override);
+	const result = presentationSettingsSchema.safeParse(settings);
+	if (!result.success) {
+		throw new MrmdConfigError(
+			result.error.issues.map((issue) => ({
+				path: issue.path.join("."),
+				message: issue.message,
+			})),
+		);
+	}
+	return {
+		...options,
+		presentation: settings,
+		theme: settings.theme?.mode ?? options.theme,
+		palette: settings.theme?.palette ?? options.palette,
+		ui: settings.ui ?? options.ui,
+		font: settings.theme?.font ?? options.font,
+		preset: {
+			...options.preset,
+			density: settings.density ?? options.preset?.density,
+			tone: settings.tone ?? options.preset?.tone,
+		},
+	};
 }
 
 export function resolveLessonPath(directory: string, file: string): string {

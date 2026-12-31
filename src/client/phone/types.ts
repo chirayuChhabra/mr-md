@@ -63,7 +63,7 @@ export function arrowIcon(left = false): string {
 }
 
 const PASSAGE_SELECTOR =
-	".bk-content h1, .bk-content h2, .bk-content h3, .bk-content h4, .bk-content p, .bk-content pre, .bk-content li, .bk-content .bk-code-runner";
+	".bk-content h1, .bk-content h2, .bk-content h3, .bk-content h4, .bk-content p, .bk-content pre, .bk-content li, .bk-content .bk-code-runner, .bk-content [data-mrmd-search-text]";
 
 export function preparePassages(root: ParentNode): HTMLElement[] {
 	return Array.from(root.querySelectorAll<HTMLElement>(PASSAGE_SELECTOR))

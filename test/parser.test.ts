@@ -146,27 +146,26 @@ Video here:
 		expect((colBlock as any).columns[1].latex).toBe("x^2");
 	});
 
-	test("Parses simulation and quiz file extensions", async () => {
+	test("Parses simulation and quiz files as plain image blocks in core", async () => {
 		const { simulationsExtension } = await import("../packages/simulations/src/index.js");
 		const md = `
 ![](sim.ts)
 
 ![](quiz.json)
+
+![](checkup.quiz.md)
 `;
 		const rawLesson = parseLesson(md, { contentBase: testDir });
-		// Core parser treats .ts/.js images as plain image blocks until @mr-md/simulations transforms them.
+		// Core parser treats extracted feature files as plain image blocks until an extension transforms them.
 		expect(rawLesson.blocks.some(b => b.type === "image" && b.src === "sim.ts")).toBe(true);
+		expect(rawLesson.blocks.some(b => b.type === "image" && b.src === "quiz.json")).toBe(true);
+		expect(rawLesson.blocks.some(b => b.type === "image" && b.src === "checkup.quiz.md")).toBe(true);
 		const lesson = simulationsExtension().transformLesson(rawLesson as any, {
 			options: { contentBase: testDir },
 		});
 		const simBlock = lesson.blocks.find(b => b.type === "extension" && b.name === "simulation");
-		const quizBlock = lesson.blocks.find(b => b.type === "quiz");
-
 		expect(simBlock).toBeDefined();
 		expect((simBlock as any).src).toBe("sim.ts");
-
-		expect(quizBlock).toBeDefined();
-		expect((quizBlock as any).src).toBe("quiz.json");
 	});
 
 	test("Requires config type world to parse a world simulation", async () => {

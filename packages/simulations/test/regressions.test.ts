@@ -115,7 +115,12 @@ describe("simulations extension audit regressions", () => {
 			expect(stepBlock?.props?.label).toBe("Mission Alpha");
 			expect(stepBlock?.props?.caption).toBeUndefined();
 
-			const queryRendered = ext.blocks.simulation.render(
+			const renderSimBlock = ext.blocks?.simulation as any;
+			const queryRendered = (
+				typeof renderSimBlock === "function"
+					? renderSimBlock
+					: renderSimBlock.render
+			)(
 				{
 					type: "extension",
 					name: "simulation",
@@ -227,8 +232,9 @@ describe("simulations extension audit regressions", () => {
 			"utf-8",
 		);
 		const deviceHandler = entrySource.match(
-			/addEventListener\("bk-device-change",[\s\S]*?\}\);/,
+			/(?:onDevice:\s*\(|on\("device",)[\s\S]*?(?:\n\t\},|\}\);)/,
 		);
+		expect(deviceHandler?.[0]).toBeTruthy();
 		expect(deviceHandler?.[0]).not.toContain("bkInitTelemetry");
 	});
 });

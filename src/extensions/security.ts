@@ -24,10 +24,35 @@ export const OFFICIAL_EXTENSION_NAMES = new Set<string>([
 	"@mr-md/simulations",
 ]);
 
+export const FORBIDDEN_MRMD_RUNTIME_ATTRS = [
+	"data-mrmd-island-entry",
+	"data-mrmd-island",
+	"data-mrmd-hydrate",
+	"data-mrmd-phone-view",
+	"data-mrmd-ext-action",
+	"data-mrmd-action-id",
+	"data-mrmd-sync",
+	"data-mrmd-block-id",
+] as const;
+
 const EXT_DOM_PURIFY_CONFIG = {
 	USE_PROFILES: { html: true, mathMl: true, svg: true },
-	FORBID_TAGS: ["script", "iframe", "object", "embed", "base", "meta"],
-	FORBID_ATTR: ["formaction"],
+	FORBID_TAGS: [
+		"script",
+		"style",
+		"link",
+		"template",
+		"iframe",
+		"object",
+		"embed",
+		"base",
+		"meta",
+	],
+	FORBID_ATTR: [
+		"formaction",
+		"data-mrmd-trusted",
+		...FORBIDDEN_MRMD_RUNTIME_ATTRS,
+	],
 	ALLOW_DATA_ATTR: true,
 	ADD_TAGS: [
 		"semantics",
@@ -70,10 +95,50 @@ const EXT_DOM_PURIFY_CONFIG = {
 	],
 };
 
+/**
+ * Derive capabilities automatically from the hooks an extension defines, merged
+ * with any explicitly declared `permissions` (such as `"rawHtml"`).
+ */
+export function deriveExtensionPermissions(
+	extension: MrmdExtension,
+): ExtensionPermission[] {
+	const derived = new Set<ExtensionPermission>(extension.permissions ?? []);
+	if (extension.beforeParse || extension.markdown) derived.add("parse");
+	if (extension.blocks && Object.keys(extension.blocks).length > 0) {
+		derived.add("blocks");
+		for (const handler of Object.values(extension.blocks)) {
+			if (
+				handler &&
+				typeof handler === "object" &&
+				"island" in handler &&
+				handler.island?.entry
+			) {
+				derived.add("scripts");
+			}
+		}
+	}
+	if (extension.transformLesson || extension.transformChapter) {
+		derived.add("ast");
+	}
+	if (
+		(extension.slots && Object.keys(extension.slots).length > 0) ||
+		extension.activityBar
+	) {
+		derived.add("slots");
+	}
+	if (extension.layout || extension.chapterLayout) derived.add("layout");
+	if (extension.transformHtml) derived.add("html");
+	if (extension.styles && extension.styles.length > 0) derived.add("assets");
+	if (extension.clientEntry) derived.add("scripts");
+	if (extension.buildEnd) derived.add("build");
+	if (extension.configureServer) derived.add("server");
+	return Array.from(derived);
+}
+
 export function getSecurityMode(
 	policy?: ExtensionSecurityPolicy,
 ): ExtensionSecurityMode {
-	return policy?.mode ?? "restricted";
+	return policy?.mode ?? "trusted";
 }
 
 export function validateDeclaredPermissions(extension: MrmdExtension): void {
@@ -92,19 +157,48 @@ export function resolveEffectivePermissions(
 	policy?: ExtensionSecurityPolicy,
 	official = false,
 ): Set<ExtensionPermission> | "all" {
+	const explicitMode = policy?.mode;
 	const mode = getSecurityMode(policy);
-	if (mode === "trusted") return "all";
-
-	const effective = new Set<ExtensionPermission>();
 	const name = extension.name.trim();
 	const allowList =
 		policy?.allow && Object.hasOwn(policy.allow, name)
 			? (policy.allow[name] ?? [])
 			: [];
 
+	if (mode === "trusted") {
+		if (explicitMode === "trusted") {
+			if (policy?.allowRawHtml === false) {
+				const safeSet = new Set<ExtensionPermission>(EXTENSION_PERMISSIONS);
+				safeSet.delete("rawHtml");
+				safeSet.delete("html");
+				safeSet.delete("layout");
+				return safeSet;
+			}
+			return "all";
+		}
+		// Default trusted mode: hooks work out of the box; HTML stays sanitized
+		// unless the extension explicitly opts into `"rawHtml"` (or allow-listed).
+		const effective = new Set<ExtensionPermission>(
+			EXTENSION_PERMISSIONS.filter((p) => p !== "rawHtml"),
+		);
+		const declaredRaw = extension.permissions?.includes("rawHtml") ?? false;
+		if (policy?.allowRawHtml === false) {
+			effective.delete("rawHtml");
+			effective.delete("html");
+			effective.delete("layout");
+		} else if (declaredRaw || allowList.includes("rawHtml")) {
+			effective.add("rawHtml");
+		}
+		return effective;
+	}
+
+	const effective = new Set<ExtensionPermission>();
 	if (mode === "restricted") {
 		const isOfficial = official && OFFICIAL_EXTENSION_NAMES.has(name);
-		for (const perm of extension.permissions ?? []) {
+		const sourcePerms = extension.permissions
+			? extension.permissions
+			: deriveExtensionPermissions(extension);
+		for (const perm of sourcePerms) {
 			if (isOfficial || !PRIVILEGED_PERMISSIONS.has(perm)) {
 				effective.add(perm);
 			}
@@ -118,6 +212,8 @@ export function resolveEffectivePermissions(
 
 	if (policy?.allowRawHtml === false) {
 		effective.delete("rawHtml");
+		effective.delete("html");
+		effective.delete("layout");
 	}
 	return effective;
 }
@@ -130,13 +226,6 @@ export function hasPermission(
 	official = false,
 ): boolean {
 	if (builtin) return true;
-	const mode = getSecurityMode(policy);
-	if (mode === "trusted") {
-		if (permission === "rawHtml" && policy?.allowRawHtml === false) {
-			return false;
-		}
-		return true;
-	}
 	const effective = resolveEffectivePermissions(extension, policy, official);
 	if (effective === "all") return true;
 	return effective.has(permission);
@@ -152,10 +241,22 @@ export function assertPermission(
 ): void {
 	if (hasPermission(extension, permission, policy, builtin, official)) return;
 	const mode = getSecurityMode(policy);
-	const hint =
-		mode === "restricted" && PRIVILEGED_PERMISSIONS.has(permission)
-			? ` Add it to extensionSecurity.allow["${extension.name}"] or set extensionSecurity.mode to "trusted".`
-			: ` Declare "${permission}" in permissions, add it to extensionSecurity.allow["${extension.name}"], or set extensionSecurity.mode to "trusted".`;
+	let hint: string;
+	if (
+		policy?.allowRawHtml === false &&
+		["rawHtml", "html", "layout"].includes(permission)
+	) {
+		hint =
+			" Set extensionSecurity.allowRawHtml to true (or omit it) to allow raw HTML/layout hooks.";
+	} else if (mode === "strict") {
+		hint = ` Add "${permission}" to extensionSecurity.allow["${extension.name}"] or change extensionSecurity.mode.`;
+	} else if (permission === "rawHtml" && !policy?.mode) {
+		hint = ` Declare "rawHtml" in permissions or add it to extensionSecurity.allow["${extension.name}"].`;
+	} else if (mode === "restricted" && PRIVILEGED_PERMISSIONS.has(permission)) {
+		hint = ` Add it to extensionSecurity.allow["${extension.name}"] or set extensionSecurity.mode to "trusted".`;
+	} else {
+		hint = ` Declare "${permission}" in permissions, add it to extensionSecurity.allow["${extension.name}"], or set extensionSecurity.mode to "trusted".`;
+	}
 	throw new Error(
 		`Extension "${extension.name}" denied permission "${permission}" for ${hook} (security mode: ${mode}).${hint}`,
 	);
@@ -176,13 +277,14 @@ export function sanitizeExtensionHtml(html: string): string {
 }
 
 export function sanitizeExtensionHeadHtml(html: string): string {
-	// Without rawHtml permission, disallow <style>/<link> to prevent CSS exfiltration or UI redressing.
+	// Without rawHtml permission, disallow <style>/<link>/<template> to prevent CSS exfiltration or breakout.
 	return DOMPurify.sanitize(html, {
 		...EXT_DOM_PURIFY_CONFIG,
 		FORBID_TAGS: [
 			"script",
 			"style",
 			"link",
+			"template",
 			"iframe",
 			"object",
 			"embed",
@@ -205,7 +307,7 @@ const EXT_ICON_DOM_PURIFY_CONFIG = {
 		"meta",
 		"a",
 	],
-	FORBID_ATTR: ["formaction", "style"],
+	FORBID_ATTR: ["formaction", "style", ...FORBIDDEN_MRMD_RUNTIME_ATTRS],
 	ADD_TAGS: [
 		"svg",
 		"path",
@@ -292,14 +394,19 @@ export function normalizeExtensionRoutePrefix(prefix: string): string {
 		}
 	}
 	const withSlash = prefix.startsWith("/") ? prefix : `/${prefix}`;
-	if (withSlash.split("/").some((seg) => seg === "..")) {
+	if (withSlash.includes("//")) {
+		throw new Error(
+			`Extension server route prefix cannot contain empty path segments: "${prefix}"`,
+		);
+	}
+	if (withSlash.split("/").some((seg) => seg === ".." || seg === ".")) {
 		throw new Error(
 			`Extension server route prefix cannot contain path traversal: "${prefix}"`,
 		);
 	}
 	const normalized =
 		withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
-	if (normalized === "/") {
+	if (!normalized || normalized === "/") {
 		throw new Error(
 			'Extension server route prefix cannot be "/" (use a scoped prefix such as "/_ext/my-ext")',
 		);

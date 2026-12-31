@@ -1,6 +1,6 @@
+import { setupExtension } from "mr-md/kit/client";
 import { bkIsPhone } from "./device.js";
 import { bkInitInspectors } from "./inspector.js";
-import type { MrMdWindow } from "./shared/contracts.js";
 import { bkInitSimControls, bkWireSimControls } from "./simulation.js";
 import { bkInitSteps, bkUnmountSteps, bkWireSteps } from "./steps.js";
 import { bkInitTelemetry, bkWireTelemetry } from "./telemetry.js";
@@ -152,12 +152,16 @@ function initAll(): void {
 	initManagedInteractiveFrames();
 }
 
-let beforeSwapRegistered = false;
-
-function registerBeforeSwap(win: MrMdWindow): void {
-	if (beforeSwapRegistered || !win.MrMarkdown?.registerExtension) return;
-	beforeSwapRegistered = true;
-	win.MrMarkdown.registerExtension("@mr-md/simulations", {
+setupExtension("@mr-md/simulations", {
+	boot: () => {
+		bkWireSimControls();
+		bkWireTelemetry();
+		bkWireSteps();
+		bkWireWorldPortals();
+		bkWireWorkspace();
+		wireManagedInteractiveFrames();
+	},
+	lifecycle: {
 		beforeSwap: () => {
 			bkCollapseLab(true);
 			bkExitWorld(undefined, { fromPopstate: true, immediate: true });
@@ -165,47 +169,16 @@ function registerBeforeSwap(win: MrMdWindow): void {
 				bkUnmountSteps(card as HTMLElement);
 			}
 		},
-	});
-}
-
-function wireOnce(): void {
-	const win = window as MrMdWindow;
-	if (!win.__bk_sims_ext_wired) {
-		win.__bk_sims_ext_wired = true;
-
-		bkWireSimControls();
-		bkWireTelemetry();
-		bkWireSteps();
-		bkWireWorldPortals();
-		bkWireWorkspace();
-		wireManagedInteractiveFrames();
-	}
-	registerBeforeSwap(win);
-}
-
-function boot(): void {
-	wireOnce();
-	initAll();
-}
-
-if (document.readyState === "loading") {
-	document.addEventListener("DOMContentLoaded", boot);
-} else {
-	boot();
-}
-
-window.addEventListener("bk-page-loaded", () => {
-	wireOnce();
-	initAll();
-});
-
-window.addEventListener("bk-device-change", () => {
-	if (bkIsPhone()) {
-		bkCollapseLab();
-		bkExitWorld();
-	}
-	bkInitSimControls();
-	bkInitSteps();
-	bkInitWorldPortals();
-	initManagedInteractiveFrames();
+	},
+	init: initAll,
+	onDevice: ({ isPhone }) => {
+		if (isPhone) {
+			bkCollapseLab();
+			bkExitWorld();
+		}
+		bkInitSimControls();
+		bkInitSteps();
+		bkInitWorldPortals();
+		initManagedInteractiveFrames();
+	},
 });

@@ -35,8 +35,10 @@ describe("@mr-md/code-runner as MrmdExtension", () => {
 		expect(ext.apiVersion).toBe(1);
 		expect(ext.styles).toEqual(["./dist/styles/runner.css"]);
 		expect(ext.clientEntry).toBe("./dist/client.bundle.js");
-		expect(ext.slots.head()).toContain("window.__MRMD_CODE_RUNNER__=");
-		expect(ext.slots.head()).toContain("wandbox.org");
+		expect(ext.slots?.head?.({ options: {} })).toContain(
+			"window.__MRMD_CODE_RUNNER__=",
+		);
+		expect(ext.slots?.head?.({ options: {} })).toContain("wandbox.org");
 	});
 
 	test("builds a project with @mr-md/code-runner configured in extensions", async () => {

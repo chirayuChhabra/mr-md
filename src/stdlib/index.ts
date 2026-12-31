@@ -22,6 +22,7 @@ export const stdlibExtension: MrmdExtension = defineExtension({
 					block as Extract<Block, { type: "heading" }>,
 					ctx.index,
 					ctx.options,
+					ctx.lesson,
 				),
 		},
 		markdown: {

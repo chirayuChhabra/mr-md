@@ -1,12 +1,20 @@
-import type { BlogKitSettings } from "../config.js";
+import type { PresentationSettings } from "../config.js";
 
 export interface PageSettings {
-	settings: BlogKitSettings;
+	settings: PresentationSettings;
 	theme: string;
 	palette: string;
 	ui: string;
 	density: string;
 	tone: string;
+}
+
+function readStorage(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
 }
 
 /** Used after navigation as well as initial load, including phone routes. */
@@ -18,7 +26,7 @@ export function bkApplyPageSettings(): void {
 	const page: PageSettings = JSON.parse(element.textContent);
 	const root = document.documentElement;
 	const shell = document.querySelector<HTMLElement>(".bk-shell");
-	const mode = localStorage.getItem("bk-theme") || page.theme;
+	const mode = readStorage("bk-theme") || page.theme;
 	const theme =
 		mode === "auto"
 			? matchMedia("(prefers-color-scheme: dark)").matches
@@ -32,8 +40,8 @@ export function bkApplyPageSettings(): void {
 	for (const node of [root, shell]) {
 		if (!node) continue;
 		node.dataset.theme = theme;
-		node.dataset.palette = localStorage.getItem("bk-palette") || page.palette;
-		node.dataset.ui = localStorage.getItem("bk-ui") || page.ui;
+		node.dataset.palette = readStorage("bk-palette") || page.palette;
+		node.dataset.ui = readStorage("bk-ui") || page.ui;
 		const variables = {
 			"--accent": page.settings.theme?.accent,
 			"--font-sans": page.settings.theme?.font,

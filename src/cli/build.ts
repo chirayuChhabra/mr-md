@@ -4,8 +4,24 @@ const require = createRequire(import.meta.url);
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { Diagnostic } from "../extensions/types.js";
 import { logger } from "./logger.js";
 import { getOriginalCwd } from "./utils.js";
+
+function reportDiagnosticsSummary(diagnostics: Diagnostic[]): void {
+	if (diagnostics.length === 0) return;
+	const warnCount = diagnostics.filter((d) => d.severity === "warning").length;
+	const errCount = diagnostics.filter((d) => d.severity === "error").length;
+	const parts: string[] = [];
+	if (errCount > 0) parts.push(`${errCount} error${errCount === 1 ? "" : "s"}`);
+	if (warnCount > 0)
+		parts.push(`${warnCount} warning${warnCount === 1 ? "" : "s"}`);
+	if (parts.length > 0) {
+		logger.warn(
+			`Build finished with ${parts.join(" and ")}. Run \`mr-md doctor\` for details.`,
+		);
+	}
+}
 
 async function buildFile(filePath: string) {
 	logger.startSpinner(`Building file: ${filePath}`);
@@ -13,10 +29,12 @@ async function buildFile(filePath: string) {
 
 	try {
 		const { buildFileAsync } = require("../compiler.js");
-		await buildFileAsync(filePath, { outDir });
+		const diagnostics: Diagnostic[] = [];
+		await buildFileAsync(filePath, { outDir, diagnostics });
 		logger.succeedSpinner(
 			`Build successful for ${path.relative(process.cwd(), filePath) || path.basename(filePath)}.`,
 		);
+		reportDiagnosticsSummary(diagnostics);
 	} catch (err: unknown) {
 		logger.failSpinner(`Build failed for ${filePath}`);
 		logger.error(
@@ -27,15 +45,16 @@ async function buildFile(filePath: string) {
 }
 
 export async function runBuild(args: string[]) {
+	if (args.includes("--help") || args.includes("-h")) {
+		console.log(
+			"Usage: mr-md build [file-or-directory]\n\nBuild a Markdown course directory (defaults to '.') or a single .md file.",
+		);
+		process.exit(0);
+	}
 	const { initHighlighter } = require("../renderer/markdown/index.js");
 	await initHighlighter();
 	process.env.NODE_ENV = "production";
-	const target = args[0];
-
-	if (!target) {
-		logger.error("Usage: mr-md build <file-or-directory>");
-		process.exit(1);
-	}
+	const target = args.find((a) => !a.startsWith("-")) ?? ".";
 
 	const targetPath = path.resolve(getOriginalCwd(), target);
 
@@ -48,12 +67,14 @@ export async function runBuild(args: string[]) {
 		try {
 			const { buildProjectAsync } = require("../compiler.js");
 			const outDir = path.join(targetPath, "out");
+			const diagnostics: Diagnostic[] = [];
 			logger.startSpinner(`Building chapter from directory: ${targetPath}`);
-			await buildProjectAsync(targetPath, { outDir });
+			await buildProjectAsync(targetPath, { outDir, diagnostics });
 
 			logger.succeedSpinner(
 				`Build successful for directory ${path.relative(process.cwd(), targetPath) || path.basename(targetPath)}.`,
 			);
+			reportDiagnosticsSummary(diagnostics);
 		} catch (err: unknown) {
 			logger.error(err instanceof Error ? err.message : String(err));
 			process.exit(1);

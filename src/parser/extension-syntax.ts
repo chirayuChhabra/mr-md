@@ -1,3 +1,4 @@
+import type { SourceLocation } from "../kit/types.js";
 import type { BuildOptions, ExtensionBlock } from "../types.js";
 
 /** Parse HTML-style attributes, respecting escaped quotes inside quoted values. */
@@ -22,6 +23,7 @@ export function buildExtensionBlock(
 	name: string,
 	attrString: string,
 	body: string,
+	location?: SourceLocation,
 ): ExtensionBlock {
 	const extAttrs = parseAttributes(attrString);
 	return {
@@ -30,6 +32,7 @@ export function buildExtensionBlock(
 		props: extAttrs,
 		body: body.trim(),
 		...(extAttrs.src ? { src: extAttrs.src } : {}),
+		...(location ? { location } : {}),
 	};
 }
 
@@ -48,7 +51,6 @@ export const BUILTIN_BLOCK_NAMES = new Set([
 	"media",
 	"youtube",
 	"columns",
-	"quiz",
 ]);
 
 export const STANDARD_HTML_TAGS = new Set([

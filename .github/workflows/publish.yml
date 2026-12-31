@@ -104,6 +104,9 @@ jobs:
           echo "npm tag will be: $LANE"
           echo "npm_tag=$LANE" >> $GITHUB_ENV
 
+      - name: Build
+        run: bun run build
+
       - name: Strip workspace devDependencies before npm publish
         run: |
           node -e '
@@ -118,7 +121,7 @@ jobs:
           '
 
       - name: Publish to npm
-        run: npm publish --tag ${{ env.npm_tag }}
+        run: npm publish --ignore-scripts --tag ${{ env.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -159,7 +162,21 @@ jobs:
           PUPPETEER_SKIP_DOWNLOAD: "true"
 
       - name: Build @mr-md/code-runner
-        run: bun run build:packages
+        run: bun run build
+
+      - name: Strip workspace devDependencies before npm publish
+        working-directory: packages/code-runner
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            for (const [k, v] of Object.entries(pkg.devDependencies ?? {})) {
+              if (typeof v === "string" && v.startsWith("workspace:")) {
+                delete pkg.devDependencies[k];
+              }
+            }
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
 
       - name: Determine npm tag
         run: |
@@ -175,7 +192,7 @@ jobs:
 
       - name: Publish @mr-md/code-runner to npm
         working-directory: packages/code-runner
-        run: npm publish --access public --tag ${{ env.npm_tag }}
+        run: npm publish --ignore-scripts --access public --tag ${{ env.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -216,7 +233,21 @@ jobs:
           PUPPETEER_SKIP_DOWNLOAD: "true"
 
       - name: Build @mr-md/marimo
-        run: bun run build:packages
+        run: bun run build
+
+      - name: Strip workspace devDependencies before npm publish
+        working-directory: packages/marimo
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            for (const [k, v] of Object.entries(pkg.devDependencies ?? {})) {
+              if (typeof v === "string" && v.startsWith("workspace:")) {
+                delete pkg.devDependencies[k];
+              }
+            }
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
 
       - name: Determine npm tag
         run: |
@@ -232,7 +263,7 @@ jobs:
 
       - name: Publish @mr-md/marimo to npm
         working-directory: packages/marimo
-        run: npm publish --access public --tag ${{ env.npm_tag }}
+        run: npm publish --ignore-scripts --access public --tag ${{ env.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -330,7 +361,21 @@ jobs:
           PUPPETEER_SKIP_DOWNLOAD: "true"
 
       - name: Build @mr-md/simulations
-        run: bun run build:packages
+        run: bun run build
+
+      - name: Strip workspace devDependencies before npm publish
+        working-directory: packages/simulations
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            for (const [k, v] of Object.entries(pkg.devDependencies ?? {})) {
+              if (typeof v === "string" && v.startsWith("workspace:")) {
+                delete pkg.devDependencies[k];
+              }
+            }
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
 
       - name: Determine npm tag
         run: |
@@ -346,6 +391,6 @@ jobs:
 
       - name: Publish @mr-md/simulations to npm
         working-directory: packages/simulations
-        run: npm publish --access public --tag ${{ env.npm_tag }}
+        run: npm publish --ignore-scripts --access public --tag ${{ env.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

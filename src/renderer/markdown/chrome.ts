@@ -1,6 +1,9 @@
+import { escapeScriptJson } from "../../kit/index.js";
 import type { BuildOptions } from "../../types.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { mdInline } from "./sanitize.js";
+
+export { escapeScriptJson };
 
 export function blockChrome(
 	kind: string,
@@ -33,13 +36,4 @@ export function blockChrome(
     ${body}
     ${caption ? `<figcaption class="bk-caption">${mdInline(caption, options)}</figcaption>` : ""}
   </figure>`;
-}
-
-export function escapeScriptJson(value: unknown): string {
-	return JSON.stringify(value)
-		.replace(/</g, "\\u003c")
-		.replace(/>/g, "\\u003e")
-		.replace(/&/g, "\\u0026")
-		.replace(/\u2028/g, "\\u2028")
-		.replace(/\u2029/g, "\\u2029");
 }

@@ -15,9 +15,20 @@
       "default": "./dist/index.js"
     },
     "./config.schema.json": "./dist/config.schema.json",
-    "./blog-kit": {
-      "types": "./dist/blog-kit/engine.d.ts",
-      "import": "./dist/blog-kit/engine.js"
+    "./kit": {
+      "types": "./dist/kit/index.d.ts",
+      "import": "./dist/kit/index.js",
+      "default": "./dist/kit/index.js"
+    },
+    "./kit/client": {
+      "types": "./dist/kit/client.d.ts",
+      "import": "./dist/kit/client.js",
+      "default": "./dist/kit/client.js"
+    },
+    "./kit/testing": {
+      "types": "./dist/kit/testing.d.ts",
+      "import": "./dist/kit/testing.js",
+      "default": "./dist/kit/testing.js"
     },
     "./extensions": {
       "types": "./dist/extensions/index.d.ts",
@@ -37,9 +48,10 @@
     "dist"
   ],
   "scripts": {
-    "build": "bun run build:packages && bun build.ts",
+    "build:core": "bun build.ts",
+    "build": "bun run build:core && bun run build:packages",
     "build:packages": "bun run --cwd packages/code-runner build && bun run --cwd packages/marimo build && bun run --cwd packages/quiz build && bun run --cwd packages/simulations build",
-    "prepublishOnly": "bun run build",
+    "prepublishOnly": "bun run build:core && bun run api:check",
     "dev:docs": "bun scripts/copy-doc-assets.ts && bun dist/cli.js dev mr-markdown-documentation",
     "build:docs": "bun scripts/copy-doc-assets.ts && bun dist/cli.js build mr-markdown-documentation",
     "typecheck": "bunx tsc --noEmit && bun run --cwd packages/code-runner typecheck && bun run --cwd packages/marimo typecheck && bun run --cwd packages/quiz typecheck && bun run --cwd packages/simulations typecheck",
@@ -48,6 +60,8 @@
     "lint": "biome lint .",
     "format": "biome format --write .",
     "check": "biome check --write .",
+    "api:check": "bun scripts/api-report.ts",
+    "api:update": "bun scripts/api-report.ts --update",
     "prepare": "husky"
   },
   "lint-staged": {

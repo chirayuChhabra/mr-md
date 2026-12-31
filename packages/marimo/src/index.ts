@@ -6,6 +6,15 @@ import {
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import {
+	type Block,
+	defineBlock,
+	defineExtension,
+	escapeScriptJson,
+	escAttr,
+	type Lesson,
+	type MrmdExtension,
+} from "mr-md/kit";
 import { z } from "zod";
 import {
 	buildMarimoWorkerPrebootScript,
@@ -51,7 +60,12 @@ import {
 	resolveMarimoAssetUrls,
 } from "./theme.js";
 
-export type { MarimoCellInfo, MarimoConfigIssue, MarimoRenderOptions, ValidatedMarimoConfig };
+export type {
+	MarimoCellInfo,
+	MarimoConfigIssue,
+	MarimoRenderOptions,
+	ValidatedMarimoConfig,
+};
 export {
 	analyzePythonCell,
 	buildMarimoIframeDoc,
@@ -99,6 +113,43 @@ export const marimoSettingsSchema = z.strictObject({
 
 export type MarimoExtensionSettings = z.infer<typeof marimoSettingsSchema>;
 
+const flagBool = z
+	.union([z.boolean(), z.string()])
+	.optional()
+	.transform((v): boolean | undefined => {
+		if (typeof v === "boolean") return v;
+		if (typeof v === "string") {
+			const lower = v.trim().toLowerCase();
+			if (lower === "true" || lower === "1" || lower === "") return true;
+			if (lower === "false" || lower === "0") return false;
+		}
+		return undefined;
+	});
+
+const positiveInt = z
+	.union([z.number(), z.string()])
+	.optional()
+	.transform((v): number | undefined => {
+		if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+		if (typeof v === "string") {
+			const n = Number.parseInt(v.trim(), 10);
+			if (Number.isFinite(n) && n > 0) return n;
+		}
+		return undefined;
+	});
+
+const marimoBlockPropsSchema = z.object({
+	src: z.string().optional(),
+	label: z.string().optional(),
+	title: z.string().optional(),
+	caption: z.string().optional(),
+	isolated: flagBool,
+	code: flagBool,
+	open: flagBool,
+	editable: flagBool,
+	height: positiveInt,
+});
+
 export function isMarimoCodeFence(lang?: string): boolean {
 	const raw = (lang || "").trim();
 	const tokens = raw.split(/\s+/);
@@ -117,71 +168,19 @@ function isWithinBaseDir(baseDir: string, candidate: string): boolean {
 	const realBase = realpathSync(baseDir);
 	const realCandidate = realpathSync(candidate);
 	const rel = path.relative(realBase, realCandidate);
-	return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+	return (
+		rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+	);
 }
 
-function escapeScriptJson(value: unknown): string {
-	return JSON.stringify(value)
-		.replace(/</g, "\\u003c")
-		.replace(/>/g, "\\u003e")
-		.replace(/&/g, "\\u0026")
-		.replace(/\u2028/g, "\\u2028")
-		.replace(/\u2029/g, "\\u2029");
-}
+const MARIMO_FENCE_RE =
+	/(?:```|~~~)\s*(?:(?:python|py|python3)\s+marimo|marimo)\b/i;
 
-function escAttr(s: string): string {
-	return s
-		.replace(/&/g, "&amp;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;")
-		.replace(/"/g, "&quot;")
-		.replace(/'/g, "&#39;");
-}
-
-function parseBoolProp(value: unknown): boolean | undefined {
-	if (typeof value === "boolean") return value;
-	if (typeof value === "string") {
-		const lower = value.trim().toLowerCase();
-		if (lower === "true" || lower === "1" || lower === "") return true;
-		if (lower === "false" || lower === "0") return false;
-	}
-	return undefined;
-}
-
-function parseNumberProp(value: unknown): number | undefined {
-	if (typeof value === "number" && Number.isFinite(value)) return value;
-	if (typeof value === "string") {
-		const parsed = Number.parseInt(value.trim(), 10);
-		if (Number.isFinite(parsed) && parsed > 0) return parsed;
-	}
-	return undefined;
-}
-
-const MARIMO_FENCE_RE = /(?:```|~~~)\s*(?:(?:python|py|python3)\s+marimo|marimo)\b/i;
-
-interface GenericBlock {
-	type: string;
-	name?: string;
-	src?: string;
-	caption?: string;
-	body?: string;
-	props?: Record<string, unknown>;
-}
-
-interface GenericLesson {
-	blocks: GenericBlock[];
-}
-
-interface GenericChapter {
-	lessons?: GenericLesson[];
-}
-
-function lessonHasMarimo(lesson?: GenericLesson): boolean {
+function lessonHasMarimo(lesson?: Lesson): boolean {
 	if (!lesson) return false;
 	return lesson.blocks.some(
 		(block) =>
 			(block.type === "extension" && block.name === "marimo") ||
-			block.type === "marimo" ||
 			(block.type === "image" &&
 				typeof block.src === "string" &&
 				block.src.split(/[?#]/, 1)[0].toLowerCase().endsWith(".py")) ||
@@ -211,7 +210,9 @@ function renderMarimoFenceHtml(
 ): string {
 	const titleMatch = rawInfo.match(/\btitle=(["'])(.*?)\1/);
 	const heightMatch = rawInfo.match(/\bheight=["']?(\d+)["']?\b/);
-	const parsedHeight = heightMatch ? Number.parseInt(heightMatch[1], 10) : Number.NaN;
+	const parsedHeight = heightMatch
+		? Number.parseInt(heightMatch[1], 10)
+		: Number.NaN;
 	const height =
 		Number.isFinite(parsedHeight) && parsedHeight > 0
 			? parsedHeight
@@ -247,81 +248,21 @@ function renderMarimoFenceHtml(
 	});
 }
 
-export interface MarimoExtension {
-	readonly name: string;
-	readonly apiVersion: 1;
-	readonly permissions: readonly (
-		| "parse"
-		| "blocks"
-		| "ast"
-		| "slots"
-		| "assets"
-		| "scripts"
-		| "build"
-		| "server"
-		| "rawHtml"
-	)[];
-	styles: string[];
-	clientEntry: string;
-	transformLesson: (
-		lesson: GenericLesson,
-		ctx: { options: { contentBase?: string } },
-	) => GenericLesson;
-	markdown: (ctx: {
-		options: { isDev?: boolean };
-		trustHtml: (html: string) => string;
-	}) => {
-		renderer: {
-			code: (token: { text: string; lang?: string }) => string | false;
-		};
-	};
-	blocks: {
-		marimo: {
-			render: (
-				block: GenericBlock,
-				ctx: {
-					index: number;
-					options: { contentBase?: string; isDev?: boolean };
-				},
-			) => { html: string };
-		};
-	};
-	slots: {
-		head: (ctx: {
-			lesson?: GenericLesson;
-			chapter?: GenericChapter;
-			options: { isDev?: boolean };
-		}) => string | undefined;
-		bodyEnd: (ctx: {
-			lesson?: GenericLesson;
-			options: { isDev?: boolean };
-		}) => string | undefined;
-	};
-	buildEnd: (ctx: { outDir: string }) => void;
-	configureServer: (server: {
-		use: (
-			prefix: string,
-			handler: (req: Request) => Response | Promise<Response>,
-		) => void;
-	}) => void;
-}
-
 /**
  * Create the `@mr-md/marimo` Mr. Markdown extension.
- * Configure in `mrmd.config.json` under `extensions`:
+ * Configure in `mrmd.config.json`:
  *   `"extensions": ["@mr-md/marimo"]`
  * or with self-hosted assets:
  *   `"extensions": [["@mr-md/marimo", { "assetBase": "https://cdn.example.com/marimo" }]]`
  */
 export function marimoExtension(
 	rawSettings: MarimoExtensionSettings = {},
-): MarimoExtension {
+): MrmdExtension {
 	const parsed = marimoSettingsSchema.parse(rawSettings ?? {});
 	const assetBase = parsed.assetBase;
 
-	return {
+	return defineExtension({
 		name: "@mr-md/marimo",
-		apiVersion: 1,
 		permissions: [
 			"parse",
 			"blocks",
@@ -337,14 +278,13 @@ export function marimoExtension(
 		clientEntry: "./dist/client.bundle.js",
 
 		transformLesson(lesson) {
-			const nextBlocks = lesson.blocks.map((block) => {
+			const nextBlocks: Block[] = lesson.blocks.map((block) => {
 				if (block.type === "image" && typeof block.src === "string") {
 					const cleanSrc = block.src.split(/[?#]/, 1)[0];
 					if (cleanSrc.toLowerCase().endsWith(".py")) {
 						return {
 							type: "extension",
 							name: "marimo",
-							src: block.src,
 							props: {
 								src: block.src,
 								...(block.caption ? { caption: block.caption } : {}),
@@ -364,34 +304,30 @@ export function marimoExtension(
 					code({ text, lang }: { text: string; lang?: string }) {
 						const raw = (lang || "").trim();
 						if (!isMarimoCodeFence(raw)) return false;
-						const tokens = raw.split(/\s+/);
-						const flags = tokens.slice(1);
-						const html = renderMarimoFenceHtml(
-							text,
-							raw,
-							flags,
-							options,
-							assetBase,
+						const flags = raw.split(/\s+/).slice(1);
+						return trustHtml(
+							renderMarimoFenceHtml(text, raw, flags, options, assetBase),
 						);
-						return trustHtml(html);
 					},
 				},
 			};
 		},
 
 		blocks: {
-			marimo: {
+			marimo: defineBlock({
+				props: marimoBlockPropsSchema,
 				render(block, ctx) {
-					const props = block.props ?? {};
-					const rawSrc =
-						(typeof props.src === "string" ? props.src : block.src)?.trim() ??
-						"";
+					const props = ctx.props;
+					const rawSrc = props.src?.trim() ?? "";
 					const baseDir = ctx.options.contentBase || process.cwd();
 					let rawPython = "";
 					let fileConfig: ValidatedMarimoConfig = {};
 					let sourceName = "";
 
-					if (rawSrc && rawSrc.split(/[?#]/, 1)[0].toLowerCase().endsWith(".py")) {
+					if (
+						rawSrc &&
+						rawSrc.split(/[?#]/, 1)[0].toLowerCase().endsWith(".py")
+					) {
 						const cleanSrc = rawSrc.split(/[?#]/, 1)[0];
 						const resolved = path.resolve(baseDir, cleanSrc);
 						sourceName = path.basename(cleanSrc);
@@ -412,51 +348,46 @@ export function marimoExtension(
 							}
 							fileConfig = readMarimoConfig(configPath);
 						}
-					} else if (typeof block.body === "string" && block.body.trim()) {
+					} else if (block.body.trim()) {
 						rawPython = block.body;
 					} else if (rawSrc) {
 						rawPython = rawSrc;
 					}
 
 					const extracted = extractMarimoCells(rawPython);
-					const forceIsolated =
-						parseBoolProp(props.isolated) ?? fileConfig.isolated;
+					const forceIsolated = props.isolated ?? fileConfig.isolated;
 					const coordinated = coordinateMarimoFileCells(
 						extracted,
 						ctx.options,
 						forceIsolated,
 					);
 
-					const title =
-						(typeof props.label === "string" ? props.label : undefined) ??
-						(typeof props.title === "string" ? props.title : undefined) ??
-						fileConfig.label ??
-						(typeof props.caption === "string" ? props.caption : undefined) ??
-						fileConfig.caption;
-
-					const showCode = parseBoolProp(props.code) ?? fileConfig.code;
-					const openCode = parseBoolProp(props.open) ?? fileConfig.open;
-					const editable = parseBoolProp(props.editable) ?? fileConfig.editable;
-					const height = parseNumberProp(props.height) ?? fileConfig.height;
-
 					return {
 						html: renderMarimoCellsHtml(coordinated.cells, {
-							title,
+							title:
+								props.label ??
+								props.title ??
+								fileConfig.label ??
+								props.caption ??
+								fileConfig.caption,
 							sourceName,
 							isolated: coordinated.isolated,
 							unified: !coordinated.isolated,
 							lazy: coordinated.lazy,
-							height,
+							height: props.height ?? fileConfig.height,
 							frameId: `marimo-${ctx.index}`,
-							showCode,
-							openCode,
-							editable,
+							showCode: props.code ?? fileConfig.code,
+							openCode: props.open ?? fileConfig.open,
+							editable: props.editable ?? fileConfig.editable,
 							sourceCodeForDisplay: rawPython,
-							assetBase: resolveEffectiveAssetBase(assetBase, ctx.options.isDev),
+							assetBase: resolveEffectiveAssetBase(
+								assetBase,
+								ctx.options.isDev,
+							),
 						}),
 					};
 				},
-			},
+			}),
 		},
 
 		slots: {
@@ -525,7 +456,7 @@ export function marimoExtension(
 			});
 			server.use("/__bk_marimo", (req) => sendCachedMarimoAsset(req));
 		},
-	};
+	});
 }
 
 export default marimoExtension;

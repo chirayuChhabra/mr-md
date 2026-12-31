@@ -4,7 +4,13 @@ import { logger } from "./logger.js";
 import { getOriginalCwd } from "./utils.js";
 
 export async function runStop(args: string[]) {
-	const target = args[0] || ".";
+	if (args.includes("--help") || args.includes("-h")) {
+		console.log(
+			"Usage: mr-md stop [file-or-directory]\n\nStop a background dev server started with `mr-md dev -d` (defaults to '.').",
+		);
+		process.exit(0);
+	}
+	const target = args.find((a) => !a.startsWith("-")) || ".";
 	const targetPath = path.resolve(getOriginalCwd(), target);
 	let contentBase = targetPath;
 

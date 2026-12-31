@@ -1,29 +1,24 @@
 import { describe, expect, test } from "bun:test";
+import { ExtensionRegistry } from "../../../src/extensions/index.js";
 import {
 	initHighlighter,
 	mdToHtml as coreMdToHtml,
-	renderCodeBlock,
 } from "../../../src/renderer/markdown/index.js";
 import { highlightCode } from "../src/highlighter.js";
-import { createCodeRunner } from "../src/index.js";
+import { codeRunnerExtension } from "../src/index.js";
 
-const codeRunnerEngine = createCodeRunner();
+const codeRunnerEngine = codeRunnerExtension();
 
-const configuredRunner = createCodeRunner({
+const configuredRunner = codeRunnerExtension({
 	remote: {
 		url: "https://run.example.com/execute",
 	},
 });
 
-function mdToHtml(md: string, engine = configuredRunner) {
-	return coreMdToHtml(md, {
-		codeRenderer: ({ code, language }) =>
-			engine.render({
-				code,
-				language,
-				renderDefault: () => renderCodeBlock(code, language),
-			}).html,
-	});
+function mdToHtml(md: string, ext = configuredRunner) {
+	const extensionRegistry = new ExtensionRegistry();
+	extensionRegistry.register(ext, undefined, { official: true });
+	return coreMdToHtml(md, { extensionRegistry });
 }
 
 describe("Runnable Code Blocks", () => {
@@ -50,7 +45,7 @@ describe("Runnable Code Blocks", () => {
 		expect(html).toContain('data-autorun="false"');
 		expect(html).toContain('data-timeout="3000"');
 		expect(html).toContain("bk-runner-editor");
-		expect(html).toContain("console.log('Hello, world!');");
+		expect(html).toContain("console.log(&#039;Hello, world!&#039;);");
 		expect(html).toContain("bk-run-btn");
 		expect(html).toContain("bk-reset-btn");
 		expect(html).toContain("bk-runner-output");
@@ -65,7 +60,7 @@ describe("Runnable Code Blocks", () => {
 
 		expect(html).toContain("bk-code-runner");
 		expect(html).toContain('data-lang="python"');
-		expect(html).toContain("print('Python test')");
+		expect(html).toContain("print(&#039;Python test&#039;)");
 		expect(html).toContain("bk-runner-lines");
 		expect(html).toContain("1");
 	});

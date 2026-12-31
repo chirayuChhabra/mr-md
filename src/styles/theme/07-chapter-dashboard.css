@@ -235,11 +235,6 @@
   color: var(--amber);
 }
 
-.bk-badge-quiz {
-  background: color-mix(in srgb, var(--teal) 12%, transparent);
-  color: var(--teal);
-}
-
 .bk-badge-time {
   background: color-mix(in srgb, var(--muted) 8%, transparent);
   color: var(--muted);

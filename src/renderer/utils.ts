@@ -8,7 +8,7 @@ import type { BuildOptions } from "../types.js";
 export interface NavItem {
 	id: string;
 	label: string;
-	kind: "heading" | "section" | "quiz" | "simulation";
+	kind: "heading" | "section" | "simulation";
 }
 
 // ─── Smart Content Resolution ────────────────────────────────────────────────

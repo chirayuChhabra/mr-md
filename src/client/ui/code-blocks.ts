@@ -28,6 +28,7 @@ export function bkInitCodeCopy(): void {
 		if (container.querySelector(".bk-copy-btn")) return;
 
 		const btn = document.createElement("button");
+		btn.type = "button";
 		btn.className = "bk-copy-btn";
 		btn.innerHTML = COPY_SVG;
 		btn.setAttribute("aria-label", "Copy code");
@@ -35,6 +36,11 @@ export function bkInitCodeCopy(): void {
 		container.appendChild(btn);
 	});
 }
+
+const copyResetTimers = new WeakMap<
+	HTMLElement,
+	ReturnType<typeof setTimeout>
+>();
 
 export function bkWireCodeCopy(): void {
 	document.addEventListener("click", async (e) => {
@@ -62,10 +68,16 @@ export function bkWireCodeCopy(): void {
 			}
 			btn.innerHTML = CHECK_SVG;
 			btn.classList.add("copied");
-			setTimeout(() => {
-				btn.innerHTML = COPY_SVG;
-				btn.classList.remove("copied");
-			}, 2000);
+			const prevTimer = copyResetTimers.get(btn);
+			if (prevTimer) clearTimeout(prevTimer);
+			copyResetTimers.set(
+				btn,
+				setTimeout(() => {
+					copyResetTimers.delete(btn);
+					btn.innerHTML = COPY_SVG;
+					btn.classList.remove("copied");
+				}, 2000),
+			);
 		} catch (err) {
 			console.error("Failed to copy", err);
 		}

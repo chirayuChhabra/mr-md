@@ -105,8 +105,14 @@ export function renderLayout(
 	const ui = opts.ui ?? "standard";
 	const safeFont = opts.font ? opts.font.replace(/[;{}<>\\]/g, "") : "";
 	const presentation = opts.presentation ?? {};
+	const slug = _isChapter
+		? (slotSubject.chapter?.meta.slug ?? "index")
+		: (slotSubject.lesson?.meta.slug ?? "");
 	const pageSettings = {
 		settings: presentation,
+		kind: _isChapter ? "chapter" : "lesson",
+		slug,
+		title,
 		theme: opts.theme ?? "auto",
 		palette,
 		ui,
@@ -125,16 +131,21 @@ export function renderLayout(
 
 	const appearanceButtonHtml = `<button ${!opts.phoneApp ? 'class="bk-icon-btn bk-topbar-btn bk-fallback-appearance"' : ""} type="button" id="bk-phone-appearance" aria-label="Appearance" aria-controls="bk-sidebar" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>`;
 	return `<!DOCTYPE html>
-<html lang="en" data-palette="${escAttr(palette)}" data-ui="${escAttr(ui)}" ${schemeAttr} data-bk-theme-default="${escAttr(pageSettings.theme)}" data-bk-width="${escAttr(presentation.layout ?? "")}"${variables ? ` style="${escAttr(variables)}"` : ""}>
+<html lang="en" data-palette="${escAttr(palette)}" data-ui="${escAttr(ui)}" ${schemeAttr} data-bk-theme-default="${escAttr(pageSettings.theme)}" data-bk-palette-default="${escAttr(palette)}" data-bk-ui-default="${escAttr(ui)}" data-bk-width="${escAttr(presentation.layout ?? "")}"${variables ? ` style="${escAttr(variables)}"` : ""}>
 <head>
 ${opts.documentBase ? `<base data-bk-course-root href="${escAttr(opts.documentBase)}">` : ""}
 <script>
 (function() {
 	var courseBase = document.querySelector("base[data-bk-course-root]");
 	if (courseBase) courseBase.href = courseBase.href;
-	var t = localStorage.getItem("bk-theme") || ${escapeScriptJson(pageSettings.theme)};
-	var p = localStorage.getItem("bk-palette");
-	var u = localStorage.getItem("bk-ui");
+	var t = ${escapeScriptJson(pageSettings.theme)};
+	var p = null;
+	var u = null;
+	try {
+		t = localStorage.getItem("bk-theme") || t;
+		p = localStorage.getItem("bk-palette");
+		u = localStorage.getItem("bk-ui");
+	} catch (e) {}
 	var root = document.documentElement;
     ${opts.phoneApp ? `if (window.matchMedia("(max-width: 767px), (max-height: 500px) and (pointer: coarse)").matches) root.dataset.phoneApp = "true";` : ""}
 	

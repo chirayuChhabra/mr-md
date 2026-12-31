@@ -57,6 +57,7 @@
       "devDependencies": {
         "@types/node": "^26.6.5",
         "@types/prismjs": "^1.26.6",
+        "mr-md": "workspace:*",
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
@@ -78,6 +79,7 @@
       },
       "devDependencies": {
         "@types/node": "^26.6.5",
+        "mr-md": "workspace:*",
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
@@ -107,6 +109,7 @@
       },
       "devDependencies": {
         "@types/node": "^26.6.5",
+        "mr-md": "workspace:*",
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
@@ -403,6 +406,8 @@
     "mitt": ["mitt@3.0.1", "", {}, "sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw=="],
 
     "modern-tar": ["modern-tar@0.8.6", "", {}, "sha512-LYSks0tNVqbtez/9OB0YFP6qLRSqkdAxJWOQpVaR67lNTbj2zNLyYpowkRMia5lXLCZKzxwoxkxH2MbbBR2aEg=="],
+
+    "mr-md": ["mr-md@root:", {}],
 
     "onetime": ["onetime@7.0.0", "", { "dependencies": { "mimic-function": "^5.0.0" } }, "sha512-VXJjc87FScF88uafS3JllDgvAm+c/Slfz06lorj2uAY34rlUu0Nt+v8wreiImcrgAjjIHp1rXpTDlLOGw29WwQ=="],
 

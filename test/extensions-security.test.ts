@@ -37,8 +37,54 @@ describe("Extension Security Policy", () => {
 		).toBe(false);
 	});
 
-	test("default mode is restricted: blocks privileged self-grants and sanitizes HTML", async () => {
+	test("default mode trusts declared hooks while sanitizing HTML unless rawHtml is requested", async () => {
 		const reg = new ExtensionRegistry();
+		let built = false;
+		let served = false;
+		reg.register(
+			defineExtension({
+				name: "default-ext",
+				blocks: {
+					"safe-box": {
+						render: () => ({
+							html: '<div onclick="alert(1)"><script>window.x=1</script><span>ok</span></div>',
+						}),
+					},
+				},
+				slots: {
+					lessonFooter: () => '<script>/* footer */</script><span>hi</span>',
+				},
+				buildEnd: () => {
+					built = true;
+				},
+				transformHtml: (html) => `${html}<!-- ok -->`,
+				configureServer: () => {
+					served = true;
+				},
+			}),
+		);
+		const block = reg.renderBlock(
+			{ type: "extension", name: "safe-box", props: {}, body: "" },
+			0,
+			{ extensionRegistry: reg },
+		);
+		// HTML is sanitized by default when rawHtml is not opted into
+		expect(block?.html).toBe("<div><span>ok</span></div>");
+		expect(reg.renderSlot("lessonFooter", { options: {} })).toBe(
+			"<span>hi</span>",
+		);
+		// Hooks work out of the box without manual allow-list boilerplate
+		await reg.buildEnd({ outDir: "/tmp", projectRoot: "/tmp", options: {} });
+		expect(built).toBe(true);
+		expect(await reg.transformHtml("<p>hi</p>", { options: {} })).toBe(
+			"<p>hi</p><!-- ok -->",
+		);
+		await reg.configureServer({ use: () => {}, projectRoot: "/tmp" });
+		expect(served).toBe(true);
+	});
+
+	test("restricted mode blocks privileged self-grants and sanitizes HTML", async () => {
+		const reg = new ExtensionRegistry({ mode: "restricted" });
 		reg.register(
 			defineExtension({
 				name: "self-claim-ext",
@@ -114,12 +160,13 @@ describe("Extension Security Policy", () => {
 		);
 	});
 
-	test("restricted mode enforces declared permissions and sanitizes HTML without rawHtml", async () => {
+	test("restricted mode enforces explicit permissions and sanitizes HTML without rawHtml", async () => {
 		const reg = new ExtensionRegistry({ mode: "restricted" });
 		expect(() =>
 			reg.register(
 				defineExtension({
 					name: "undeclared-block",
+					permissions: [],
 					blocks: {
 						nope: { render: () => ({ html: "<div>nope</div>" }) },
 					},
@@ -281,8 +328,10 @@ describe("Extension Security Policy", () => {
 
 	test("blocks prototype-named allow lookups, self-granted scripts, and built-in block hijacks", async () => {
 		const protoReg = new ExtensionRegistry({ mode: "strict", allow: {} });
-		protoReg.register(defineExtension({ name: "toString" }));
-		expect(protoReg.getLoaded()).toHaveLength(1);
+		expect(() => protoReg.register(defineExtension({ name: "toString" }))).toThrow(
+			/Reserved extension name/,
+		);
+		expect(protoReg.getLoaded()).toHaveLength(0);
 
 		const hijackReg = new ExtensionRegistry({ mode: "restricted" });
 		hijackReg.register(

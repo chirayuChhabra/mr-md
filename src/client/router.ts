@@ -1,4 +1,5 @@
 import { bkIsPhone } from "./device.js";
+import { runBeforeSwapExtensions } from "./extensions.js";
 import { applyLessonDocument } from "./lesson-document.js";
 import { lessonHistory } from "./lesson-history.js";
 import { bkInitPhoneApp } from "./phone-app.js";
@@ -10,6 +11,53 @@ interface RouterWindow extends Window {
 interface NetworkInfo {
 	saveData?: boolean;
 	effectiveType?: string;
+}
+
+export type NavigateHandler = (
+	url: string,
+	opts?: { replace?: boolean },
+) => Promise<boolean>;
+
+let activeNavigator: NavigateHandler | null = null;
+
+export function registerNavigator(handler: NavigateHandler): void {
+	activeNavigator = handler;
+}
+
+export async function navigateTo(
+	url: string,
+	opts?: { replace?: boolean },
+): Promise<boolean> {
+	let targetUrl: URL;
+	try {
+		targetUrl = new URL(url, document.baseURI);
+	} catch {
+		return false;
+	}
+	if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
+		return false;
+	}
+	if (targetUrl.origin !== window.location.origin) {
+		return false;
+	}
+	if (activeNavigator) {
+		return activeNavigator(targetUrl.href, opts);
+	}
+	if (opts?.replace) {
+		window.location.replace(targetUrl.href);
+	} else {
+		window.location.assign(targetUrl.href);
+	}
+	return true;
+}
+
+function decodeHashId(hash: string): string {
+	const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		return raw;
+	}
 }
 
 export function bkInitRouter(): void {
@@ -79,18 +127,77 @@ export function bkInitRouter(): void {
 		return request;
 	}
 
-	function handleNavigation(url: string, addToHistory = true): boolean {
-		const targetUrl = new URL(url, window.location.origin);
-		if (targetUrl.origin !== window.location.origin) return false;
+	function handleSamePageHash(
+		targetUrl: URL,
+		replace = false,
+	): Promise<boolean> {
+		const updateHash = () => {
+			const leavingTransient = lessonEntries.closeForNavigation();
+			const shouldReplace = replace || leavingTransient;
+			const hash = targetUrl.hash;
+			if (hash && hash !== "#" && hash !== "#top") {
+				const hashId = decodeHashId(hash);
+				const targetEl = document.getElementById(hashId);
+				if (targetEl) {
+					targetEl.scrollIntoView({ behavior: "smooth" });
+					if (shouldReplace) {
+						window.history.replaceState({}, "", targetUrl.href);
+					} else if (window.history.pushState) {
+						window.history.pushState({}, "", targetUrl.href);
+					}
+					window.dispatchEvent(
+						new CustomEvent("bk-hash-nav", { detail: hashId }),
+					);
+				}
+			} else {
+				if (shouldReplace) {
+					window.history.replaceState({}, "", targetUrl.href);
+				}
+				const mainEl = document.querySelector(".bk-main");
+				if (mainEl) mainEl.scrollTo({ top: 0, behavior: "smooth" });
+				else window.scrollTo({ top: 0, behavior: "smooth" });
+			}
+		};
+		const traversal = lessonEntries.waitForTraversal();
+		const request = navigationId;
+		if (traversal) {
+			return traversal.then(() => {
+				if (request !== navigationId) return false;
+				updateHash();
+				return true;
+			});
+		}
+		updateHash();
+		return Promise.resolve(true);
+	}
+
+	function handleNavigation(
+		url: string,
+		addToHistory = true,
+		replace = false,
+	): Promise<boolean> {
+		const targetUrl = new URL(url, document.baseURI);
+		if (targetUrl.origin !== window.location.origin) {
+			return Promise.resolve(false);
+		}
+
+		if (
+			targetUrl.pathname === window.location.pathname &&
+			targetUrl.search === window.location.search &&
+			addToHistory
+		) {
+			return handleSamePageHash(targetUrl, replace);
+		}
 
 		const pendingTraversal = lessonEntries.waitForTraversal();
 		if (pendingTraversal) {
 			const waitingId = ++navigationId;
-			pendingTraversal.then(() => {
-				if (waitingId === navigationId)
-					handleNavigation(targetUrl.href, addToHistory);
+			return pendingTraversal.then(() => {
+				if (waitingId === navigationId) {
+					return handleNavigation(targetUrl.href, addToHistory, replace);
+				}
+				return false;
 			});
-			return true;
 		}
 
 		scrollPositions.set(
@@ -101,29 +208,34 @@ export function bkInitRouter(): void {
 		document.querySelector(".bk-main")?.setAttribute("aria-busy", "true");
 
 		const requestId = ++navigationId;
-		loadPage(targetUrl.href)
-			.then((html) => {
-				if (requestId !== navigationId) return;
-				const doc = html;
+		return loadPage(targetUrl.href)
+			.then(async (doc) => {
+				if (requestId !== navigationId) return false;
+				await runBeforeSwapExtensions(doc, "navigation");
+				if (requestId !== navigationId) return false;
+
+				let appliedResult: "applied" | "full-document" = "applied";
 				const updateDOM = () => {
 					if (requestId !== navigationId) return;
-					const applied = applyLessonDocument(doc, {
+					appliedResult = applyLessonDocument(doc, {
 						reason: "navigation",
+						prepared: true,
 						commit(mainEl, replacedTransient) {
 							currentPathname = targetUrl.pathname;
 							if (addToHistory) {
-								if (replacedTransient)
+								if (replace || replacedTransient)
 									window.history.replaceState({}, "", targetUrl.href);
 								else window.history.pushState({}, "", targetUrl.href);
 							}
 							const hash = targetUrl.hash;
 							if (hash) {
+								const hashId = decodeHashId(hash);
 								setTimeout(() => {
-									const targetEl = document.getElementById(hash.slice(1));
+									const targetEl = document.getElementById(hashId);
 									if (targetEl) {
 										targetEl.scrollIntoView();
 										window.dispatchEvent(
-											new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
+											new CustomEvent("bk-hash-nav", { detail: hashId }),
 										);
 									} else {
 										window.scrollTo(0, 0);
@@ -169,8 +281,10 @@ export function bkInitRouter(): void {
 							}
 						},
 					});
-					if (applied === "full-document")
-						window.location.href = targetUrl.href;
+					if (appliedResult === "full-document") {
+						if (replace) window.location.replace(targetUrl.href);
+						else window.location.href = targetUrl.href;
+					}
 				};
 
 				const docWithTransition = document as Document & {
@@ -186,17 +300,21 @@ export function bkInitRouter(): void {
 					).matches
 				) {
 					const vt = docWithTransition.startViewTransition(updateDOM);
-					return vt.updateCallbackDone?.catch(() => {});
+					await vt.updateCallbackDone?.catch(() => {});
+					return appliedResult === "applied";
 				}
 				updateDOM();
+				return appliedResult === "applied";
 			})
 			.catch((err) => {
-				if (requestId !== navigationId) return;
+				if (requestId !== navigationId) return false;
 				console.warn(
 					"PJAX navigation failed, falling back to full reload:",
 					err,
 				);
-				window.location.href = targetUrl.href;
+				if (replace) window.location.replace(targetUrl.href);
+				else window.location.href = targetUrl.href;
+				return false;
 			})
 			.finally(() => {
 				if (requestId === navigationId) {
@@ -209,9 +327,11 @@ export function bkInitRouter(): void {
 					document.querySelector(".bk-main")?.removeAttribute("aria-busy");
 				}
 			});
-
-		return true;
 	}
+
+	registerNavigator((href, opts) =>
+		handleNavigation(href, true, Boolean(opts?.replace)),
+	);
 
 	const prefetchLink = (e: Event) => {
 		const a = (e.target as Element | null)?.closest("a");
@@ -313,38 +433,7 @@ export function bkInitRouter(): void {
 				targetUrl.search === window.location.search
 			) {
 				e.preventDefault();
-				const updateHash = () => {
-					const leavingTransient = lessonEntries.closeForNavigation();
-					if (leavingTransient) {
-						window.history.replaceState({}, "", targetUrl.href);
-					}
-					const hash = targetUrl.hash;
-					if (hash && hash !== "#" && hash !== "#top") {
-						const targetEl = document.getElementById(hash.slice(1));
-						if (targetEl) {
-							targetEl.scrollIntoView({ behavior: "smooth" });
-							if (!leavingTransient && window.history.pushState) {
-								window.history.pushState({}, "", targetUrl.href);
-							}
-							window.dispatchEvent(
-								new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
-							);
-						}
-					} else {
-						const mainEl = document.querySelector(".bk-main");
-						if (mainEl) mainEl.scrollTo({ top: 0, behavior: "smooth" });
-						else window.scrollTo({ top: 0, behavior: "smooth" });
-					}
-				};
-				const traversal = lessonEntries.waitForTraversal();
-				const request = navigationId;
-				if (traversal) {
-					void traversal.then(() => {
-						if (request === navigationId) updateHash();
-					});
-				} else {
-					updateHash();
-				}
+				void handleSamePageHash(targetUrl);
 				return;
 			}
 			e.preventDefault();
@@ -356,7 +445,7 @@ export function bkInitRouter(): void {
 				a.setAttribute("data-bk-pending", "true");
 				a.setAttribute("aria-busy", "true");
 			}
-			handleNavigation(targetUrl.href);
+			void handleNavigation(targetUrl.href);
 		}
 	});
 
@@ -365,11 +454,12 @@ export function bkInitRouter(): void {
 		if (targetUrl.pathname === currentPathname) {
 			const hash = targetUrl.hash;
 			if (hash) {
-				const targetEl = document.getElementById(hash.slice(1));
+				const hashId = decodeHashId(hash);
+				const targetEl = document.getElementById(hashId);
 				if (targetEl) {
 					targetEl.scrollIntoView({ behavior: "smooth" });
 					window.dispatchEvent(
-						new CustomEvent("bk-hash-nav", { detail: hash.slice(1) }),
+						new CustomEvent("bk-hash-nav", { detail: hashId }),
 					);
 					return;
 				}
@@ -380,12 +470,14 @@ export function bkInitRouter(): void {
 				return;
 			}
 		}
-		handleNavigation(window.location.href, false);
+		void handleNavigation(window.location.href, false);
 	});
 
 	if (window.location.hash) {
 		setTimeout(() => {
-			const initialEl = document.getElementById(window.location.hash.slice(1));
+			const initialEl = document.getElementById(
+				decodeHashId(window.location.hash),
+			);
 			if (initialEl) {
 				initialEl.scrollIntoView();
 			}

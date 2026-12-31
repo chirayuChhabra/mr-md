@@ -3,7 +3,6 @@ import { escAttr, escHtml } from "../blocks.js";
 
 export interface LessonStats {
 	simulationsCount: number;
-	quizzesCount: number;
 	mediaCount: number;
 	estimatedMinutes: number;
 }
@@ -12,7 +11,6 @@ export function getLessonStats(lesson: Lesson): LessonStats {
 	const blocks = lesson.blocks || [];
 	let words = 0;
 	let simulationsCount = 0;
-	let quizzesCount = 0;
 	let mediaCount = 0;
 
 	for (const block of blocks) {
@@ -25,8 +23,6 @@ export function getLessonStats(lesson: Lesson): LessonStats {
 				["simulation", "animation", "world", "steps"].includes(block.name))
 		) {
 			simulationsCount++;
-		} else if (block.type === "quiz") {
-			quizzesCount++;
 		} else if (block.type === "youtube" || block.type === "media") {
 			mediaCount++;
 		} else if (
@@ -46,13 +42,10 @@ export function getLessonStats(lesson: Lesson): LessonStats {
 
 	const estimatedMinutes = Math.max(
 		1,
-		Math.round(words / 180) +
-			simulationsCount * 2 +
-			quizzesCount * 1 +
-			mediaCount * 2,
+		Math.round(words / 180) + simulationsCount * 2 + mediaCount * 2,
 	);
 
-	return { simulationsCount, quizzesCount, mediaCount, estimatedMinutes };
+	return { simulationsCount, mediaCount, estimatedMinutes };
 }
 
 export function renderChapterTimeline(chapter: Chapter): string {
@@ -79,14 +72,6 @@ export function renderChapterTimeline(chapter: Chapter): string {
 									? `<span class="bk-card-badge bk-badge-sim" title="${stats.simulationsCount} interactive simulation${stats.simulationsCount > 1 ? "s" : ""}">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                     <span>${stats.simulationsCount} Sim${stats.simulationsCount > 1 ? "s" : ""}</span>
-                  </span>`
-									: ""
-							}
-              ${
-								stats.quizzesCount > 0
-									? `<span class="bk-card-badge bk-badge-quiz" title="${stats.quizzesCount} quiz${stats.quizzesCount > 1 ? "zes" : ""}">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-                    <span>${stats.quizzesCount} Quiz</span>
                   </span>`
 									: ""
 							}

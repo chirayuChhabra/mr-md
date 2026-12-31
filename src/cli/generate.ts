@@ -7,6 +7,17 @@ import { logger } from "./logger.js";
 import { getOriginalCwd } from "./utils.js";
 
 export function runGenerate(args: string[]) {
+	if (args.includes("--help") || args.includes("-h")) {
+		console.log(
+			"Usage: mr-md generate <name> [name2...]\nAlias: mr-md g <name> [name2...]\n\nCreate numbered lesson Markdown files and register them in mrmd.config.json.",
+		);
+		process.exit(0);
+	}
+	const unknownFlag = args.find((arg) => arg.startsWith("-"));
+	if (unknownFlag) {
+		logger.error(`Unknown option: ${unknownFlag}`);
+		process.exit(1);
+	}
 	if (args.length === 0) {
 		logger.error("Usage: mr-md g <name> [name2...]");
 		process.exit(1);
@@ -92,9 +103,7 @@ Start writing your lesson here.
 `;
 
 	const lessons = [...(configuredLessons(config) ?? existing), fileName];
-	const updatedConfig = config.lessons
-		? { ...config, lessons }
-		: { ...config, content: { ...config.content, lessons } };
+	const updatedConfig = { ...config, lessons };
 	fs.writeFileSync(targetPath, content);
 	fs.writeFileSync(
 		path.join(targetDir, "mrmd.config.json"),

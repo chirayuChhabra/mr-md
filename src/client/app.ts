@@ -1,9 +1,10 @@
+import type { ClientExtensionLifecycle, MrmdClientSdk } from "../kit/types.js";
 import { bkIsPhone, bkWatchDevice } from "./device.js";
 import {
+	markClientRuntimeReady,
 	mountClientExtensions,
 	registerClientExtension,
-	setExtensionActivityActive,
-	unmountClientExtensions,
+	registerClientIsland,
 	wireExtensionBar,
 } from "./extensions.js";
 import {
@@ -14,7 +15,8 @@ import { reloadLessonDocument } from "./lesson-document.js";
 import { lessonHistory } from "./lesson-history.js";
 import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
-import { bkInitRouter } from "./router.js";
+import { bkInitRouter, navigateTo } from "./router.js";
+import { createMrmdClientSdk, type InternalHistoryApi } from "./sdk.js";
 import type { MrMdWindow } from "./shared/contracts.js";
 import { bkBroadcastTheme, bkWireThemeControls } from "./theme.js";
 import {
@@ -73,18 +75,59 @@ function initOnPageLoad(): void {
 	mountClientExtensions();
 }
 
-const historyApi = lessonHistory();
-window.MrMarkdown = {
-	registerExtension: registerClientExtension,
-	mountExtensions: mountClientExtensions,
-	unmountExtensions: unmountClientExtensions,
-	setActivityActive: setExtensionActivityActive,
-	history: {
-		openTransient: (view) => historyApi.openTransient(view),
-		dismissTransient: (kind) => historyApi.dismissTransient(kind),
-		forgetTransient: (kind) => historyApi.forgetTransient(kind),
-	},
+const historyApi: InternalHistoryApi = (() => {
+	const h = lessonHistory();
+	return {
+		openTransient: (view) => h.openTransient(view),
+		dismissTransient: (kind) => h.dismissTransient(kind),
+		forgetTransient: (kind) => h.forgetTransient(kind),
+	};
+})();
+
+type RuntimeMrMarkdown = MrmdClientSdk & {
+	__registerIsland: typeof registerClientIsland;
+	/** Internal transient-history bridge kept at runtime for first-party overlays. */
+	history: InternalHistoryApi;
 };
+
+const sdk = createMrmdClientSdk({
+	historyApi,
+	navigate: navigateTo,
+});
+
+(window as Window & { MrMarkdown?: RuntimeMrMarkdown }).MrMarkdown =
+	Object.assign(sdk, {
+		__registerIsland: registerClientIsland,
+		history: historyApi,
+	});
+
+// Replay any extensions or standalone islands registered before window.MrMarkdown initialized.
+const winPending = window as Window & {
+	__mrmdPendingExtensions?: Array<{
+		name: string;
+		lifecycle: ClientExtensionLifecycle;
+	}>;
+	__mrmdPendingIslands?: Array<{
+		ext: string;
+		island: string;
+		mod: unknown;
+	}>;
+	__mrmdPendingSetups?: Array<() => void>;
+};
+
+if (Array.isArray(winPending.__mrmdPendingExtensions)) {
+	for (const item of winPending.__mrmdPendingExtensions) {
+		registerClientExtension(item.name, item.lifecycle);
+	}
+	winPending.__mrmdPendingExtensions.length = 0;
+}
+
+if (Array.isArray(winPending.__mrmdPendingIslands)) {
+	for (const item of winPending.__mrmdPendingIslands) {
+		registerClientIsland(item.ext, item.island, item.mod);
+	}
+	winPending.__mrmdPendingIslands.length = 0;
+}
 
 window.addEventListener("bk-dev-reload", (event) => {
 	const request = (
@@ -102,11 +145,25 @@ window.addEventListener("bk-dev-reload", (event) => {
 	request.complete(reloadLessonDocument(request.document));
 });
 
-document.addEventListener("DOMContentLoaded", () => {
-	bkApplyPageSettings();
+function bootClientRuntime(): void {
 	wireOnce();
+	markClientRuntimeReady();
 	initOnPageLoad();
-});
+	if (Array.isArray(winPending.__mrmdPendingSetups)) {
+		const pending = winPending.__mrmdPendingSetups.splice(0);
+		for (const runSetup of pending) {
+			runSetup();
+		}
+	}
+}
+
+if (document.readyState === "loading") {
+	document.addEventListener("DOMContentLoaded", bootClientRuntime, {
+		once: true,
+	});
+} else {
+	bootClientRuntime();
+}
 
 window.addEventListener("bk-page-loaded", () => {
 	initOnPageLoad();

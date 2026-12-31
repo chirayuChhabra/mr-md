@@ -1,3 +1,4 @@
+import { escapeScriptJson } from "mr-md/kit";
 import { MARIMO_ISLANDS_VERSION } from "./theme.js";
 
 const LAZY_UI_INIT_PY = `import importlib
@@ -495,15 +496,6 @@ export const MARIMO_SW_REWRITE_HELPER_JS = `function rewriteWorkerSource(source)
  * (before `app.bundle.js` and `main.js` finish downloading/parsing) and hands
  * it off seamlessly when `@marimo-team/islands` constructs its Worker.
  */
-function escapeScriptJson(value: unknown): string {
-	return JSON.stringify(value)
-		.replace(/</g, "\\u003c")
-		.replace(/>/g, "\\u003e")
-		.replace(/&/g, "\\u0026")
-		.replace(/\u2028/g, "\\u2028")
-		.replace(/\u2029/g, "\\u2029");
-}
-
 export function buildMarimoWorkerPrebootScript(jsUrl: string): string {
 	return `<script>(function(){
 window.__MARIMO_MOUNT_CONFIG__=window.__MARIMO_MOUNT_CONFIG__||{version:${escapeScriptJson(MARIMO_ISLANDS_VERSION)}};

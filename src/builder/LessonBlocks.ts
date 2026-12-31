@@ -11,7 +11,6 @@ import type {
 	MarkdownBlock,
 	MediaBlock,
 	MediaOptions,
-	QuizBlock,
 	SectionBlock,
 	SimulationBlock,
 	SimulationOptions,
@@ -39,7 +38,6 @@ export abstract class LessonBlocks {
 	protected abstract get contentBase(): string | undefined;
 
 	add(src: `${string}.md` | `${string}.mdx`): this;
-	add(src: `${string}.json`, opts?: Pick<QuizBlock, "label" | "caption">): this;
 	add(
 		src: `${string}.mp4` | `${string}.webm` | `${string}.mov`,
 		opts?: Omit<MediaOptions, "kind">,
@@ -54,8 +52,6 @@ export abstract class LessonBlocks {
 		const lower = src.toLowerCase();
 		if (lower.endsWith(".md") || lower.endsWith(".mdx"))
 			return this.markdown(src);
-		if (lower.endsWith(".json"))
-			return this.quiz(src, opts as Pick<QuizBlock, "label" | "caption">);
 
 		if (lower.endsWith(".js") || lower.endsWith(".ts")) {
 			throw new Error(
@@ -225,10 +221,5 @@ export abstract class LessonBlocks {
 
 	audio(src: string, opts: Omit<MediaOptions, "kind"> = {}): this {
 		return this.media(src, { ...opts, kind: "audio" });
-	}
-
-	quiz(src: string, opts: Pick<QuizBlock, "label" | "caption"> = {}): this {
-		this.blocks.push({ type: "quiz", src, ...opts } as QuizBlock);
-		return this;
 	}
 }

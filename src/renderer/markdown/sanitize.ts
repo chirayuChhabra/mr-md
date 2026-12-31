@@ -1,6 +1,7 @@
 import DOMPurify from "isomorphic-dompurify";
 import { Marked } from "marked";
 import { logger } from "../../cli/logger.js";
+import { FORBIDDEN_MRMD_RUNTIME_ATTRS } from "../../extensions/security.js";
 import { escAttr, escHtml } from "../blocks.js";
 import { resolveAssetSrc } from "../utils.js";
 import { normalizeLanguage, shiki } from "./highlighter.js";
@@ -9,6 +10,8 @@ import { getLanguageDisplay, LANG_DISPLAY } from "./syntax-theme.js";
 
 const domPurifyConfig = {
 	USE_PROFILES: { html: true, mathMl: true, svg: true },
+	FORBID_TAGS: ["template"],
+	FORBID_ATTR: [...FORBIDDEN_MRMD_RUNTIME_ATTRS],
 	ADD_TAGS: [
 		"semantics",
 		"annotation",
@@ -115,7 +118,6 @@ function parseCodeBlockMeta(_text: string, lang?: string): ParsedCodeBlockMeta {
 				f === "runnable" ||
 				f.startsWith("run=") ||
 				f === "challenge" ||
-				f === "quiz" ||
 				f === "test",
 		);
 	const safeLang = rawLang || "text";
@@ -429,10 +431,7 @@ function makeRendererOverrides(
 			return '<hr class="bk-divider">';
 		},
 		code({ text, lang }: { text: string; lang?: string }) {
-			const opts = getState()?.options;
-			return opts?.codeRenderer
-				? opts.codeRenderer({ code: text, language: lang ?? "", options: opts })
-				: renderCodeBlock(text, lang);
+			return renderCodeBlock(text, lang);
 		},
 		image({
 			href,
@@ -449,6 +448,14 @@ function makeRendererOverrides(
 				/\.(?:ts|js|tsx|jsx)$/.test(cleanHref)
 			) {
 				const message = `Simulation script "${href}" requires the "@mr-md/simulations" extension in mrmd.config.json.`;
+				logger.warn(message);
+				return `<span class="bk-callout bk-callout--warning">${escHtml(message)}</span>`;
+			}
+			if (
+				!/^(?:https?:|data:|\/\/)/i.test(href.trim()) &&
+				(cleanHref.endsWith(".quiz.md") || cleanHref.endsWith(".json"))
+			) {
+				const message = `Quiz file "${href}" requires a quiz extension (such as "@mr-md/quiz") in mrmd.config.json.`;
 				logger.warn(message);
 				return `<span class="bk-callout bk-callout--warning">${escHtml(message)}</span>`;
 			}

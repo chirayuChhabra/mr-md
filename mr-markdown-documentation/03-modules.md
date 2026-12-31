@@ -32,17 +32,17 @@ Learn how to build and interact with these sandboxes in the [Creating Simulation
 
 ## Quizzes
 
-With the `@mr-md/quiz` extension enabled in `mrmd.config.json`, create a `.quiz.md` file containing the quiz configuration, and link to it like an image:
+With the `@mr-md/quiz` extension enabled in `mrmd.config.json`, create a `.quiz.md` file containing the quiz questions, and embed it with `<quiz>`:
 
 ```markdown
-![Test your knowledge](./quizzes/sample.quiz.md)
+<quiz src="./quizzes/sample.quiz.md" label="Test your knowledge" />
 ```
 
 Quizzes are written using a simple markdown syntax! See the [Creating Quizzes](./creating-quizzes.html) guide for details.
 
 **Result:**
 
-![Test your knowledge](./quizzes/sample.quiz.md)
+<quiz src="./quizzes/sample.quiz.md" label="Test your knowledge" />
 
 ---
 

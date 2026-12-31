@@ -4,14 +4,18 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { logger } from "../cli/logger.js";
 import type { MrmdConfig } from "../config.js";
+import type { ExtensionBuildCache } from "./cache.js";
+import { orderExtensions } from "./order.js";
 import { ExtensionRegistry } from "./registry.js";
+import { formatSchemaIssues, validateSchema } from "./schema.js";
 import { OFFICIAL_EXTENSION_NAMES } from "./security.js";
 import type { MrmdExtension } from "./types.js";
 
 export type ExtensionConfigEntry =
 	| string
 	| [string, Record<string, unknown>]
-	| MrmdExtension;
+	| MrmdExtension
+	| [MrmdExtension, Record<string, unknown>];
 
 const EXT_PACKAGE_PATTERN = /^(?:mr-md-ext-|@[^/]+\/mr-md-ext-)/;
 
@@ -136,7 +140,9 @@ function resolveExtensionModule(
 	if (specifier.startsWith(".") || path.isAbsolute(specifier)) {
 		const resolved = path.resolve(projectRoot, specifier);
 		if (!existsSync(resolved)) {
-			throw new Error(`Local extension not found: ${resolved}`);
+			throw new Error(
+				`Local extension "${specifier}" not found at ${resolved}. Check "extensions" in mrmd.config.json.`,
+			);
 		}
 		return resolveLocalExtensionEntry(resolved);
 	}
@@ -145,7 +151,15 @@ function resolveExtensionModule(
 		? path.join(projectRoot, "package.json")
 		: path.join(projectRoot, "index.js");
 	const req = createRequire(anchor);
-	const entryPath = req.resolve(specifier);
+	let entryPath: string;
+	try {
+		entryPath = req.resolve(specifier);
+	} catch (error) {
+		throw new Error(
+			`Extension "${specifier}" not found. Install it (e.g. \`bun add ${specifier}\`) or check "extensions" in mrmd.config.json.`,
+			{ cause: error },
+		);
+	}
 	let baseDir = path.dirname(entryPath);
 	try {
 		const pkgPath = req.resolve(`${specifier}/package.json`);
@@ -218,21 +232,42 @@ function normalizeSpecifierKey(specifier: string, projectRoot: string): string {
 export interface LoadExtensionsOptions {
 	projectRoot: string;
 	config?: MrmdConfig;
-	/** Built-in extensions (e.g. stdlib + default feature extensions) registered first. */
+	/** Built-in extensions (e.g. stdlib) registered first. */
 	builtins?: MrmdExtension[];
 	/** Extra runtime extensions passed programmatically. */
 	extra?: ExtensionConfigEntry[];
 	/** Bust ESM module cache for local extensions (used by dev server rebuilds). */
 	bustCache?: boolean;
+	/** Suppress per-extension load logs (used by `--json` CLI commands and tests). */
+	silent?: boolean;
+	/** Allow official `@mr-md/*` names on inline object extensions passed via `extra` (test harness only). */
+	allowOfficialExtra?: boolean;
+	/** Optional shared build cache persisted across incremental dev rebuilds. */
+	buildCache?: ExtensionBuildCache;
+}
+
+function validateExtensionSettings(
+	extension: MrmdExtension,
+	rawSettings: Record<string, unknown>,
+): Record<string, unknown> {
+	if (!extension.settings) return rawSettings;
+	const result = validateSchema(extension.settings, rawSettings);
+	if (!result.success) {
+		throw new Error(
+			`Extension "${extension.name}" received invalid settings: ${formatSchemaIssues(result.issues)}`,
+		);
+	}
+	return result.data as Record<string, unknown>;
 }
 
 async function runSetup(
 	extension: MrmdExtension,
 	projectRoot: string,
-	settings: Record<string, unknown>,
-): Promise<void> {
+	rawSettings: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+	const validatedSettings = validateExtensionSettings(extension, rawSettings);
 	try {
-		await extension.setup?.({ projectRoot, settings });
+		await extension.setup?.({ projectRoot, settings: validatedSettings });
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		throw new Error(
@@ -240,6 +275,7 @@ async function runSetup(
 			{ cause: error },
 		);
 	}
+	return validatedSettings;
 }
 
 let cacheBustSeq = 0;
@@ -268,25 +304,64 @@ function isVerifiedOfficialPackage(
 	}
 }
 
+interface PendingExtension {
+	extension: MrmdExtension;
+	baseDir?: string;
+	settings: Record<string, unknown>;
+	builtin: boolean;
+	official: boolean;
+}
+
 export async function loadExtensionRegistry(
 	opts: LoadExtensionsOptions,
 ): Promise<ExtensionRegistry> {
-	const registry = new ExtensionRegistry(opts.config?.extensionSecurity);
+	const registry = new ExtensionRegistry(
+		opts.config?.extensionSecurity,
+		opts.buildCache,
+	);
 	const projectRoot = path.resolve(opts.projectRoot);
+	const pending: PendingExtension[] = [];
+	const seenPendingNames = new Set<string>();
+
+	const recordPending = (item: PendingExtension) => {
+		const trimmed = registry.assertValidExtension(item.extension, {
+			builtin: item.builtin,
+			official: item.official,
+		});
+		if (seenPendingNames.has(trimmed)) {
+			throw new Error(`Duplicate extension name: "${trimmed}"`);
+		}
+		seenPendingNames.add(trimmed);
+		pending.push(item);
+	};
 
 	for (const builtin of opts.builtins ?? []) {
-		registry.assertValidExtension(builtin, { builtin: true });
-		await runSetup(builtin, projectRoot, {});
-		registry.register(builtin, undefined, { builtin: true });
+		recordPending({
+			extension: builtin,
+			settings: {},
+			builtin: true,
+			official: false,
+		});
 	}
 
 	const entries: ExtensionConfigEntry[] = [];
 	const entryIndexByKey = new Map<string, number>();
 
 	const addEntry = (entry: ExtensionConfigEntry, override = false) => {
-		if (typeof entry === "string" || Array.isArray(entry)) {
-			const spec = Array.isArray(entry) ? entry[0] : entry;
-			const key = normalizeSpecifierKey(spec, projectRoot);
+		if (typeof entry === "string") {
+			const key = normalizeSpecifierKey(entry, projectRoot);
+			const existingIdx = entryIndexByKey.get(key);
+			if (existingIdx !== undefined) {
+				if (override) entries[existingIdx] = entry;
+				return;
+			}
+			entryIndexByKey.set(key, entries.length);
+		} else if (Array.isArray(entry)) {
+			const first = entry[0];
+			const key =
+				typeof first === "string"
+					? normalizeSpecifierKey(first, projectRoot)
+					: `obj:${first.name.trim()}`;
 			const existingIdx = entryIndexByKey.get(key);
 			if (existingIdx !== undefined) {
 				if (override) entries[existingIdx] = entry;
@@ -340,13 +415,31 @@ export async function loadExtensionRegistry(
 
 	for (const entry of entries) {
 		if (isExtensionObject(entry)) {
-			registry.assertValidExtension(entry);
-			await runSetup(entry, projectRoot, {});
-			registry.register(entry);
+			recordPending({
+				extension: entry,
+				settings: {},
+				builtin: false,
+				official: Boolean(
+					opts.allowOfficialExtra &&
+						OFFICIAL_EXTENSION_NAMES.has(entry.name.trim()),
+				),
+			});
+			continue;
+		}
+		if (Array.isArray(entry) && isExtensionObject(entry[0])) {
+			recordPending({
+				extension: entry[0],
+				settings: entry[1] ?? {},
+				builtin: false,
+				official: Boolean(
+					opts.allowOfficialExtra &&
+						OFFICIAL_EXTENSION_NAMES.has(entry[0].name.trim()),
+				),
+			});
 			continue;
 		}
 		const [specifier, settings] = Array.isArray(entry)
-			? [entry[0], entry[1] ?? {}]
+			? [entry[0] as string, entry[1] ?? {}]
 			: [entry, {}];
 
 		const { entryPath, baseDir } = resolveExtensionModule(
@@ -376,10 +469,45 @@ export async function loadExtensionRegistry(
 			baseDir,
 			extension,
 		);
-		registry.assertValidExtension(extension, { official });
-		await runSetup(extension, projectRoot, settings);
-		registry.register(extension, baseDir, { official });
-		logger.info?.(`Loaded extension: ${extension.name}`);
+		recordPending({
+			extension,
+			baseDir,
+			settings,
+			builtin: false,
+			official,
+		});
+	}
+
+	// Order by `enforce` + `dependsOn` before running setup() and registering.
+	const ordered = orderExtensions(pending);
+	const securityPolicy = opts.config?.extensionSecurity;
+	for (const item of ordered) {
+		if (!item.builtin && securityPolicy?.mode === "strict") {
+			const extName = item.extension.name.trim();
+			const allowed =
+				securityPolicy.allow && Object.hasOwn(securityPolicy.allow, extName)
+					? (securityPolicy.allow[extName] ?? [])
+					: [];
+			if (allowed.length === 0 && item.extension.setup) {
+				throw new Error(
+					`Extension "${extName}" denied setup() in strict security mode (no capabilities listed in extensionSecurity.allow["${extName}"]).`,
+				);
+			}
+		}
+		const validatedSettings = await runSetup(
+			item.extension,
+			projectRoot,
+			item.settings,
+		);
+		registry.register(item.extension, item.baseDir, {
+			builtin: item.builtin,
+			official: item.official,
+			settings: validatedSettings,
+			projectRoot,
+		});
+		if (!item.builtin && !opts.silent) {
+			logger.info?.(`Loaded extension: ${item.extension.name}`);
+		}
 	}
 
 	return registry;
