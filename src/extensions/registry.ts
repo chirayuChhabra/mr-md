@@ -117,7 +117,12 @@ function guessMimeType(fileName: string): string {
 }
 
 function sanitizeAssetSegment(raw: string): string {
-	const cleaned = raw.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+	const replaced = raw.replace(/[^a-zA-Z0-9._-]+/g, "-");
+	let start = 0;
+	let end = replaced.length;
+	while (start < end && replaced.charCodeAt(start) === 45) start += 1;
+	while (end > start && replaced.charCodeAt(end - 1) === 45) end -= 1;
+	const cleaned = replaced.slice(start, end);
 	return !cleaned || cleaned === "." || cleaned === ".." ? "ext" : cleaned;
 }
 
