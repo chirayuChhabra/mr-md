@@ -63,7 +63,7 @@ The companion simulation config defines the block's presentation:
 }
 ```
 
-The built-in renderer opens controls in the dedicated lab workspace. `height` sets the preview height in pixels. `controls` selects `interactive` or `observe`. Props, tunables, presets, and measurements belong in this same companion file. Mr. Markdown pairs it with the embedded script by filename.
+The `@mr-md/simulations` renderer opens controls in the dedicated lab workspace. `height` sets the preview height in pixels. `controls` selects `interactive` or `observe`. Props, tunables, presets, and measurements belong in this same companion file. Mr. Markdown pairs it with the embedded script by filename.
 
 ## Block simulations
 

@@ -291,7 +291,7 @@ describe("Step-by-Step Simulation Framework", () => {
 	});
 
 	describe("Builder API", () => {
-		test("supports auto-routing in lab() when type: 'steps'", () => {
+		test("supports auto-routing in simulation extension block when type: 'steps'", () => {
 			const simPath = path.join(testDir, "flight.js");
 			fs.writeFileSync(simPath, "// flight");
 			const configPath = path.join(testDir, "flight.config.json");
@@ -305,31 +305,39 @@ describe("Step-by-Step Simulation Framework", () => {
 			);
 
 			const lesson = new TestLesson(testDir);
-			lesson.lab("flight.js");
+			lesson.extension("simulation", { src: "flight.js" }, "", "flight.js");
 
-			const blocks = simulationsExtension().transformLesson({ blocks: lesson.getBlocks() } as any, { options: { contentBase: testDir } }).blocks;
+			const blocks = simulationsExtension().transformLesson!({ blocks: lesson.getBlocks() } as any, { options: { contentBase: testDir } } as any)!.blocks;
 			expect(blocks.length).toBe(1);
-			expect(blocks[0].type).toBe("steps");
-			expect((blocks[0] as unknown as StepsBlock).label).toBe("Flight Simulation");
+			expect(blocks[0].type).toBe("extension");
+			expect((blocks[0] as any).name).toBe("steps");
+			expect((blocks[0] as any).props?.label).toBe("Flight Simulation");
 		});
 
-		test("direct lesson.steps() builder adds steps block", () => {
+		test("direct lesson.extension('steps') builder adds steps block", () => {
 			const simPath = path.join(testDir, "custom.js");
 			fs.writeFileSync(simPath, "// custom");
 
 			const lesson = new TestLesson(testDir);
-			lesson.steps("custom.js", {
-				label: "Direct Steps Call",
-				steps: [{ title: "Step 1" }],
-			});
+			lesson.extension(
+				"steps",
+				{
+					src: "custom.js",
+					label: "Direct Steps Call",
+					steps: JSON.stringify([{ title: "Step 1" }]),
+				},
+				"",
+				"custom.js",
+			);
 
 			const blocks = lesson.getBlocks();
 			expect(blocks.length).toBe(1);
-			expect(blocks[0].type).toBe("steps");
-			expect((blocks[0] as StepsBlock).label).toBe("Direct Steps Call");
+			expect(blocks[0].type).toBe("extension");
+			expect((blocks[0] as any).name).toBe("steps");
+			expect((blocks[0] as any).props?.label).toBe("Direct Steps Call");
 		});
 
-		test("routes lab() to standard simulation when type: 'steps' is omitted", () => {
+		test("routes simulation extension block to standard simulation when type: 'steps' is omitted", () => {
 			const simPath = path.join(testDir, "standard.js");
 			fs.writeFileSync(simPath, "// standard");
 			const configPath = path.join(testDir, "standard.config.json");
@@ -342,11 +350,12 @@ describe("Step-by-Step Simulation Framework", () => {
 			);
 
 			const lesson = new TestLesson(testDir);
-			lesson.lab("standard.js");
+			lesson.extension("simulation", { src: "standard.js" }, "", "standard.js");
 
-			const blocks = lesson.getBlocks();
+			const blocks = simulationsExtension().transformLesson!({ blocks: lesson.getBlocks() } as any, { options: { contentBase: testDir } } as any)!.blocks;
 			expect(blocks.length).toBe(1);
-			expect(blocks[0].type).toBe("simulation");
+			expect(blocks[0].type).toBe("extension");
+			expect((blocks[0] as any).name).toBe("simulation");
 		});
 	});
 

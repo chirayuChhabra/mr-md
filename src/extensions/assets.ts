@@ -109,6 +109,71 @@ function stripQueryHash(specifier: string): string {
 	return specifier.split(/[?#]/, 1)[0];
 }
 
+function isInsideDir(target: string, root: string): boolean {
+	const rel = path.relative(root, target);
+	return (
+		rel === "" ||
+		(rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+	);
+}
+
+function collectAncestorNodeModules(...startDirs: string[]): string[] {
+	const seen = new Set<string>();
+	const dirs: string[] = [];
+	for (const start of startDirs) {
+		let dir = path.resolve(start);
+		while (dir) {
+			const candidate = path.join(dir, "node_modules");
+			if (existsSync(candidate)) {
+				try {
+					const realNm = realpathSync(candidate);
+					if (!seen.has(realNm)) {
+						seen.add(realNm);
+						dirs.push(realNm);
+					}
+				} catch {
+					// Ignore broken node_modules symlink
+				}
+			}
+			const parent = path.dirname(dir);
+			if (parent === dir) break;
+			dir = parent;
+		}
+	}
+	return dirs;
+}
+
+function isBarePackageSpecifier(cleanPath: string): boolean {
+	return (
+		!cleanPath.startsWith(".") &&
+		!cleanPath.startsWith("/") &&
+		!path.isAbsolute(cleanPath)
+	);
+}
+
+function wrapPrebuiltStandaloneIsland(
+	source: string,
+	extName: string,
+	islandBlock: string,
+): string {
+	return `(async function(ext, island, src) {
+	const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+	try {
+		const mod = await import(url);
+		const api = window.MrMarkdown;
+		if (api && typeof api.__registerIsland === "function") {
+			api.__registerIsland(ext, island, mod);
+		} else {
+			window.__mrmdPendingIslands = window.__mrmdPendingIslands || [];
+			window.__mrmdPendingIslands.push({ ext, island, mod });
+		}
+	} finally {
+		URL.revokeObjectURL(url);
+	}
+})(${JSON.stringify(extName)}, ${JSON.stringify(islandBlock)}, ${JSON.stringify(source)});
+`;
+}
+
 async function bundleBrowserEntry(opts: {
 	entrySrc: string;
 	baseDir: string;
@@ -118,6 +183,7 @@ async function bundleBrowserEntry(opts: {
 	outBase: string;
 	standalone: boolean;
 	standaloneIslandBlock?: string;
+	disableBundler?: boolean;
 	emittedStyleHrefs: Set<string>;
 	usedStyleNames: Set<string>;
 	assets: ExtensionAsset[];
@@ -131,6 +197,7 @@ async function bundleBrowserEntry(opts: {
 		outBase,
 		standalone,
 		standaloneIslandBlock,
+		disableBundler,
 		emittedStyleHrefs,
 		usedStyleNames,
 		assets,
@@ -140,25 +207,34 @@ async function bundleBrowserEntry(opts: {
 	const outName = `${outBase}.js`;
 	const kitClientPath = resolveOwnKitClientPath();
 
-	const bunRuntime = (
-		globalThis as unknown as {
-			Bun?: {
-				build?: (opts: Record<string, unknown>) => Promise<{
-					success: boolean;
-					logs: Array<{ message: string }>;
-					outputs?: Array<{
-						path?: string;
-						type?: string;
-						text: () => Promise<string>;
-					}>;
-				}>;
-			};
-		}
-	).Bun;
+	const bunRuntime = disableBundler
+		? undefined
+		: (
+				globalThis as unknown as {
+					Bun?: {
+						build?: (opts: Record<string, unknown>) => Promise<{
+							success: boolean;
+							logs: Array<{ message: string }>;
+							outputs?: Array<{
+								path?: string;
+								type?: string;
+								text: () => Promise<string>;
+							}>;
+						}>;
+					};
+				}
+			).Bun;
 
 	let inlineContent: string | undefined;
 	if (typeof bunRuntime?.build === "function") {
 		const realBase = realpathSync(baseDir);
+		const ancestorNodeModulesDirs = collectAncestorNodeModules(
+			baseDir,
+			realBase,
+		);
+		const findContainingNodeModules = (target: string): string | undefined =>
+			ancestorNodeModulesDirs.find((nmDir) => isInsideDir(target, nmDir));
+
 		let escapeError: Error | undefined;
 		const recordEscape = (importPath: string) => {
 			if (!escapeError) {
@@ -195,8 +271,15 @@ async function bundleBrowserEntry(opts: {
 						return { path: "mrmd-escape-blocked", external: true };
 					}
 					const cleanPath = stripQueryHash(args.path);
-					if (!cleanPath.startsWith(".") && !path.isAbsolute(cleanPath)) {
-						// Block node_modules escapes outside realBase (mr-md/kit/client is explicitly allowed above).
+					if (isBarePackageSpecifier(cleanPath)) {
+						if (
+							cleanPath.includes("\\") ||
+							cleanPath.split("/").some((seg) => seg === ".." || seg === ".")
+						) {
+							recordEscape(args.path);
+							return { path: "mrmd-escape-blocked", external: true };
+						}
+						// Allow bare package specifiers resolving inside realBase or any ancestor node_modules.
 						let dir = args.resolveDir;
 						while (dir) {
 							const nmCandidate = path.join(dir, "node_modules", cleanPath);
@@ -214,15 +297,14 @@ async function bundleBrowserEntry(opts: {
 							for (const probe of nmProbes) {
 								if (!existsSync(probe)) continue;
 								const realTarget = realpathSync(probe);
-								const rel = path.relative(realBase, realTarget);
 								if (
-									rel === ".." ||
-									rel.startsWith(`..${path.sep}`) ||
-									path.isAbsolute(rel)
+									!isInsideDir(realTarget, realBase) &&
+									!findContainingNodeModules(realTarget)
 								) {
 									recordEscape(args.path);
 									return { path: "mrmd-escape-blocked", external: true };
 								}
+								return undefined;
 							}
 							const parent = path.dirname(dir);
 							if (parent === dir) break;
@@ -230,13 +312,29 @@ async function bundleBrowserEntry(opts: {
 						}
 						return undefined;
 					}
+
+					// Absolute imports are always confined to realBase.
+					// Relative imports stay inside realBase (for extension sources) or
+					// inside the containing ancestor node_modules directory (for hoisted packages).
+					let confinementRoot = realBase;
+					if (!cleanPath.startsWith("/") && !path.isAbsolute(cleanPath)) {
+						const realResolveDir = existsSync(args.resolveDir)
+							? realpathSync(args.resolveDir)
+							: args.resolveDir;
+						if (isInsideDir(realResolveDir, realBase)) {
+							confinementRoot = realBase;
+						} else {
+							const containingNm = findContainingNodeModules(realResolveDir);
+							if (!containingNm) {
+								recordEscape(args.path);
+								return { path: "mrmd-escape-blocked", external: true };
+							}
+							confinementRoot = containingNm;
+						}
+					}
+
 					const candidate = path.resolve(args.resolveDir, cleanPath);
-					const rawRel = path.relative(realBase, candidate);
-					if (
-						rawRel === ".." ||
-						rawRel.startsWith(`..${path.sep}`) ||
-						path.isAbsolute(rawRel)
-					) {
+					if (!isInsideDir(candidate, confinementRoot)) {
 						recordEscape(args.path);
 						return { path: "mrmd-escape-blocked", external: true };
 					}
@@ -262,14 +360,35 @@ async function bundleBrowserEntry(opts: {
 					for (const probe of probePaths) {
 						if (!existsSync(probe)) continue;
 						const realTarget = realpathSync(probe);
-						const rel = path.relative(realBase, realTarget);
-						if (
-							rel === ".." ||
-							rel.startsWith(`..${path.sep}`) ||
-							path.isAbsolute(rel)
-						) {
+						if (!isInsideDir(realTarget, confinementRoot)) {
 							recordEscape(args.path);
 							return { path: "mrmd-escape-blocked", external: true };
+						}
+					}
+					const pkgJsonPath = path.join(candidate, "package.json");
+					if (existsSync(pkgJsonPath) && statSync(pkgJsonPath).isFile()) {
+						try {
+							const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as {
+								main?: string;
+								module?: string;
+							};
+							for (const field of [pkg.module, pkg.main]) {
+								if (typeof field !== "string" || !field.trim()) continue;
+								const pkgEntry = path.resolve(candidate, field);
+								if (!isInsideDir(pkgEntry, confinementRoot)) {
+									recordEscape(args.path);
+									return { path: "mrmd-escape-blocked", external: true };
+								}
+								if (existsSync(pkgEntry)) {
+									const realPkgEntry = realpathSync(pkgEntry);
+									if (!isInsideDir(realPkgEntry, confinementRoot)) {
+										recordEscape(args.path);
+										return { path: "mrmd-escape-blocked", external: true };
+									}
+								}
+							}
+						} catch {
+							// Invalid package.json will be handled by bundler.
 						}
 					}
 					return undefined;
@@ -305,11 +424,9 @@ async function bundleBrowserEntry(opts: {
 					if (kitClientPath && realTarget === kitClientPath) {
 						return undefined;
 					}
-					const rel = path.relative(realBase, realTarget);
 					if (
-						rel === ".." ||
-						rel.startsWith(`..${path.sep}`) ||
-						path.isAbsolute(rel)
+						!isInsideDir(realTarget, realBase) &&
+						!findContainingNodeModules(realTarget)
 					) {
 						recordEscape(args.path);
 						return { contents: "", loader: "js" };
@@ -409,10 +526,13 @@ async function bundleBrowserEntry(opts: {
 		}
 	} else if (isTransformRequired) {
 		throw new Error(
-			`Bundling "${entrySrc}" for extension "${extName}" requires Bun runtime.`,
+			`Bundling "${entrySrc}" for extension "${extName}" requires Bun runtime (or prebuild the client entry to .js/.mjs).`,
 		);
 	} else if (standalone) {
-		inlineContent = readFileSync(entrySrc, "utf8");
+		const rawSource = readFileSync(entrySrc, "utf8");
+		inlineContent = standaloneIslandBlock
+			? wrapPrebuiltStandaloneIsland(rawSource, extName, standaloneIslandBlock)
+			: rawSource;
 	} else {
 		mkdirSync(extOutDir, { recursive: true });
 		copyAssetWithoutSourceEvent(entrySrc, path.join(extOutDir, outName));
@@ -426,6 +546,8 @@ async function bundleBrowserEntry(opts: {
 
 export interface EmitExtensionAssetsOptions {
 	standalone?: boolean;
+	/** @internal Bypass Bun.build to exercise the Node prebuilt-entry path. */
+	disableBundler?: boolean;
 }
 
 /**
@@ -440,14 +562,10 @@ export async function emitExtensionAssets(
 ): Promise<ExtensionAsset[]> {
 	const assets: ExtensionAsset[] = [];
 	const standalone = options.standalone === true;
+	const disableBundler = options.disableBundler === true;
 	const usedExtIds = new Set<string>();
 
-	for (const {
-		extension,
-		baseDir,
-		builtin,
-		official,
-	} of registry.getLoaded()) {
+	for (const { extension, baseDir, builtin } of registry.getLoaded()) {
 		const hasStyles = Boolean(extension.styles?.length);
 		const hasClient = Boolean(extension.clientEntry);
 		const islandBlocks = Object.entries(extension.blocks ?? {}).filter(
@@ -469,7 +587,6 @@ export async function emitExtensionAssets(
 				"styles",
 				registry.getSecurityPolicy(),
 				builtin,
-				official,
 			);
 		}
 		if (hasClient || hasIslands) {
@@ -479,7 +596,6 @@ export async function emitExtensionAssets(
 				hasClient ? "clientEntry" : "blocks.island.entry",
 				registry.getSecurityPolicy(),
 				builtin,
-				official,
 			);
 		}
 		if (!baseDir) {
@@ -538,6 +654,7 @@ export async function emitExtensionAssets(
 				extOutDir,
 				outBase,
 				standalone,
+				disableBundler,
 				emittedStyleHrefs,
 				usedStyleNames,
 				assets,
@@ -571,6 +688,7 @@ export async function emitExtensionAssets(
 				outBase,
 				standalone,
 				standaloneIslandBlock: standalone ? blockName : undefined,
+				disableBundler,
 				emittedStyleHrefs,
 				usedStyleNames,
 				assets,

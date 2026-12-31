@@ -129,6 +129,7 @@ export function renderLayout(
 		.map(([key, value]) => `${key}:${value}`)
 		.join(";");
 
+	const extThemeCss = opts.extensionRegistry?.renderThemeCss() ?? "";
 	const appearanceButtonHtml = `<button ${!opts.phoneApp ? 'class="bk-icon-btn bk-topbar-btn bk-fallback-appearance"' : ""} type="button" id="bk-phone-appearance" aria-label="Appearance" aria-controls="bk-sidebar" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>`;
 	return `<!DOCTYPE html>
 <html lang="en" data-palette="${escAttr(palette)}" data-ui="${escAttr(ui)}" ${schemeAttr} data-bk-theme-default="${escAttr(pageSettings.theme)}" data-bk-palette-default="${escAttr(palette)}" data-bk-ui-default="${escAttr(ui)}" data-bk-width="${escAttr(presentation.layout ?? "")}"${variables ? ` style="${escAttr(variables)}"` : ""}>
@@ -171,6 +172,7 @@ ${description ? `<meta name="description" content="${escHtml(description)}">` : 
 ${opts.head ?? ""}
 ${opts.extensionRegistry?.renderSlot("head", slotCtx) ?? ""}
 ${opts.standalone === false ? `<link rel="stylesheet" href="assets/theme.css?v=${assetVersion("styles")}">` : `<style>\n${pageCSS()}\n</style>`}
+${extThemeCss ? `<style id="bk-ext-themes">\n${extThemeCss}\n</style>` : ""}
 ${safeFont ? `<style>:root { --font-sans: ${safeFont}, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }</style>` : ""}
 ${(opts.extensionAssets ?? [])
 	.filter((a) => a.kind === "style")

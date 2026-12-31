@@ -20,6 +20,9 @@ export interface DoctorExtensionReport {
 	dependsOn: string[];
 	capabilities: ExtensionPermission[];
 	blocks: string[];
+	embeds: string[];
+	themes: string[];
+	commands: string[];
 	hookTimingsMs: Record<string, number>;
 }
 
@@ -103,6 +106,9 @@ export async function inspectProjectDoctor(
 				capabilities:
 					loaded.derivedPermissions ?? deriveExtensionPermissions(ext),
 				blocks: Object.keys(ext.blocks ?? {}),
+				embeds: Object.keys(ext.embeds ?? {}),
+				themes: Object.keys(ext.themes ?? {}),
+				commands: (ext.commands ?? []).map((c) => c.name),
 				hookTimingsMs: roundedTimings,
 			};
 		});
@@ -149,7 +155,7 @@ export async function runDoctor(args: string[]): Promise<void> {
 			.map(([hook, ms]) => `${hook}=${ms}ms`)
 			.join(", ");
 		logger.info(
-			`  - ${ext.name} (v${ext.apiVersion}, ${ext.enforce}) caps=[${caps}]${ext.dependsOn.length ? ` dependsOn=[${ext.dependsOn.join(", ")}]` : ""}${ext.blocks.length ? ` blocks=[${ext.blocks.join(", ")}]` : ""}${timingParts ? ` timings=[${timingParts}]` : ""}`,
+			`  - ${ext.name} (v${ext.apiVersion}, ${ext.enforce}) caps=[${caps}]${ext.dependsOn.length ? ` dependsOn=[${ext.dependsOn.join(", ")}]` : ""}${ext.blocks.length ? ` blocks=[${ext.blocks.join(", ")}]` : ""}${ext.embeds.length ? ` embeds=[${ext.embeds.join(", ")}]` : ""}${ext.themes.length ? ` themes=[${ext.themes.join(", ")}]` : ""}${ext.commands.length ? ` commands=[${ext.commands.join(", ")}]` : ""}${timingParts ? ` timings=[${timingParts}]` : ""}`,
 		);
 	}
 	if (report.diagnostics.length === 0) {

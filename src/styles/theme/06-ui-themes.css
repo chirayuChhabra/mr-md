@@ -25,29 +25,16 @@ html[data-ui="neo"] .bk-icon-btn,
 html[data-ui="neo"] .bk-sidebar-collapse,
 html[data-ui="neo"] .bk-sidebar-expand,
 html[data-ui="neo"] .bk-brand-mark,
-html[data-ui="neo"] .bk-code-block,
-html[data-ui="neo"] .bk-code-runner {
+html[data-ui="neo"] .bk-code-block {
 	border-width: 1.5px;
 	border-style: solid;
 	border-color: var(--line-strong, var(--line));
 }
 
-html[data-ui="neo"] .bk-object--maximized .bk-sim-inspector {
-	border-left: 1.5px solid var(--line-strong, var(--line));
-	background: var(--paper);
-}
-html[data-ui="neo"] .bk-expanded-sim-select,
-html[data-ui="neo"] .bk-expanded-back,
 html[data-ui="neo"] .bk-code-variant-select {
 	border-radius: 0;
 	border-width: 1.5px;
 	border-color: var(--line-strong, var(--line));
-}
-html[data-ui="neo"] .bk-sim-tablist {
-	border-bottom: 1.5px solid var(--line-strong, var(--line));
-}
-html[data-ui="neo"] .bk-sim-tab::after {
-	border-radius: 0;
 }
 
 html[data-ui="neo"] .bk-sidebar {
@@ -122,9 +109,7 @@ html[data-ui="neo"][data-theme="dark"] .bk-theme-panel {
 }
 
 html[data-ui="neo"] .bk-code-block,
-html[data-ui="neo"] .bk-code-block:hover,
-html[data-ui="neo"] .bk-code-runner,
-html[data-ui="neo"] .bk-code-runner:hover {
+html[data-ui="neo"] .bk-code-block:hover {
 	box-shadow: none;
 }
 
@@ -285,8 +270,7 @@ html[data-ui="playful"] .bk-lesson-card,
 html[data-ui="playful"] .bk-object,
 html[data-ui="playful"] .bk-path-terminal,
 html[data-ui="playful"] .bk-theme-panel,
-html[data-ui="playful"] .bk-code-block,
-html[data-ui="playful"] .bk-code-runner {
+html[data-ui="playful"] .bk-code-block {
 	border-radius: 24px;
 	border-width: 3px;
 	border-style: solid;
@@ -297,22 +281,9 @@ html[data-ui="playful"] .bk-code-runner {
 	background: var(--paper);
 }
 
-html[data-ui="playful"] .bk-object--maximized .bk-sim-inspector {
-	border-left: 2px solid var(--line);
-}
-html[data-ui="playful"] .bk-expanded-sim-select,
-html[data-ui="playful"] .bk-expanded-back {
-	border-radius: 8px;
-}
 html[data-ui="playful"] .bk-code-variant-select {
 	border-radius: 10px;
 	border-width: 1.5px;
-}
-html[data-ui="playful"] .bk-sim-tablist {
-	border-bottom: 2px solid var(--line);
-}
-html[data-ui="playful"] .bk-sim-tab::after {
-	border-radius: 4px 4px 0 0;
 }
 
 html[data-ui="playful"][data-theme="dark"] .bk-callout,
@@ -320,8 +291,7 @@ html[data-ui="playful"][data-theme="dark"] .bk-lesson-card,
 html[data-ui="playful"][data-theme="dark"] .bk-object,
 html[data-ui="playful"][data-theme="dark"] .bk-path-terminal,
 html[data-ui="playful"][data-theme="dark"] .bk-theme-panel,
-html[data-ui="playful"][data-theme="dark"] .bk-code-block,
-html[data-ui="playful"][data-theme="dark"] .bk-code-runner {
+html[data-ui="playful"][data-theme="dark"] .bk-code-block {
 	box-shadow: 0 6px 0 0 var(--line), 0 16px 30px rgba(0,0,0,0.3);
 }
 

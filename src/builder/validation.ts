@@ -24,16 +24,6 @@ export function validateLesson(
 				`${block.type} block ${index + 1} should be at least 240px tall.`,
 			);
 		}
-
-		if (
-			block.type === "simulation" &&
-			block.controls === "observe" &&
-			block.caption == null
-		) {
-			errors.push(
-				`Observe-only simulation block ${index + 1} needs a caption.`,
-			);
-		}
 	});
 
 	if (errors.length) {

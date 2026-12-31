@@ -8,8 +8,8 @@ import type { ExtensionBuildCache } from "./cache.js";
 import { orderExtensions } from "./order.js";
 import { ExtensionRegistry } from "./registry.js";
 import { formatSchemaIssues, validateSchema } from "./schema.js";
-import { OFFICIAL_EXTENSION_NAMES } from "./security.js";
-import type { MrmdExtension } from "./types.js";
+import { assertPermission } from "./security.js";
+import type { ExtensionSecurityPolicy, MrmdExtension } from "./types.js";
 
 export type ExtensionConfigEntry =
 	| string
@@ -231,7 +231,9 @@ function normalizeSpecifierKey(specifier: string, projectRoot: string): string {
 
 export interface LoadExtensionsOptions {
 	projectRoot: string;
-	config?: MrmdConfig;
+	config?: Omit<MrmdConfig, "extensionSecurity"> & {
+		extensionSecurity?: ExtensionSecurityPolicy;
+	};
 	/** Built-in extensions (e.g. stdlib) registered first. */
 	builtins?: MrmdExtension[];
 	/** Extra runtime extensions passed programmatically. */
@@ -240,7 +242,7 @@ export interface LoadExtensionsOptions {
 	bustCache?: boolean;
 	/** Suppress per-extension load logs (used by `--json` CLI commands and tests). */
 	silent?: boolean;
-	/** Allow official `@mr-md/*` names on inline object extensions passed via `extra` (test harness only). */
+	/** @deprecated No-op; all extensions follow identical security rules. */
 	allowOfficialExtra?: boolean;
 	/** Optional shared build cache persisted across incremental dev rebuilds. */
 	buildCache?: ExtensionBuildCache;
@@ -280,36 +282,11 @@ async function runSetup(
 
 let cacheBustSeq = 0;
 
-function isVerifiedOfficialPackage(
-	specifier: string,
-	isLocal: boolean,
-	baseDir: string,
-	extension: MrmdExtension,
-): boolean {
-	if (isLocal) return false;
-	const extName = extension.name.trim();
-	if (specifier !== extName || !OFFICIAL_EXTENSION_NAMES.has(specifier)) {
-		return false;
-	}
-	const pkgPath = path.join(baseDir, "package.json");
-	if (!existsSync(pkgPath)) return false;
-	try {
-		const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-			name?: string;
-			"mr-md"?: { extension?: boolean };
-		};
-		return pkg.name === specifier && pkg["mr-md"]?.extension === true;
-	} catch {
-		return false;
-	}
-}
-
 interface PendingExtension {
 	extension: MrmdExtension;
 	baseDir?: string;
 	settings: Record<string, unknown>;
 	builtin: boolean;
-	official: boolean;
 }
 
 export async function loadExtensionRegistry(
@@ -326,7 +303,6 @@ export async function loadExtensionRegistry(
 	const recordPending = (item: PendingExtension) => {
 		const trimmed = registry.assertValidExtension(item.extension, {
 			builtin: item.builtin,
-			official: item.official,
 		});
 		if (seenPendingNames.has(trimmed)) {
 			throw new Error(`Duplicate extension name: "${trimmed}"`);
@@ -340,7 +316,6 @@ export async function loadExtensionRegistry(
 			extension: builtin,
 			settings: {},
 			builtin: true,
-			official: false,
 		});
 	}
 
@@ -419,10 +394,6 @@ export async function loadExtensionRegistry(
 				extension: entry,
 				settings: {},
 				builtin: false,
-				official: Boolean(
-					opts.allowOfficialExtra &&
-						OFFICIAL_EXTENSION_NAMES.has(entry.name.trim()),
-				),
 			});
 			continue;
 		}
@@ -431,10 +402,6 @@ export async function loadExtensionRegistry(
 				extension: entry[0],
 				settings: entry[1] ?? {},
 				builtin: false,
-				official: Boolean(
-					opts.allowOfficialExtra &&
-						OFFICIAL_EXTENSION_NAMES.has(entry[0].name.trim()),
-				),
 			});
 			continue;
 		}
@@ -463,18 +430,11 @@ export async function loadExtensionRegistry(
 				: pathToFileURL(entryPath).href;
 		const mod = await import(importUrl);
 		const extension = await unwrapExtensionModule(mod, specifier, settings);
-		const official = isVerifiedOfficialPackage(
-			specifier,
-			isLocal,
-			baseDir,
-			extension,
-		);
 		recordPending({
 			extension,
 			baseDir,
 			settings,
 			builtin: false,
-			official,
 		});
 	}
 
@@ -482,17 +442,18 @@ export async function loadExtensionRegistry(
 	const ordered = orderExtensions(pending);
 	const securityPolicy = opts.config?.extensionSecurity;
 	for (const item of ordered) {
-		if (!item.builtin && securityPolicy?.mode === "strict") {
-			const extName = item.extension.name.trim();
-			const allowed =
-				securityPolicy.allow && Object.hasOwn(securityPolicy.allow, extName)
-					? (securityPolicy.allow[extName] ?? [])
-					: [];
-			if (allowed.length === 0 && item.extension.setup) {
-				throw new Error(
-					`Extension "${extName}" denied setup() in strict security mode (no capabilities listed in extensionSecurity.allow["${extName}"]).`,
-				);
-			}
+		if (
+			!item.builtin &&
+			securityPolicy?.mode === "strict" &&
+			item.extension.setup
+		) {
+			assertPermission(
+				item.extension,
+				"setup",
+				"setup()",
+				securityPolicy,
+				item.builtin,
+			);
 		}
 		const validatedSettings = await runSetup(
 			item.extension,
@@ -501,7 +462,6 @@ export async function loadExtensionRegistry(
 		);
 		registry.register(item.extension, item.baseDir, {
 			builtin: item.builtin,
-			official: item.official,
 			settings: validatedSettings,
 			projectRoot,
 		});

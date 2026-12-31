@@ -1,23 +1,16 @@
 import type {
-	AnimationBlock,
-	AnimationOptions,
 	Block,
 	CalloutBlock,
 	ColumnItem,
 	ColumnsBlock,
 	ColumnsOptions,
+	ExtensionBlock,
 	HeadingBlock,
 	ImageBlock,
 	MarkdownBlock,
 	MediaBlock,
 	MediaOptions,
 	SectionBlock,
-	SimulationBlock,
-	SimulationOptions,
-	StepsBlock,
-	StepsOptions,
-	WorldBlock,
-	WorldOptions,
 	YouTubeBlock,
 	YouTubeOptions,
 } from "../types.js";
@@ -27,9 +20,6 @@ import {
 	inferMediaKind,
 	isYouTubeUrl,
 } from "./utils.js";
-
-export const DEFAULT_SIMULATION_HEIGHT = 420;
-export const DEFAULT_ANIMATION_HEIGHT = 360;
 
 export abstract class LessonBlocks {
 	protected blocks: Block[] = [];
@@ -56,8 +46,8 @@ export abstract class LessonBlocks {
 		if (lower.endsWith(".js") || lower.endsWith(".ts")) {
 			throw new Error(
 				`Ambiguous use of .add("${src}"). ` +
-					`Enable "@mr-md/simulations" in mrmd.config.json and use .lab("${src}") to mount it as an interactive simulation, ` +
-					`or embed it using standard markdown code blocks via .markdown().`,
+					`Script files require an extension block via .extension(...), ` +
+					`or embed them using standard markdown code blocks via .markdown().`,
 			);
 		}
 
@@ -119,60 +109,19 @@ export abstract class LessonBlocks {
 		return this;
 	}
 
-	steps(src: string, opts: StepsOptions = {}): this {
-		this.blocks.push({
-			type: "steps",
-			src,
-			...opts,
-			...(opts.steps !== undefined ? { steps: opts.steps } : {}),
-		} as StepsBlock);
-		return this;
-	}
-
-	simulation(
-		src: string,
-		opts: SimulationOptions | Record<string, unknown> = {},
-		height?: number,
+	extension(
+		name: string,
+		props: Record<string, string> = {},
+		body = "",
+		src?: string,
 	): this {
-		const extra = height !== undefined ? { height } : {};
 		this.blocks.push({
-			type: "simulation",
-			src,
-			...opts,
-			...extra,
-		} as SimulationBlock);
-		return this;
-	}
-
-	lab(src: string, opts: SimulationOptions & StepsOptions = {}): this {
-		return this.simulation(src, { controls: "interactive", ...opts });
-	}
-
-	world(
-		src: string,
-		opts: WorldOptions | Record<string, unknown> = {},
-		height?: number,
-	): this {
-		const extra = height !== undefined ? { height } : {};
-		this.blocks.push({
-			type: "world",
-			src,
-			...opts,
-			...extra,
-		} as WorldBlock);
-		return this;
-	}
-
-	animation(src: string, opts: AnimationOptions = {}): this {
-		this.blocks.push({
-			type: "animation",
-			src,
-			loop: opts.loop ?? true,
-			height: opts.height ?? DEFAULT_ANIMATION_HEIGHT,
-			label: opts.label,
-			caption: opts.caption,
-			accent: opts.accent ?? "neutral",
-		} as AnimationBlock);
+			type: "extension",
+			name,
+			props,
+			body,
+			...(src !== undefined ? { src } : {}),
+		} as ExtensionBlock);
 		return this;
 	}
 

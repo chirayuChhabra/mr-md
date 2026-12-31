@@ -3,6 +3,7 @@ import type {
 	MrmdClientSdk,
 	MrmdCommandOptions,
 	MrmdEventMap,
+	MrmdHistoryApi,
 	MrmdPageInfo,
 	MrmdPanelHandle,
 	MrmdPanelOptions,
@@ -18,15 +19,6 @@ import {
 	setExtensionActivityActive,
 	unmountClientExtensions,
 } from "./extensions.js";
-
-export interface InternalHistoryApi {
-	openTransient(view: {
-		kind: string;
-		close: (reason: "back" | "navigation") => void;
-	}): void;
-	dismissTransient(kind: string): void;
-	forgetTransient(kind: string): void;
-}
 
 function createDefaultStorage(): MrmdStateStorage {
 	const memory = new Map<string, string>();
@@ -139,7 +131,7 @@ const EDITABLE_SELECTOR =
 const MAX_VISIBLE_TOASTS = 5;
 
 export interface CreateMrmdClientSdkOptions {
-	historyApi: InternalHistoryApi;
+	historyApi: MrmdHistoryApi;
 	navigate: (url: string, opts?: { replace?: boolean }) => Promise<boolean>;
 }
 
@@ -876,6 +868,11 @@ export function createMrmdClientSdk({
 					if (set && set.size === 0) serviceWaiters.delete(key);
 				};
 			},
+		},
+		history: {
+			openTransient: (view) => historyApi.openTransient(view),
+			dismissTransient: (kind) => historyApi.dismissTransient(kind),
+			forgetTransient: (kind) => historyApi.forgetTransient(kind),
 		},
 	};
 }

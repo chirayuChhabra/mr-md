@@ -156,7 +156,7 @@ export function renderSteps(
 		: "";
 
 	const html = `
-<figure id="${id}" class="bk-object bk-object--${escAttr(accent)} bk-steps-object" data-step-count="${steps.length}">
+<figure id="${id}" class="bk-object bk-object--${escAttr(accent)} bk-steps-object" data-mrmd-managed-expand="true" data-step-count="${steps.length}">
   <div class="bk-object-header">
     <span class="bk-object-kicker">${escHtml(block.kicker || "Step-by-Step Simulation")}</span>
     <span class="bk-object-title">${escHtml(label)}</span>
@@ -182,7 +182,7 @@ export function renderSteps(
           <span class="bk-embed-overlay-text">Click to expand</span>
         </button>
         <template class="bk-steps-frame-template">
-          <iframe title="${escAttr(label)}" srcdoc="${stepsIframeDoc(simSrc, propsJson, block.dependencies)}"
+          <iframe title="${escAttr(label)}" data-mrmd-theme-frame="true" srcdoc="${stepsIframeDoc(simSrc, propsJson, block.dependencies)}"
             sandbox="allow-scripts"
             allow="autoplay"
             style="width:100%;height:100%;border:none;display:block;background:transparent;">

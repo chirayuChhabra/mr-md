@@ -10,20 +10,25 @@ import { defaultExtensions } from "../src/stdlib/index.js";
 import type { Lesson } from "../src/types.js";
 
 describe("Core beta readiness fixes", () => {
-	test("quiz embeds fail in strict mode and warn in tolerant mode without a quiz extension", () => {
+	test("non-image file embeds fail in strict mode and warn in tolerant mode without a matching extension", () => {
 		expect(() =>
 			renderImage({ type: "image", src: "./checkup.quiz.md" }, 0, {
 				strict: true,
 			}),
-		).toThrow("@mr-md/quiz");
+		).toThrow(/\.quiz\.md/);
 		expect(() =>
 			renderImage({ type: "image", src: "./quiz.json" }, 0, { strict: true }),
-		).toThrow("@mr-md/quiz");
+		).toThrow(/\.json/);
+		expect(() =>
+			renderImage({ type: "image", src: "./wave.ts" }, 0, { strict: true }),
+		).toThrow(/\.ts/);
 		const tolerant = renderImage({ type: "image", src: "./quiz.json" }, 0, {
 			strict: false,
 		});
 		expect(tolerant.html).toContain("bk-callout--warning");
-		expect(tolerant.html).toContain("@mr-md/quiz");
+		expect(tolerant.html).toContain(".json");
+		expect(tolerant.html).not.toContain("@mr-md/quiz");
+		expect(tolerant.html).not.toContain("@mr-md/simulations");
 	});
 
 	test("parseLesson treats <quiz> tags as extension blocks when registered", () => {

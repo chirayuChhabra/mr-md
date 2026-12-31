@@ -75,8 +75,12 @@ test("standard simulation previews have no implicit fixed height", async () => {
   const block = lesson.blocks.find((block:any) => block.type === "extension" && block.name === "simulation") as any;
   expect(block?.props?.height).toBeUndefined();
   expect(renderSimulation({type:"simulation",src:block.src,...block.props},0,{contentBase:root}).html).not.toContain("--bk-sim-preview-height");
-  const builder = new LessonBlocks();
-  builder.simulation("window.bkSetup(function(){});");
-  expect(builder.blocks[0].height).toBeUndefined();
+  class ConcreteLesson extends LessonBlocks {
+   protected get contentBase() { return root; }
+   getBlocks() { return this.blocks; }
+  }
+  const builder = new ConcreteLesson();
+  builder.extension("simulation", {}, "window.bkSetup(function(){});");
+  expect((builder.getBlocks()[0] as any).props?.height).toBeUndefined();
  } finally {rmSync(root,{recursive:true,force:true});}
 });

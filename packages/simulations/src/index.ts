@@ -11,7 +11,12 @@ import {
 	type Block,
 	defineExtension,
 	type ExtensionBlock,
+	type ExtensionEmbedContext,
+	type ExtensionEmbedInput,
+	type ExtensionLessonBadge,
+	type Lesson,
 	type MrmdExtension,
+	type SourceLocation,
 } from "mr-md/kit";
 import { renderAnimation } from "./renderer/animation.js";
 import { iframeDoc } from "./renderer/iframe.js";
@@ -126,6 +131,9 @@ const distDir = path.dirname(fileURLToPath(import.meta.url));
 
 const TOPBAR_EXIT_BUTTON_HTML =
 	'<button class="bk-icon-btn bk-topbar-btn bk-world-exit-topbar-btn" id="bk-world-exit-topbar-btn" type="button" aria-label="Exit Simulation" title="Exit Simulation (Esc)" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span class="bk-sr-only">Exit Simulation</span></button>';
+
+const SIMULATION_BADGE_ICON =
+	'<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>';
 
 const SIM_EXTENSION_NAMES = new Set([
 	"simulation",
@@ -415,40 +423,109 @@ function resolveAnimationBlock(block: ExtensionBlock): AnimationBlock {
 	};
 }
 
+function resolveLessonOptions(
+	options: BuildOptions,
+	lesson?: Lesson,
+): BuildOptions {
+	if (options.contentBase || !lesson?.meta?.contentBase) return options;
+	return { ...options, contentBase: lesson.meta.contentBase };
+}
+
+function buildSimulationEmbedBlock(
+	src: string,
+	caption: string | undefined,
+	options: BuildOptions,
+	location?: SourceLocation,
+): ExtensionBlock {
+	const fileConfig = loadSimulationConfig(src, options);
+	const name =
+		fileConfig?.type === "world"
+			? "world"
+			: fileConfig?.type === "steps"
+				? "steps"
+				: "simulation";
+	const cleanCaption = caption && caption.length > 0 ? caption : undefined;
+	const baseProps: Record<string, unknown> = {
+		...(fileConfig ?? {}),
+		src,
+		...(name === "steps"
+			? cleanCaption && !fileConfig?.label
+				? { label: cleanCaption }
+				: {}
+			: cleanCaption && !fileConfig?.caption
+				? { caption: cleanCaption }
+				: {}),
+	};
+	const resultBlock = {
+		type: "extension",
+		name,
+		src,
+		props: compactObject(baseProps),
+		body: "",
+		...(location ? { location } : {}),
+	} as unknown as ExtensionBlock;
+	transformedBlocks.add(resultBlock);
+	return resultBlock;
+}
+
+function handleSimulationEmbed(
+	embed: ExtensionEmbedInput,
+	ctx: ExtensionEmbedContext,
+): ExtensionBlock | null {
+	if (!isSimScriptPath(embed.src)) return null;
+	const resolvedOptions = resolveLessonOptions(ctx.options, ctx.lesson);
+	const caption = embed.alt || embed.title || undefined;
+	return buildSimulationEmbedBlock(
+		embed.src,
+		caption,
+		resolvedOptions,
+		embed.location,
+	);
+}
+
+function countSimulationBlocks(
+	blocks: readonly AnyBlock[] | undefined,
+): number {
+	if (!Array.isArray(blocks)) return 0;
+	let count = 0;
+	for (const block of blocks) {
+		if (
+			(block.type === "extension" &&
+				typeof block.name === "string" &&
+				SIM_EXTENSION_NAMES.has(block.name)) ||
+			SIM_EXTENSION_NAMES.has(block.type)
+		) {
+			count++;
+			continue;
+		}
+		if (Array.isArray(block.columns)) {
+			for (const col of block.columns) {
+				count += countSimulationBlocks(col.blocks);
+			}
+		}
+		if (Array.isArray(block.blocks)) {
+			count += countSimulationBlocks(block.blocks);
+		}
+	}
+	return count;
+}
+
 function transformBlock(block: AnyBlock, options: BuildOptions): Block {
+	if (transformedBlocks.has(block)) {
+		return block as unknown as Block;
+	}
+
 	if (block.type === "image" && typeof block.src === "string") {
 		if (isSimScriptPath(block.src)) {
-			const fileConfig = loadSimulationConfig(block.src, options);
-			const name =
-				fileConfig?.type === "world"
-					? "world"
-					: fileConfig?.type === "steps"
-						? "steps"
-						: "simulation";
 			const caption =
 				typeof block.caption === "string" && block.caption
 					? block.caption
 					: undefined;
-			const baseProps: Record<string, unknown> = {
-				...(fileConfig ?? {}),
-				src: block.src,
-				...(name === "steps"
-					? caption && !fileConfig?.label
-						? { label: caption }
-						: {}
-					: caption && !fileConfig?.caption
-						? { caption }
-						: {}),
-			};
-			const resultBlock = {
-				type: "extension",
-				name,
-				src: block.src,
-				props: compactObject(baseProps),
-				body: "",
-			} as unknown as Block;
-			transformedBlocks.add(resultBlock);
-			return resultBlock;
+			return buildSimulationEmbedBlock(
+				block.src,
+				caption,
+				options,
+			) as unknown as Block;
 		}
 		return block as unknown as Block;
 	}
@@ -621,6 +698,30 @@ export function simulationsExtension(
 		slots: {
 			topBar: () => TOPBAR_EXIT_BUTTON_HTML,
 		},
+		embeds: {
+			".ts": handleSimulationEmbed,
+			".js": handleSimulationEmbed,
+			".tsx": handleSimulationEmbed,
+			".jsx": handleSimulationEmbed,
+		},
+		lessonBadges(lesson): ExtensionLessonBadge[] {
+			const count = countSimulationBlocks(
+				lesson.blocks as unknown as AnyBlock[],
+			);
+			if (count <= 0) return [];
+			return [
+				{
+					id: "simulations",
+					count,
+					label: `${count} Sim${count > 1 ? "s" : ""}`,
+					pluralLabel: "Sims",
+					summaryLabel: "Simulation",
+					title: `${count} interactive simulation${count > 1 ? "s" : ""}`,
+					minutes: count * 2,
+					icon: SIMULATION_BADGE_ICON,
+				},
+			];
+		},
 		markdown({ options, trustHtml, renderInlineMarkdown }) {
 			let inlineIdx = 1000;
 			return {
@@ -666,10 +767,7 @@ export function simulationsExtension(
 			};
 		},
 		transformLesson(lesson, { options }) {
-			const resolvedOptions: BuildOptions =
-				options.contentBase || !lesson.meta?.contentBase
-					? options
-					: { ...options, contentBase: lesson.meta.contentBase };
+			const resolvedOptions = resolveLessonOptions(options, lesson);
 			return {
 				...lesson,
 				blocks: lesson.blocks.map((block) =>

@@ -5,17 +5,23 @@ import { blockChrome } from "../markdown/index.js";
 import { resolveAssetSrc } from "../utils.js";
 import { escAttr, escHtml } from "./utils.js";
 
-function isScriptEmbedPath(src: string): boolean {
-	if (/^(https?:|data:|\/\/)/i.test(src.trim())) return false;
-	const clean = src.split(/[?#]/, 1)[0];
-	const ext = path.extname(clean).toLowerCase();
-	return ext === ".ts" || ext === ".js" || ext === ".tsx" || ext === ".jsx";
-}
+const NON_IMAGE_EMBED_EXTS = new Set([
+	".ts",
+	".js",
+	".tsx",
+	".jsx",
+	".json",
+	".quiz.md",
+]);
 
-function isQuizEmbedPath(src: string): boolean {
-	if (/^(https?:|data:|\/\/)/i.test(src.trim())) return false;
-	const clean = src.split(/[?#]/, 1)[0].toLowerCase();
-	return clean.endsWith(".quiz.md") || path.extname(clean) === ".json";
+function getNonImageEmbedExt(src: string): string | null {
+	const trimmed = src.trim();
+	if (/^(?:https?:|data:|\/\/)/i.test(trimmed)) return null;
+	const clean = trimmed.split(/[?#]/, 1)[0].toLowerCase();
+	if (clean.endsWith(".quiz.md")) return ".quiz.md";
+	const ext = path.extname(clean);
+	if (ext && NON_IMAGE_EMBED_EXTS.has(ext)) return ext;
+	return null;
 }
 
 export function renderImage(
@@ -23,20 +29,12 @@ export function renderImage(
 	_idx: number,
 	options: BuildOptions,
 ): { html: string } {
-	if (isScriptEmbedPath(block.src)) {
-		const message = `Simulation script "${block.src}" requires the "@mr-md/simulations" extension in mrmd.config.json.`;
-		if (options.strict !== false) {
-			throw new Error(message);
-		}
-		logger.warn(message);
-		return {
-			html: `<div class="bk-callout bk-callout--warning"><div class="bk-callout-content"><div class="bk-callout-label">Missing Extension</div><div class="bk-callout-body"><p>${escHtml(message)}</p></div></div></div>`,
-		};
-	}
-	if (isQuizEmbedPath(block.src)) {
-		const message = options.extensionRegistry?.hasBlock("quiz")
-			? `Quiz file "${block.src}" was not transformed by the loaded quiz extension (handle .quiz.md embeds via transformLesson, or use a <quiz src="..." /> block).`
-			: `Quiz file "${block.src}" requires a quiz extension (such as "@mr-md/quiz") in mrmd.config.json.`;
+	const nonImageExt = getNonImageEmbedExt(block.src);
+	if (nonImageExt) {
+		const hasHandler = options.extensionRegistry?.hasEmbedHandler(block.src);
+		const message = hasHandler
+			? `File embed "${block.src}" was not resolved by an extension handling "${nonImageExt}" embeds.`
+			: `File embed "${block.src}" requires an extension handling "${nonImageExt}" embeds in mrmd.config.json.`;
 		if (options.strict !== false) {
 			throw new Error(message);
 		}

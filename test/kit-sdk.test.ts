@@ -27,7 +27,7 @@ import {
 	defineExtension,
 	escapeScriptJson,
 } from "../src/kit/index.js";
-import { setupExtension } from "../src/kit/client.js";
+import { setupExtension, useMrmd } from "../src/kit/client.js";
 import { renderLesson } from "../src/kit/testing.js";
 
 describe("mr-md/kit SDK & Platform", () => {
@@ -536,6 +536,12 @@ Intro line.
 			const nmDir = path.join(tmp, "badge", "node_modules");
 			mkdirSync(nmDir, { recursive: true });
 			symlinkSync(process.cwd(), path.join(nmDir, "mr-md"), "dir");
+			const buildRes = Bun.spawnSync(["bun", "run", "build"], {
+				cwd: path.join(tmp, "badge"),
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			expect(buildRes.exitCode).toBe(0);
 			await buildProjectAsync(path.join(tmp, "badge", "playground"));
 			const html = readFileSync(
 				path.join(tmp, "badge", "playground", "out", "01-demo.html"),
@@ -876,6 +882,239 @@ tags: [a, b, c, 'evil" onmouseover="alert(1)']
 		} finally {
 			(globalThis as Record<string, unknown>).window = prevWindow;
 			(globalThis as Record<string, unknown>).document = prevDocument;
+		}
+	});
+
+	test("derives permissions and executes Phase 4 hooks: embeds, lessonBadges, themes, commands, and spaLayout", async () => {
+		const ext = defineExtension({
+			name: "phase4-full",
+			setup() {},
+			embeds: {
+				".md": (embed) => ({
+					type: "extension",
+					name: "generic-md",
+					props: { src: embed.src },
+					body: "",
+				}),
+				".quiz.md": (embed, ctx) => {
+					ctx.warn(`Matched quiz embed ${embed.src}`);
+					return {
+						type: "extension",
+						name: "quiz-embed",
+						props: {
+							src: embed.src,
+							prefix: String(ctx.settings.prefix ?? ""),
+						},
+						body: embed.alt ?? "",
+					};
+				},
+				".skip.md": () => null,
+			},
+			lessonBadges: (lesson, ctx) => [
+				{
+					id: "quizzes",
+					label: "1 quiz",
+					pluralLabel: "quizzes",
+					count: 2,
+					minutes: 5,
+					title: `${lesson.meta.title} (${String(ctx.settings.prefix ?? "")})`,
+					summaryLabel: "2 quizzes",
+					icon: '<svg viewBox="0 0 16 16" onclick="alert(1)"><script>pwn()</script><circle cx="8" cy="8" r="6"/></svg>',
+				},
+				{
+					id: "bad-icon",
+					label: "Clean label",
+					icon: '<img src=x onerror="alert(1)">',
+				},
+			],
+			themes: {
+				"nord-slate": {
+					label: "Nord Slate",
+					tokens: {
+						"--accent": "#5e81ac",
+						"--surface": "rgb(236, 239, 244)",
+					},
+					darkTokens: {
+						"--accent": "#88c0d0",
+					},
+					css: '.custom-nord { color: var(--accent); } /* </style><script>alert(1)</script> */',
+				},
+			},
+			commands: [
+				{
+					name: "lint-course",
+					description: "Validate course files",
+					usage: "mr-md lint-course [--fix]",
+					run: (args, ctx) => (args.includes("--fix") && ctx.projectRoot ? 0 : 1),
+				},
+			],
+			layout: ({ defaultRender }) => defaultRender(),
+			spaLayout: true,
+		});
+
+		const derived = deriveExtensionPermissions(ext);
+		expect(derived).toEqual(
+			expect.arrayContaining(["setup", "parse", "ast", "assets", "build", "layout"]),
+		);
+
+		const reg = new ExtensionRegistry();
+		reg.register(ext, undefined, {
+			settings: { prefix: "P4" },
+			projectRoot: "/tmp/course",
+		});
+
+		// 1. embeds: longest-suffix-first (.quiz.md beats .md), case-insensitive & ignores query/hash
+		expect(reg.hasEmbedHandler("./intro.QUIZ.MD?v=2#top")).toBe(true);
+		expect(reg.hasEmbedHandler("./image.png")).toBe(false);
+		const quizMatch = await reg.matchEmbed(
+			{ src: "./check.QUIZ.MD?draft=1", alt: "Check" },
+			{},
+		);
+		expect(quizMatch).toMatchObject({
+			type: "extension",
+			name: "quiz-embed",
+			props: { src: "./check.QUIZ.MD?draft=1", prefix: "P4" },
+			body: "Check",
+		});
+		expect(reg.getDiagnostics().some((d) => d.message.includes("Matched quiz embed"))).toBe(true);
+
+		// Returning null from .skip.md falls through to .md handler
+		const fallbackMatch = await reg.matchEmbed({ src: "./notes.skip.md" }, {});
+		expect(fallbackMatch).toMatchObject({
+			type: "extension",
+			name: "generic-md",
+		});
+
+		// 2. lessonBadges: sanitizes SVG icon and drops malicious non-SVG markup
+		const badges = reg.collectLessonBadges(
+			{ meta: { title: "Kinematics", slug: "01-kinematics" }, blocks: [] },
+			{},
+		);
+		expect(badges).toHaveLength(2);
+		expect(badges[0]).toMatchObject({
+			extensionName: "phase4-full",
+			id: "quizzes",
+			label: "1 quiz",
+			pluralLabel: "quizzes",
+			count: 2,
+			minutes: 5,
+			title: "Kinematics (P4)",
+			summaryLabel: "2 quizzes",
+		});
+		expect(badges[0].icon).toContain('<circle cx="8" cy="8" r="6"></circle>');
+		expect(badges[0].icon).not.toContain("<script>");
+		expect(badges[0].icon).not.toContain("onclick");
+		expect(badges[1].icon).toBeUndefined();
+
+		// 3. themes: returns validated themes and renders safe light + dark CSS without </style> injection
+		const themes = reg.getThemes();
+		expect(themes).toHaveLength(1);
+		expect(themes[0].id).toBe("nord-slate");
+		expect(themes[0].label).toBe("Nord Slate");
+		const themeCss = reg.renderThemeCss();
+		expect(themeCss).toContain('html[data-palette="nord-slate"]');
+		expect(themeCss).toContain("--accent: #5e81ac;");
+		expect(themeCss).toContain('html[data-palette="nord-slate"][data-theme="dark"]');
+		expect(themeCss).toContain("--accent: #88c0d0;");
+		expect(themeCss).toContain("<\\/style>");
+		expect(themeCss).not.toContain("</style>");
+
+		// Rejects invalid theme IDs, invalid CSS var keys, and unsafe CSS token values
+		expect(() =>
+			reg.register(
+				defineExtension({
+					name: "bad-theme-id",
+					themes: { Invalid_ID: { tokens: { "--a": "red" } } },
+				}),
+			),
+		).toThrow(/invalid theme ID/);
+		expect(() =>
+			reg.register(
+				defineExtension({
+					name: "bad-var-key",
+					themes: { clean: { tokens: { color: "red" } } },
+				}),
+			),
+		).toThrow(/invalid CSS variable key/);
+		expect(() =>
+			reg.register(
+				defineExtension({
+					name: "bad-var-val",
+					themes: {
+						clean: { tokens: { "--a": "red; } body { display: none" } },
+					},
+				}),
+			),
+		).toThrow(/unsafe CSS value/);
+
+		// 4. commands: lists and finds commands, runs them with context
+		const cmds = reg.getCommands();
+		expect(cmds).toHaveLength(1);
+		const found = reg.findCommand("lint-course");
+		expect(found?.usage).toBe("mr-md lint-course [--fix]");
+		expect(
+			await found?.run(["--fix"], {
+				projectRoot: "/tmp/course",
+				settings: {},
+				config: {},
+			}),
+		).toBe(0);
+		expect(reg.findCommand("missing-cmd")).toBeUndefined();
+
+		// 5. spaLayout: spaLayout: true keeps hasNonSpaCustomLayout() false; default layout flips it true
+		expect(reg.hasNonSpaCustomLayout()).toBe(false);
+		reg.register(
+			defineExtension({
+				name: "doc-layout-ext",
+				chapterLayout: ({ defaultRender }) => defaultRender(),
+			}),
+		);
+		expect(reg.hasNonSpaCustomLayout()).toBe(true);
+	});
+
+	test("fallback useMrmd().history provides working in-memory transient view management", () => {
+		const prevWindow = (globalThis as Record<string, unknown>).window;
+		delete (globalThis as Record<string, unknown>).window;
+		try {
+			const sdk = useMrmd();
+			const events: string[] = [];
+
+			sdk.history.openTransient({
+				kind: "sheet-a",
+				id: "a1",
+				onDismiss: (reason) => events.push(`dismiss-a:${reason ?? ""}`),
+			});
+			// Opening the same kind again is idempotent and does not dismiss
+			sdk.history.openTransient({
+				kind: "sheet-a",
+				id: "a1",
+				onDismiss: () => events.push("should-not-run"),
+			});
+			expect(events).toEqual([]);
+
+			// Opening another kind dismisses the previous transient view
+			sdk.history.openTransient({
+				kind: "sheet-b",
+				close: (reason) => events.push(`close-b:${reason}`),
+				onDismiss: (reason) => events.push(`dismiss-b:${reason ?? ""}`),
+			});
+			expect(events).toEqual(["dismiss-a:navigation"]);
+
+			// dismissTransient clears active without re-invoking onDismiss
+			sdk.history.dismissTransient("sheet-b");
+			expect(events).toEqual(["dismiss-a:navigation"]);
+
+			// Now sheet-b can be opened again and forgotten
+			sdk.history.openTransient({
+				kind: "sheet-b",
+				onDismiss: () => events.push("dismiss-b-2"),
+			});
+			sdk.history.forgetTransient("sheet-b");
+			sdk.history.openTransient({ kind: "sheet-c" });
+			expect(events).toEqual(["dismiss-a:navigation"]);
+			sdk.history.dismissTransient("sheet-c");
+		} finally {
+			(globalThis as Record<string, unknown>).window = prevWindow;
 		}
 	});
 });

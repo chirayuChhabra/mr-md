@@ -845,3 +845,406 @@
 	color: #f472b6 !important;
 }
 
+/* ─── UI Themes (Neo & Playful) ─────────────────────────────────────────────── */
+
+html[data-ui="neo"] .bk-code-runner {
+	border-width: 1.5px;
+	border-style: solid;
+	border-color: var(--line-strong, var(--line));
+}
+
+html[data-ui="neo"] .bk-code-runner,
+html[data-ui="neo"] .bk-code-runner:hover {
+	box-shadow: none;
+}
+
+html[data-ui="playful"] .bk-code-runner {
+	border-radius: 24px;
+	border-width: 3px;
+	border-style: solid;
+	border-color: var(--line);
+	box-shadow: 0 6px 0 0 var(--line), 0 16px 30px rgba(0, 0, 0, 0.06);
+	transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+	overflow: hidden;
+	background: var(--paper);
+}
+
+html[data-ui="playful"][data-theme="dark"] .bk-code-runner {
+	box-shadow: 0 6px 0 0 var(--line), 0 16px 30px rgba(0, 0, 0, 0.3);
+}
+
+/* ─── Responsive & Touch Ergonomics ─────────────────────────────────────────── */
+
+@media (pointer: coarse) {
+	.bk-run-btn,
+	.bk-reset-btn {
+		min-height: 40px;
+	}
+	/* Prevent iOS Safari auto-zoom on editor focus (requires >= 16px font-size) */
+	.bk-code-runner .bk-runner-editor,
+	.bk-code-runner .cm-editor,
+	.bk-code-runner .cm-content,
+	.bk-code-runner .cm-line,
+	.bk-code-runner .cm-gutters,
+	.bk-code-runner .cm-gutterElement,
+	.bk-code-runner .bk-runner-lines {
+		font-size: 16px !important;
+		line-height: 1.5 !important;
+	}
+}
+
+@media (max-width: 1024px), ((max-height: 500px) and (pointer: coarse)) {
+	.cm-scroller {
+		overscroll-behavior: contain;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.bk-code-runner {
+		transition: none !important;
+	}
+}
+
+@media (max-width: 767px), ((max-height: 500px) and (pointer: coarse)) {
+	.cm-scroller {
+		overscroll-behavior: contain;
+	}
+
+	.bk-code-runner {
+		margin: 20px 0;
+		margin-left: 0;
+		margin-right: 0;
+		width: 100%;
+		max-width: 100%;
+		border-radius: 8px;
+		box-sizing: border-box;
+		overflow: hidden;
+	}
+
+	.bk-runner-header {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		padding: 12px;
+		min-height: 44px;
+		flex-wrap: wrap;
+		gap: 8px;
+		box-sizing: border-box;
+	}
+
+	.bk-runner-header-left {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+	}
+
+	.bk-runner-title {
+		font-size: 12px;
+		max-width: 180px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.bk-runner-header-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+		margin-left: 0;
+	}
+
+	.bk-run-btn {
+		height: 44px;
+		padding: 0 12px;
+		font-size: 12.5px;
+		border-radius: 6px;
+		touch-action: manipulation;
+	}
+
+	.bk-hint-btn {
+		height: 44px;
+		padding: 0 10px;
+		font-size: 12px;
+		touch-action: manipulation;
+	}
+
+	.bk-reset-btn,
+	.bk-runner-header .bk-copy-btn {
+		width: 44px;
+		height: 44px;
+		min-width: 44px;
+		min-height: 44px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 6px;
+		touch-action: manipulation;
+	}
+
+	.bk-runner-editor-wrapper {
+		width: 100%;
+		max-width: 100%;
+		box-sizing: border-box;
+		overflow-x: auto;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	.bk-code-runner .cm-editor {
+		max-height: 320px;
+	}
+
+	.bk-code-runner .cm-scroller {
+		padding: 10px 0;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	.bk-code-runner .cm-content {
+		padding: 0 10px 0 4px;
+	}
+
+	.bk-code-runner .cm-gutters {
+		padding: 0 4px 0 0;
+		min-width: 38px;
+	}
+
+	.bk-runner-output {
+		width: 100%;
+		font-size: 12px;
+		max-height: 220px;
+		box-sizing: border-box;
+	}
+
+	.bk-runner-output-header {
+		padding: 8px 12px;
+		min-height: 36px;
+	}
+
+	.bk-clear-btn {
+		padding: 4px 10px;
+		min-height: 44px;
+		min-width: 44px;
+		font-size: 12px;
+		touch-action: manipulation;
+	}
+
+	.bk-runner-logs {
+		padding: 10px 12px;
+		max-height: 220px;
+		font-size: 13px;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	.bk-main :is(.bk-runner-editor-wrapper, .cm-scroller, .bk-runner-logs) {
+		overscroll-behavior: auto !important;
+		touch-action: pan-x pan-y;
+	}
+	/* Let editors grow into the reading flow, so a vertical swipe scrolls the lesson. */
+	.bk-main .bk-code-runner .cm-editor {
+		max-height: none !important;
+	}
+	.bk-main .bk-code-runner .cm-scroller {
+		max-height: none !important;
+		overflow: auto !important;
+	}
+	.bk-main .bk-runner-logs {
+		max-height: none;
+	}
+
+	/* ─── Phone App Shell ─── */
+	html[data-phone-app] .bk-code-runner {
+		border: 1px solid var(--line-strong);
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--accent) 2%, var(--code-bg));
+		box-shadow: none;
+		overflow: hidden;
+	}
+	html[data-phone-app] .bk-runner-header {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		min-height: 56px;
+		padding: 4px 8px 4px 12px;
+		gap: 8px;
+		border-bottom: 1px solid var(--line-strong);
+		background: color-mix(in srgb, var(--bg) 60%, transparent);
+	}
+	html[data-phone-app] .bk-runner-header-left {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0;
+		min-width: 0;
+		overflow: hidden;
+	}
+	html[data-phone-app] .bk-runner-title {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		max-width: 100%;
+		white-space: normal;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		font-size: 13px;
+		line-height: 1.4;
+	}
+	html[data-phone-app] .bk-runner-header-actions {
+		display: flex;
+		width: auto;
+		min-width: 0;
+		flex-wrap: nowrap;
+		gap: 0;
+	}
+	html[data-phone-app] .bk-runner-header :is(button, .bk-copy-btn) {
+		min-width: 44px;
+		min-height: 44px;
+		height: auto;
+		border: 0;
+		background: transparent;
+		box-shadow: none;
+		border-radius: 8px;
+	}
+	html[data-phone-app] .bk-runner-header :is(.bk-run-btn, .bk-hint-btn) {
+		padding: 8px;
+		font-size: 13px;
+		color: var(--ink);
+	}
+	html[data-phone-app] .bk-runner-header .bk-run-btn {
+		order: 3;
+		margin-left: 0;
+		color: var(--accent);
+		font-weight: 600;
+	}
+	html[data-phone-app] .bk-runner-header .bk-run-icon {
+		display: none;
+	}
+	html[data-phone-app] .bk-runner-header .bk-run-btn.bk-compile-btn {
+		background: var(--blue);
+		color: var(--paper);
+	}
+	html[data-phone-app] .bk-runner-header .bk-run-btn.binary-ready {
+		color: #09090b;
+	}
+	html[data-phone-app] .bk-runner-header .bk-reset-btn {
+		margin-left: 0;
+	}
+	html[data-phone-app] .bk-runner-header .bk-hint-btn {
+		order: 0;
+	}
+	html[data-phone-app] .bk-phone-code-more {
+		order: 1;
+		color: var(--muted);
+	}
+	html[data-phone-app] .bk-phone-code-menu {
+		position: fixed;
+		inset: auto;
+		width: 176px;
+		margin: 0;
+		padding: 4px;
+		box-sizing: border-box;
+		background: var(--paper);
+		color: var(--ink);
+		border: 1px solid var(--line-strong);
+		border-radius: 12px;
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+	}
+	html[data-phone-app] .bk-runner-header .bk-phone-code-menu button {
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		gap: 12px;
+		width: 100%;
+		min-height: 44px;
+		padding: 8px 12px;
+		margin: 0;
+		color: var(--ink);
+		font: 400 14px/1.4 var(--font-sans);
+	}
+	html[data-phone-app] .bk-phone-code-menu button svg {
+		width: 16px;
+		height: 16px;
+		flex-shrink: 0;
+	}
+	html[data-phone-app] .bk-phone-code-menu::backdrop {
+		background: transparent;
+	}
+	html[data-phone-app] :is(.bk-runner-badge, .bk-runner-lang) {
+		background: transparent;
+		border: 0;
+		padding: 0;
+		color: var(--muted);
+		font: 500 12px/1.5 var(--font-mono);
+		text-transform: none;
+		letter-spacing: 0;
+	}
+	html[data-phone-app] .bk-code-runner :is(.cm-editor, .cm-scroller, .bk-runner-editor-wrapper) {
+		min-width: 0;
+		max-width: 100%;
+	}
+	html[data-phone-app] .bk-code-runner .cm-content {
+		min-width: 0 !important;
+		padding: 0 12px !important;
+	}
+	html[data-phone-app] .bk-code-runner .cm-gutters {
+		display: none;
+	}
+	html[data-phone-app] .bk-code-runner .cm-line {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		word-break: break-word;
+	}
+	html[data-phone-app] .bk-code-runner .cm-scroller {
+		padding: 12px 0;
+		overflow-x: hidden !important;
+	}
+	html[data-phone-app] .bk-runner-editor-wrapper:has(> .cm-editor) > .bk-runner-code-area {
+		display: none;
+	}
+	html[data-phone-app] .bk-runner-editor-wrapper {
+		min-height: 0;
+	}
+	html[data-phone-app] :is(.bk-runner-editor, .bk-log-entry) {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-width: 100%;
+		box-sizing: border-box;
+	}
+	html[data-phone-app] .bk-runner-output {
+		max-height: none;
+		height: auto;
+		overflow: visible;
+		background: var(--paper);
+	}
+	html[data-phone-app] .bk-runner-output-header {
+		min-height: 44px;
+		padding: 0 12px;
+		background: transparent;
+		gap: 8px;
+	}
+	html[data-phone-app] .bk-runner-output-title {
+		flex-wrap: wrap;
+		gap: 4px 8px;
+		min-width: 0;
+	}
+	html[data-phone-app] .bk-runner-logs {
+		padding: 12px;
+		max-height: none;
+		overflow: visible;
+		gap: 8px;
+	}
+	html[data-phone-app] .bk-challenge-card {
+		padding: 12px;
+		margin: 0;
+		border-radius: 8px;
+		max-width: 100%;
+		box-sizing: border-box;
+	}
+	html[data-phone-app] .bk-diff-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 12px;
+	}
+	html[data-phone-app] .bk-diff-col {
+		min-width: 0;
+	}
+}
+

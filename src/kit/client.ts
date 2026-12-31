@@ -2,9 +2,11 @@ import type {
 	ClientExtensionLifecycle,
 	MrmdBlockState,
 	MrmdClientSdk,
+	MrmdHistoryApi,
 	MrmdPageInfo,
 	MrmdPanelHandle,
 	MrmdStateStorage,
+	MrmdTransientView,
 } from "./types.js";
 
 export type {
@@ -14,6 +16,7 @@ export type {
 	MrmdClientSdk,
 	MrmdCommandOptions,
 	MrmdEventMap,
+	MrmdHistoryApi,
 	MrmdPageInfo,
 	MrmdPanelHandle,
 	MrmdPanelOptions,
@@ -22,6 +25,8 @@ export type {
 	MrmdStateStorage,
 	MrmdThemeEvent,
 	MrmdToastOptions,
+	MrmdTransientCloseReason,
+	MrmdTransientView,
 	MrmdUiApi,
 } from "./types.js";
 
@@ -74,6 +79,25 @@ function createFallbackSdk(): MrmdClientSdk {
 	const stateListeners = new Map<string, Set<(v: unknown) => void>>();
 	const services = new Map<string, unknown>();
 	const serviceWaiters = new Map<string, Set<(v: unknown) => void>>();
+	let activeTransient: MrmdTransientView | undefined;
+
+	const history: MrmdHistoryApi = {
+		openTransient(view) {
+			if (activeTransient?.kind === view.kind) return;
+			const leaving = activeTransient;
+			activeTransient = view;
+			leaving?.close?.("navigation");
+			leaving?.onDismiss?.("navigation");
+		},
+		dismissTransient(kind) {
+			if (activeTransient?.kind !== kind) return;
+			activeTransient = undefined;
+		},
+		forgetTransient(kind) {
+			if (activeTransient?.kind !== kind) return;
+			activeTransient = undefined;
+		},
+	};
 
 	const notifyState = (key: string, value: unknown) => {
 		const set = stateListeners.get(key);
@@ -215,6 +239,7 @@ function createFallbackSdk(): MrmdClientSdk {
 				};
 			},
 		},
+		history,
 	};
 }
 

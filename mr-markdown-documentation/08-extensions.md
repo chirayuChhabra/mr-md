@@ -37,16 +37,11 @@ export default defineExtension({
 });
 ```
 
-Register it in `mrmd.config.json` and approve any privileged permissions:
+Register it in `mrmd.config.json`. Under the default `trusted` security mode, declared hooks run automatically; add `extensionSecurity.allow` when using `restricted` or `strict` mode (or to grant `rawHtml`):
 
 ```json
 {
-  "extensions": ["./extensions/my-ext/index.ts"],
-  "extensionSecurity": {
-    "allow": {
-      "my-ext": ["scripts"]
-    }
-  }
+  "extensions": ["./extensions/my-ext/index.ts"]
 }
 ```
 
@@ -66,15 +61,15 @@ Extensions run in-process. Capabilities are gated by `extensionSecurity` in `mrm
 
 | Mode | Behavior |
 | --- | --- |
-| `restricted` (default) | Extensions declare standard permissions (`parse`, `blocks`, `ast`, `slots`, `assets`). Privileged permissions require explicit approval in `extensionSecurity.allow[name]`. |
+| `trusted` (default) | Declared hooks run automatically. HTML stays sanitized unless `"rawHtml"` is declared in `permissions` or listed in `extensionSecurity.allow[name]`. Setting `allowRawHtml: false` disables `rawHtml`, `html`, and `layout`. |
+| `restricted` | Standard permissions (`setup`, `parse`, `blocks`, `ast`, `slots`, `assets`) run automatically. Privileged permissions require explicit approval in `extensionSecurity.allow[name]`. |
 | `strict` | Deny by default. Every permission must be listed in `extensionSecurity.allow[name]`. |
-| `trusted` | Grants all permissions and disables HTML sanitization unless `allowRawHtml: false` is set. |
 
 Privileged permissions are `scripts`, `server`, `build`, `html`, `layout`, and `rawHtml`. Without `rawHtml`, HTML from `blocks.render`, `block.head`, and `slots` is sanitized with DOMPurify.
 
 ## Right-Side Extension Bar (`activityBar`)
 
-Opt into the native 44px right-side bar by declaring `activityBar` on your extension (requires `slots` permission). Built-in `@mr-md/*` extensions and extensions without `activityBar` do not appear, and the bar stays hidden when empty.
+Opt into the native 44px right-side bar by declaring `activityBar` on your extension (requires `slots` permission). Built-in `@mr-md/stdlib` and extensions without `activityBar` do not appear, and the bar stays hidden when empty.
 
 ```ts
 export default defineExtension({

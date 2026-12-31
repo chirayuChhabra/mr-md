@@ -11,7 +11,8 @@ import { renderMedia } from "../src/renderer/blocks/media.js";
 import { renderHeading } from "../src/renderer/blocks/heading.js";
 import { renderSection } from "../src/renderer/blocks/section.js";
 import { renderImage } from "../src/renderer/blocks/image.js";
-import type { BuildOptions, SimulationBlock, WorldBlock, AnimationBlock, MediaBlock, HeadingBlock, SectionBlock, ImageBlock } from "../src/types.js";
+import type { SimulationBlock, WorldBlock, AnimationBlock } from "../packages/simulations/src/types.js";
+import type { BuildOptions, MediaBlock, HeadingBlock, SectionBlock, ImageBlock } from "../src/types.js";
 
 describe("Block Renderers", () => {
 	let testDir: string;

@@ -1,10 +1,62 @@
 import { presentationOptions } from "../config.js";
+import type { ExtensionRegistry } from "../extensions/registry.js";
 import type { Diagnostic } from "../extensions/types.js";
-import type { BuildOptions, Chapter, Lesson } from "../types.js";
+import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
 import { renderBlock, renderBlockAsync } from "./blocks/index.js";
 import { renderChapter as renderChapterHtml } from "./chapter.js";
 import { renderPage } from "./templates/page.js";
 import type { NavItem } from "./utils.js";
+
+const resolvedEmbedBlocks = new WeakMap<ExtensionRegistry, WeakSet<Block>>();
+
+export async function resolveLessonEmbeds(
+	lesson: Lesson,
+	options: BuildOptions = {},
+): Promise<Lesson> {
+	const registry = options.extensionRegistry;
+	if (!registry || !lesson.blocks.length) return lesson;
+
+	let seen = resolvedEmbedBlocks.get(registry);
+	if (!seen) {
+		seen = new WeakSet<Block>();
+		resolvedEmbedBlocks.set(registry, seen);
+	}
+
+	let changed = false;
+	const nextBlocks: Block[] = [];
+	const defaultLocation = lesson.sourceFile
+		? { file: lesson.sourceFile }
+		: undefined;
+
+	for (const block of lesson.blocks) {
+		if (
+			block.type === "image" &&
+			!seen.has(block) &&
+			registry.hasEmbedHandler(block.src)
+		) {
+			seen.add(block);
+			const matched = await registry.matchEmbed(
+				{
+					src: block.src,
+					alt: block.caption,
+					title: block.label,
+					location: defaultLocation,
+				},
+				options,
+				lesson,
+			);
+			if (matched) {
+				seen.add(matched);
+				nextBlocks.push(matched);
+				changed = true;
+				continue;
+			}
+		}
+		nextBlocks.push(block);
+	}
+
+	return changed ? { ...lesson, blocks: nextBlocks } : lesson;
+}
 
 export interface RenderedLessonResult {
 	html: string;
@@ -49,15 +101,21 @@ export async function renderLessonDetailed(
 		{ ...opts, diagnostics },
 		lesson.presentation,
 	);
+	const resolvedLesson = await resolveLessonEmbeds(lesson, buildOptions);
 	const navItems: NavItem[] = [];
 	const headParts: string[] = [];
 	const seenHeads = new Set<string>();
 	const textParts: string[] = [];
 	const body: string[] = [];
 
-	for (let index = 0; index < lesson.blocks.length; index++) {
-		const block = lesson.blocks[index];
-		const result = await renderBlockAsync(block, index, buildOptions, lesson);
+	for (let index = 0; index < resolvedLesson.blocks.length; index++) {
+		const block = resolvedLesson.blocks[index];
+		const result = await renderBlockAsync(
+			block,
+			index,
+			buildOptions,
+			resolvedLesson,
+		);
 		if (result.navItems) navItems.push(...result.navItems);
 		if (result.text) textParts.push(result.text);
 		if (result.head) {
@@ -74,7 +132,7 @@ export async function renderLessonDetailed(
 		.filter(Boolean)
 		.join("\n");
 	const html = renderPage(
-		lesson,
+		resolvedLesson,
 		navItems,
 		body.join("\n"),
 		combinedHead ? { ...buildOptions, head: combinedHead } : buildOptions,

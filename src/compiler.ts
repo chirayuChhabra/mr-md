@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import matter from "@11ty/gray-matter";
-import { logger } from "./cli/logger.js";
 import {
 	configuredLessons,
 	lessonConfiguration,
@@ -20,6 +19,7 @@ import {
 	buildLessonAsync,
 	parseChapterAsync,
 	parseLesson,
+	resolveLessonEmbeds,
 } from "./parser/mdx.js";
 import {
 	preloadChapterLanguages,
@@ -78,8 +78,8 @@ export function compileProject(
 	const root = path.resolve(directory);
 	const config = loadMrmdConfig(root);
 	if (config.extensions?.length && !options.extensionRegistry) {
-		logger.warn(
-			`compileProject/buildProject is synchronous and skips configured extensions (${config.extensions.length}). Use compileProjectAsync/buildProjectAsync instead.`,
+		throw new Error(
+			`compileProject/buildProject is synchronous and cannot load configured extensions (${config.extensions.length}). Use compileProjectAsync or buildProjectAsync instead.`,
 		);
 	}
 	const files = discoverLessons(root, config);
@@ -212,6 +212,7 @@ export async function compileProjectAsync(
 		Object.assign(lesson, lessonConfiguration(config, file));
 		lesson.meta.parentSlug = "index";
 		lesson.meta.parentTitle = title;
+		lesson = await resolveLessonEmbeds(lesson, parseOpts);
 		lesson = await registry.transformLesson(lesson, parseOpts);
 		rawLessons.push(lesson);
 	}
@@ -238,16 +239,6 @@ export async function compileProjectAsync(
 		sourceFiles: files,
 		registry,
 	};
-}
-
-function hasCustomExtensionLayout(registry: ExtensionRegistry): boolean {
-	return registry
-		.getLoaded()
-		.some(
-			(loaded) =>
-				typeof loaded.extension.layout === "function" ||
-				typeof loaded.extension.chapterLayout === "function",
-		);
 }
 
 function hasExtensionHtmlTransform(registry: ExtensionRegistry): boolean {
@@ -343,11 +334,11 @@ export async function buildProjectAsync(
 	const extensionAssets = await emitExtensionAssets(doc.registry, outDir, {
 		standalone,
 	});
-	const hasCustomLayout = hasCustomExtensionLayout(doc.registry);
+	const hasNonSpaLayout = doc.registry.hasNonSpaCustomLayout();
 	const buildOpts: BuildOptions = {
 		outDir,
 		contentBase: root,
-		...(hasCustomLayout ? { engineNavigation: "document" as const } : {}),
+		...(hasNonSpaLayout ? { engineNavigation: "document" as const } : {}),
 		...options,
 		standalone,
 		extensionRegistry: doc.registry,
@@ -407,12 +398,12 @@ export async function buildFileAsync(
 	const extensionAssets = await emitExtensionAssets(registry, outDir, {
 		standalone,
 	});
-	const hasCustomLayout = hasCustomExtensionLayout(registry);
+	const hasNonSpaLayout = registry.hasNonSpaCustomLayout();
 	const baseOpts: BuildOptions = {
 		outDir,
 		contentBase,
 		presentation,
-		...(hasCustomLayout ? { engineNavigation: "document" as const } : {}),
+		...(hasNonSpaLayout ? { engineNavigation: "document" as const } : {}),
 		...options,
 		standalone,
 		extensionRegistry: registry,
@@ -448,6 +439,7 @@ export async function buildFileAsync(
 		undefined,
 		path.basename(resolvedFile),
 	);
+	lesson = await resolveLessonEmbeds(lesson, baseOpts);
 	lesson = await registry.transformLesson(lesson, baseOpts);
 	await preloadChapterLanguages([lesson]);
 	const outPath = await buildLessonAsync(lesson, baseOpts);

@@ -12,7 +12,7 @@ import {
 	extractYouTubeId,
 	extractYouTubeStart,
 } from "../src/builder/utils.js";
-import type { BuildOptions, LessonFrontmatter } from "../src/types.js";
+import type { BuildOptions } from "../src/types.js";
 
 describe("Builder Utilities", () => {
 	let testDir: string;
@@ -76,20 +76,9 @@ describe("Builder Utilities", () => {
 				title: "My Lesson",
 				slug: "my-lesson",
 			};
-			const blocks: any[] = [{ type: "simulation", src: "foo.html", height: 100 }];
+			const blocks: any[] = [{ type: "extension", name: "embed", props: {}, body: "", height: 100 }];
 			expect(() => validateLesson(validFm, blocks, { strict: true })).toThrow(
 				"should be at least 240px tall",
-			);
-		});
-
-		test("should throw if observe simulation lacks caption", () => {
-			const validFm: any = {
-				title: "My Lesson",
-				slug: "my-lesson",
-			};
-			const blocks: any[] = [{ type: "simulation", src: "foo.html", height: 400, controls: "observe" }];
-			expect(() => validateLesson(validFm, blocks, { strict: true })).toThrow(
-				"needs a caption",
 			);
 		});
 	});
@@ -204,8 +193,8 @@ describe("Builder Utilities", () => {
 		});
 	});
 
-	describe("LessonBlocks.world", () => {
-		test("should append a WorldBlock", async () => {
+	describe("LessonBlocks", () => {
+		test("extension() appends an ExtensionBlock with optional props, body, and src", async () => {
 			const { LessonBlocks } = await import("../src/builder/LessonBlocks.js");
 			class ConcreteLesson extends LessonBlocks {
 				public get contentBase() {
@@ -216,20 +205,24 @@ describe("Builder Utilities", () => {
 				}
 			}
 			const lesson = new ConcreteLesson();
-			lesson.world("deep-space.world.ts", { label: "Deep Space" });
+			lesson
+				.extension("flashcard")
+				.extension("quiz", { label: "Check" }, "Q: 2+2?\n- [x] 4", "./quiz.md");
 			const blocks = lesson.getBlocks();
-			expect(blocks.length).toBe(1);
-			expect(blocks[0].type).toBe("world");
-			expect((blocks[0] as any).label).toBe("Deep Space");
-			expect((blocks[0] as any).src).toBe("deep-space.world.ts");
+			expect(blocks).toEqual([
+				{ type: "extension", name: "flashcard", props: {}, body: "" },
+				{
+					type: "extension",
+					name: "quiz",
+					props: { label: "Check" },
+					body: "Q: 2+2?\n- [x] 4",
+					src: "./quiz.md",
+				},
+			]);
 		});
 
-		test("simulation() delegates to WorldBlock if config type is world", async () => {
+		test("add() rejects .js/.ts script paths with a generic extension guidance error", async () => {
 			const { LessonBlocks } = await import("../src/builder/LessonBlocks.js");
-			const { simulationsExtension } = await import("../packages/simulations/src/index.js");
-			const simConfigPath = path.join(testDir, "star-field.config.json");
-			fs.writeFileSync(simConfigPath, JSON.stringify({ type: "world", portal: "wormhole" }));
-
 			class ConcreteLesson extends LessonBlocks {
 				public get contentBase() {
 					return testDir;
@@ -239,14 +232,19 @@ describe("Builder Utilities", () => {
 				}
 			}
 			const lesson = new ConcreteLesson();
-			lesson.simulation("star-field.js", { label: "Star Field" });
-			const transformed = simulationsExtension().transformLesson(
-				{ blocks: lesson.getBlocks() as any },
-				{ options: { contentBase: testDir } },
-			);
-			expect(transformed.blocks.length).toBe(1);
-			expect(transformed.blocks[0].type).toBe("world");
-			expect((transformed.blocks[0] as any).portal).toBe("wormhole");
+			expect(() => lesson.add("widget.js")).toThrow(/\.extension\(\.\.\.\)/);
+			expect(() => lesson.add("widget.ts")).toThrow(/\.extension\(\.\.\.\)/);
+			expect(() => lesson.add("widget.js")).not.toThrow(/@mr-md\/simulations/);
+		});
+
+		test("removed simulation-specific builder methods are absent", async () => {
+			const mod = await import("../src/builder/LessonBlocks.js");
+			expect("DEFAULT_SIMULATION_HEIGHT" in mod).toBe(false);
+			expect("DEFAULT_ANIMATION_HEIGHT" in mod).toBe(false);
+			const proto = mod.LessonBlocks.prototype as unknown as Record<string, unknown>;
+			for (const removed of ["simulation", "lab", "world", "animation", "steps"]) {
+				expect(proto[removed]).toBeUndefined();
+			}
 		});
 	});
 });

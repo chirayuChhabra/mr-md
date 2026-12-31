@@ -64,7 +64,7 @@ export function renderSimulation(
                 <span class="bk-embed-overlay-text">Click to expand</span>
               </button>
               <template class="bk-sim-frame-template">
-                <iframe title="${escAttr(label)}" srcdoc="${iframeDoc(simSrc, propsJson, false, block.dependencies)}"
+                <iframe title="${escAttr(label)}" data-mrmd-theme-frame="true" srcdoc="${iframeDoc(simSrc, propsJson, false, block.dependencies)}"
                   sandbox="allow-scripts"
                   style="width:100%;height:100%;border:none;display:block;">
                 </iframe>
@@ -92,7 +92,7 @@ export function renderSimulation(
 	return {
 		html: html.replace(
 			"<figure ",
-			`<figure data-bk-sim-open="${escAttr(openMode)}"${heightStyle} `,
+			`<figure data-mrmd-managed-expand="true" data-bk-sim-open="${escAttr(openMode)}"${heightStyle} `,
 		),
 		navItems: [{ id, label, kind: "simulation" }],
 	};

@@ -1143,8 +1143,7 @@ hr.bk-divider,
 	z-index: 10;
 }
 
-.bk-code-header .bk-copy-btn,
-.bk-runner-header .bk-copy-btn {
+.bk-code-header .bk-copy-btn {
 	position: static;
 	background: transparent;
 }

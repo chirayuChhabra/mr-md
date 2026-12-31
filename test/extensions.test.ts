@@ -68,6 +68,7 @@ import path from "node:path";
 export default {
   name: "mr-md-ext-demo",
   apiVersion: 1,
+  permissions: ["rawHtml"],
   styles: ["./demo.css"],
   clientEntry: "./client.js",
   blocks: {
@@ -981,6 +982,7 @@ fn main() {}
 			`export default (settings = {}) => ({
   name: "factory-ext",
   apiVersion: 1,
+  permissions: ["rawHtml"],
   setup({ settings: s }) {
     if (s.fail) throw new Error("setup boom");
   },
@@ -1387,7 +1389,7 @@ real end
 		mkdirSync(path.join(expExtDir, "src"), { recursive: true });
 		writeFileSync(
 			path.join(expExtDir, "src/entry.mjs"),
-			`export default async (opts = {}) => ({ name: "exp-ext", apiVersion: 1, slots: { head: () => '<meta name="exp" content="' + (opts.v || "cfg") + '">' } });\n`,
+			`export default async (opts = {}) => ({ name: "exp-ext", apiVersion: 1, permissions: ["rawHtml"], slots: { head: () => '<meta name="exp" content="' + (opts.v || "cfg") + '">' } });\n`,
 		);
 		const expReg = await loadExtensionRegistry({
 			projectRoot: loaderDir,
@@ -1853,14 +1855,14 @@ world
 		);
 		expect(new Set(dupStyles.map((a) => a.href)).size).toBe(dupStyles.length);
 
-		// 2. @mr-md/ prefix reserved and built-in override keeps hasSyntaxBlock false
+		// 2. @mr-md/stdlib is reserved and built-in override keeps hasSyntaxBlock false
 		const spoofReg = new ExtensionRegistry({ mode: "trusted" });
+		expect(() =>
+			spoofReg.register(defineExtension({ name: "@mr-md/stdlib" })),
+		).toThrow(/reserved for built-in/);
 		for (const ext of defaultExtensions) {
 			spoofReg.register(ext, undefined, { builtin: true });
 		}
-		expect(() =>
-			spoofReg.register(defineExtension({ name: "@mr-md/spoof" })),
-		).toThrow(/reserved for built-in/);
 		spoofReg.register(
 			defineExtension({
 				name: "override-note",
@@ -2361,5 +2363,195 @@ after
 		expect(html).not.toContain("onerror=");
 		expect(html).toContain('<path d="M4 4h16v16H4z"></path>');
 		expect(html).toContain('<span class="bk-ext-bar-icon" aria-hidden="true">F</span>');
+	});
+
+	test("validates apiVersion integer range against MRMD_MIN_EXTENSION_API_VERSION..MRMD_EXTENSION_API_VERSION", async () => {
+		const {
+			ExtensionRegistry,
+			MRMD_EXTENSION_API_VERSION,
+			MRMD_MIN_EXTENSION_API_VERSION,
+		} = await import("../src/extensions/index.js");
+
+		expect(MRMD_MIN_EXTENSION_API_VERSION).toBe(1);
+		expect(MRMD_EXTENSION_API_VERSION).toBe(1);
+
+		const reg = new ExtensionRegistry();
+		reg.register(defineExtension({ name: "v-default" }));
+		reg.register({ name: "v-explicit", apiVersion: 1 });
+
+		for (const badVersion of [0, 2, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(() =>
+				reg.register({ name: `bad-${String(badVersion)}`, apiVersion: badVersion }),
+			).toThrow(/supported range is v1\.\.v1/);
+		}
+	});
+
+	test("allows hoisted ancestor node_modules bare imports, blocks escapes, and supports prebuilt .js/.mjs entries without Bun", async () => {
+		const { symlinkSync } = await import("node:fs");
+		const { emitExtensionAssets } = await import(
+			"../src/extensions/assets.js"
+		);
+		const { ExtensionRegistry } = await import(
+			"../src/extensions/registry.js"
+		);
+
+		// Monorepo layout: hoisted packages live in workspace/node_modules while extension is in workspace/packages/ext
+		const monoRoot = path.join(tempRoot, "hoisted-monorepo");
+		const hoistedPkg = path.join(monoRoot, "node_modules", "hoisted-ui");
+		const scopedPkg = path.join(monoRoot, "node_modules", "@acme", "math-kit");
+		const extDir = path.join(monoRoot, "packages", "my-ext");
+		mkdirSync(hoistedPkg, { recursive: true });
+		mkdirSync(scopedPkg, { recursive: true });
+		mkdirSync(extDir, { recursive: true });
+
+		writeFileSync(
+			path.join(hoistedPkg, "package.json"),
+			JSON.stringify({ name: "hoisted-ui", type: "module", main: "./index.js" }),
+		);
+		writeFileSync(
+			path.join(hoistedPkg, "helper.js"),
+			`export const TAG = "HOISTED_HELPER_OK";\n`,
+		);
+		writeFileSync(
+			path.join(hoistedPkg, "index.js"),
+			`import { TAG } from "./helper.js";\nexport const UI = TAG + ":INDEX";\n`,
+		);
+		writeFileSync(
+			path.join(scopedPkg, "package.json"),
+			JSON.stringify({ name: "@acme/math-kit", type: "module", main: "./index.js" }),
+		);
+		writeFileSync(
+			path.join(scopedPkg, "index.js"),
+			`export const DOUBLE = (n) => n * 2;\n`,
+		);
+		writeFileSync(
+			path.join(monoRoot, "secret.js"),
+			`export const SECRET = "DO_NOT_LEAK";\n`,
+		);
+
+		// 1. Bare imports into hoisted ancestor node_modules bundle cleanly
+		writeFileSync(
+			path.join(extDir, "hoisted-client.js"),
+			`import { UI } from "hoisted-ui";\nimport { DOUBLE } from "@acme/math-kit";\nwindow.__hoisted = UI + ":" + DOUBLE(21);\n`,
+		);
+		const okReg = new ExtensionRegistry();
+		okReg.register(
+			defineExtension({ name: "hoisted-ext", clientEntry: "./hoisted-client.js" }),
+			extDir,
+		);
+		const okAssets = await emitExtensionAssets(
+			okReg,
+			path.join(monoRoot, "out-ok"),
+			{ standalone: true },
+		);
+		const bundledJs = okAssets.find((a) => a.kind === "script")?.inlineContent ?? "";
+		expect(bundledJs).toContain("HOISTED_HELPER_OK");
+		expect(bundledJs).toContain(":INDEX");
+
+		// 2. Relative escape to hoisted node_modules or secret is still blocked
+		writeFileSync(
+			path.join(extDir, "rel-escape.js"),
+			`import { UI } from "../../node_modules/hoisted-ui/index.js";\nconsole.log(UI);\n`,
+		);
+		const relEscReg = new ExtensionRegistry();
+		relEscReg.register(
+			defineExtension({ name: "rel-esc", clientEntry: "./rel-escape.js" }),
+			extDir,
+		);
+		await expect(
+			emitExtensionAssets(relEscReg, path.join(monoRoot, "out-rel"), {
+				standalone: true,
+			}),
+		).rejects.toThrow(/escapes extension directory/);
+
+		// 3. Relative symlink escape is still blocked
+		symlinkSync(
+			path.join(monoRoot, "secret.js"),
+			path.join(extDir, "sym-secret.js"),
+		);
+		writeFileSync(
+			path.join(extDir, "sym-client.js"),
+			`import { SECRET } from "./sym-secret.js";\nconsole.log(SECRET);\n`,
+		);
+		const symEscReg = new ExtensionRegistry();
+		symEscReg.register(
+			defineExtension({ name: "sym-esc", clientEntry: "./sym-client.js" }),
+			extDir,
+		);
+		await expect(
+			emitExtensionAssets(symEscReg, path.join(monoRoot, "out-sym"), {
+				standalone: true,
+			}),
+		).rejects.toThrow(/escapes extension directory/);
+
+		// 4. Bare specifier with traversal (..) and URL scheme imports are blocked
+		writeFileSync(
+			path.join(extDir, "url-client.js"),
+			`import "https://evil.example/payload.js";\n`,
+		);
+		const urlReg = new ExtensionRegistry();
+		urlReg.register(
+			defineExtension({ name: "url-esc", clientEntry: "./url-client.js" }),
+			extDir,
+		);
+		await expect(
+			emitExtensionAssets(urlReg, path.join(monoRoot, "out-url"), {
+				standalone: true,
+			}),
+		).rejects.toThrow(/escapes extension directory/);
+
+		// 5. Node portability: prebuilt .js/.mjs works with disableBundler, while .ts/.tsx/.jsx gives clear error
+		writeFileSync(
+			path.join(extDir, "prebuilt.mjs"),
+			`window.__prebuilt = "node-portable";\n`,
+		);
+		writeFileSync(
+			path.join(extDir, "prebuilt-island.mjs"),
+			`export default function mount(el) { el.dataset.ok = "1"; }\n`,
+		);
+		const nodeReg = new ExtensionRegistry();
+		nodeReg.register(
+			defineExtension({
+				name: "node-prebuilt",
+				clientEntry: "./prebuilt.mjs",
+				blocks: {
+					card: {
+						island: { entry: "./prebuilt-island.mjs" },
+						render: () => "<div>card</div>",
+					},
+				},
+			}),
+			extDir,
+		);
+		const nodeOut = path.join(monoRoot, "out-node");
+		const nodeDiskAssets = await emitExtensionAssets(nodeReg, nodeOut, {
+			standalone: false,
+			disableBundler: true,
+		});
+		expect(nodeDiskAssets.some((a) => a.href === "assets/ext/node-prebuilt/prebuilt.js")).toBe(true);
+		expect(readFileSync(path.join(nodeOut, "assets/ext/node-prebuilt/prebuilt.js"), "utf8")).toContain("node-portable");
+		expect(nodeReg.getIslandEntryHref("node-prebuilt", "card")).toBe(
+			"assets/ext/node-prebuilt/island-card.js",
+		);
+
+		const nodeStandaloneAssets = await emitExtensionAssets(nodeReg, nodeOut, {
+			standalone: true,
+			disableBundler: true,
+		});
+		const standaloneIsland = nodeStandaloneAssets.find((a) => a.islandFor === "card");
+		expect(standaloneIsland?.inlineContent).toContain("__registerIsland");
+
+		writeFileSync(path.join(extDir, "needs-ts.ts"), `const x: number = 1; console.log(x);\n`);
+		const tsNodeReg = new ExtensionRegistry();
+		tsNodeReg.register(
+			defineExtension({ name: "needs-bun", clientEntry: "./needs-ts.ts" }),
+			extDir,
+		);
+		await expect(
+			emitExtensionAssets(tsNodeReg, nodeOut, {
+				standalone: false,
+				disableBundler: true,
+			}),
+		).rejects.toThrow(/requires Bun runtime/i);
 	});
 });

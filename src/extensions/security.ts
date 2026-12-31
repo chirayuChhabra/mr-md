@@ -13,17 +13,6 @@ const PRIVILEGED_PERMISSIONS = new Set<string>(
 	PRIVILEGED_EXTENSION_PERMISSIONS,
 );
 
-/**
- * First-party `@mr-md/*` packages shipped from this workspace that may register
- * as external extensions and use their declared permissions in `restricted` mode.
- */
-export const OFFICIAL_EXTENSION_NAMES = new Set<string>([
-	"@mr-md/code-runner",
-	"@mr-md/marimo",
-	"@mr-md/quiz",
-	"@mr-md/simulations",
-]);
-
 export const FORBIDDEN_MRMD_RUNTIME_ATTRS = [
 	"data-mrmd-island-entry",
 	"data-mrmd-island",
@@ -103,7 +92,14 @@ export function deriveExtensionPermissions(
 	extension: MrmdExtension,
 ): ExtensionPermission[] {
 	const derived = new Set<ExtensionPermission>(extension.permissions ?? []);
-	if (extension.beforeParse || extension.markdown) derived.add("parse");
+	if (extension.setup) derived.add("setup");
+	if (
+		extension.beforeParse ||
+		extension.markdown ||
+		(extension.embeds && Object.keys(extension.embeds).length > 0)
+	) {
+		derived.add("parse");
+	}
 	if (extension.blocks && Object.keys(extension.blocks).length > 0) {
 		derived.add("blocks");
 		for (const handler of Object.values(extension.blocks)) {
@@ -117,7 +113,11 @@ export function deriveExtensionPermissions(
 			}
 		}
 	}
-	if (extension.transformLesson || extension.transformChapter) {
+	if (
+		extension.transformLesson ||
+		extension.transformChapter ||
+		extension.lessonBadges
+	) {
 		derived.add("ast");
 	}
 	if (
@@ -128,9 +128,19 @@ export function deriveExtensionPermissions(
 	}
 	if (extension.layout || extension.chapterLayout) derived.add("layout");
 	if (extension.transformHtml) derived.add("html");
-	if (extension.styles && extension.styles.length > 0) derived.add("assets");
+	if (
+		(extension.styles && extension.styles.length > 0) ||
+		(extension.themes && Object.keys(extension.themes).length > 0)
+	) {
+		derived.add("assets");
+	}
 	if (extension.clientEntry) derived.add("scripts");
-	if (extension.buildEnd) derived.add("build");
+	if (
+		extension.buildEnd ||
+		(extension.commands && extension.commands.length > 0)
+	) {
+		derived.add("build");
+	}
 	if (extension.configureServer) derived.add("server");
 	return Array.from(derived);
 }
@@ -155,9 +165,7 @@ export function validateDeclaredPermissions(extension: MrmdExtension): void {
 export function resolveEffectivePermissions(
 	extension: MrmdExtension,
 	policy?: ExtensionSecurityPolicy,
-	official = false,
-): Set<ExtensionPermission> | "all" {
-	const explicitMode = policy?.mode;
+): Set<ExtensionPermission> {
 	const mode = getSecurityMode(policy);
 	const name = extension.name.trim();
 	const allowList =
@@ -166,18 +174,8 @@ export function resolveEffectivePermissions(
 			: [];
 
 	if (mode === "trusted") {
-		if (explicitMode === "trusted") {
-			if (policy?.allowRawHtml === false) {
-				const safeSet = new Set<ExtensionPermission>(EXTENSION_PERMISSIONS);
-				safeSet.delete("rawHtml");
-				safeSet.delete("html");
-				safeSet.delete("layout");
-				return safeSet;
-			}
-			return "all";
-		}
-		// Default trusted mode: hooks work out of the box; HTML stays sanitized
-		// unless the extension explicitly opts into `"rawHtml"` (or allow-listed).
+		// Trusted mode (whether explicit or omitted): hooks run automatically;
+		// HTML stays sanitized unless `"rawHtml"` is declared in permissions or allow-listed.
 		const effective = new Set<ExtensionPermission>(
 			EXTENSION_PERMISSIONS.filter((p) => p !== "rawHtml"),
 		);
@@ -194,12 +192,11 @@ export function resolveEffectivePermissions(
 
 	const effective = new Set<ExtensionPermission>();
 	if (mode === "restricted") {
-		const isOfficial = official && OFFICIAL_EXTENSION_NAMES.has(name);
 		const sourcePerms = extension.permissions
 			? extension.permissions
 			: deriveExtensionPermissions(extension);
 		for (const perm of sourcePerms) {
-			if (isOfficial || !PRIVILEGED_PERMISSIONS.has(perm)) {
+			if (!PRIVILEGED_PERMISSIONS.has(perm)) {
 				effective.add(perm);
 			}
 		}
@@ -223,11 +220,9 @@ export function hasPermission(
 	permission: ExtensionPermission,
 	policy?: ExtensionSecurityPolicy,
 	builtin = false,
-	official = false,
 ): boolean {
 	if (builtin) return true;
-	const effective = resolveEffectivePermissions(extension, policy, official);
-	if (effective === "all") return true;
+	const effective = resolveEffectivePermissions(extension, policy);
 	return effective.has(permission);
 }
 
@@ -237,9 +232,8 @@ export function assertPermission(
 	hook: string,
 	policy?: ExtensionSecurityPolicy,
 	builtin = false,
-	official = false,
 ): void {
-	if (hasPermission(extension, permission, policy, builtin, official)) return;
+	if (hasPermission(extension, permission, policy, builtin)) return;
 	const mode = getSecurityMode(policy);
 	let hint: string;
 	if (
@@ -250,7 +244,7 @@ export function assertPermission(
 			" Set extensionSecurity.allowRawHtml to true (or omit it) to allow raw HTML/layout hooks.";
 	} else if (mode === "strict") {
 		hint = ` Add "${permission}" to extensionSecurity.allow["${extension.name}"] or change extensionSecurity.mode.`;
-	} else if (permission === "rawHtml" && !policy?.mode) {
+	} else if (permission === "rawHtml" && mode === "trusted") {
 		hint = ` Declare "rawHtml" in permissions or add it to extensionSecurity.allow["${extension.name}"].`;
 	} else if (mode === "restricted" && PRIVILEGED_PERMISSIONS.has(permission)) {
 		hint = ` Add it to extensionSecurity.allow["${extension.name}"] or set extensionSecurity.mode to "trusted".`;
@@ -266,10 +260,9 @@ export function shouldSanitizeExtensionHtml(
 	extension: MrmdExtension,
 	policy?: ExtensionSecurityPolicy,
 	builtin = false,
-	official = false,
 ): boolean {
 	if (builtin) return false;
-	return !hasPermission(extension, "rawHtml", policy, false, official);
+	return !hasPermission(extension, "rawHtml", policy, false);
 }
 
 export function sanitizeExtensionHtml(html: string): string {
@@ -353,6 +346,25 @@ function escapeIconText(value: string): string {
 }
 
 /**
+ * Sanitize an optional extension icon (e.g. lesson badge icon).
+ * Returns undefined when the icon is empty or fully stripped by DOMPurify.
+ */
+export function sanitizeOptionalExtensionIcon(
+	icon: string,
+): string | undefined {
+	const trimmed = typeof icon === "string" ? icon.trim() : "";
+	if (!trimmed) return undefined;
+	if (trimmed.includes("<")) {
+		const sanitized = DOMPurify.sanitize(
+			trimmed,
+			EXT_ICON_DOM_PURIFY_CONFIG,
+		).trim();
+		return sanitized || undefined;
+	}
+	return escapeIconText(trimmed);
+}
+
+/**
  * Sanitize an extension activity-bar icon for safe insertion inside a native button.
  * Inline SVG is always sanitized with DOMPurify; plain text/emoji is HTML-escaped.
  */
@@ -360,16 +372,8 @@ export function sanitizeExtensionIcon(
 	icon: string,
 	fallbackLabel = "",
 ): string {
-	const trimmed = typeof icon === "string" ? icon.trim() : "";
-	if (trimmed.includes("<")) {
-		const sanitized = DOMPurify.sanitize(
-			trimmed,
-			EXT_ICON_DOM_PURIFY_CONFIG,
-		).trim();
-		if (sanitized) return sanitized;
-	} else if (trimmed) {
-		return escapeIconText(trimmed);
-	}
+	const sanitized = sanitizeOptionalExtensionIcon(icon);
+	if (sanitized) return sanitized;
 	const fallback = fallbackLabel.trim().charAt(0).toUpperCase();
 	return escapeIconText(fallback || "•");
 }

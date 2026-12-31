@@ -48,9 +48,9 @@ test("Markdown and builder preserve startup views for block and steps", async ()
   }
   expect(simBlocks).toHaveLength(2);
   class Lesson extends LessonBlocks {get contentBase(){return directory;} getBlocks(){return this.blocks;}}
-  const lesson=new Lesson();lesson.lab('lab.js',{});lesson.steps('steps.js',{});
+  const lesson=new Lesson();lesson.extension('simulation',{src:'lab.js'},'','lab.js');lesson.extension('steps',{src:'steps.js'},'','steps.js');
   const built=ext.transformLesson({blocks:lesson.getBlocks()} as any,{options:{contentBase:directory}});
-  for(const block of built.blocks) expect((block as any).measurements).toEqual(config.measurements);
+  for(const block of built.blocks) expect((block as any).props?.measurements).toEqual(config.measurements);
  } finally {rmSync(directory,{recursive:true,force:true});}
 });
 

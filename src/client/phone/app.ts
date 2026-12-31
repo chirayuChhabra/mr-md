@@ -162,7 +162,8 @@ export function bkInitPhoneApp(): boolean {
 				".bk-content h2, .bk-content h3, .bk-content h4",
 			),
 		).filter(
-			(heading) => heading.id && !heading.closest(".bk-quiz, .bk-object"),
+			(heading) =>
+				heading.id && !heading.closest("[data-mrmd-no-toc], .bk-object"),
 		);
 		nav.replaceChildren();
 		for (const heading of headings) {

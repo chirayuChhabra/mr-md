@@ -102,7 +102,7 @@ test("invalid sibling JSON is reported by both Markdown and builder entry points
 		const { simulationsExtension } = await import("../src/index.js");
 		const ext = simulationsExtension();
 		const builder = new Blocks();
-		builder.simulation("sample.js");
+		builder.extension("simulation", { src: "sample.js" }, "", "sample.js");
 		expect(() => ext.transformLesson({ blocks: (builder as any).blocks }, { options: { contentBase: dir } })).toThrow(
 			"sample.config.json",
 		);
@@ -130,7 +130,16 @@ test("inline builder options are validated after merging defaults", () => {
 	}
 	const inlineOpts = { props: { speed: 10 }, tunables: { speed: { type: "range", max: 5 } } };
 	const builder = new Blocks();
-	builder.simulation("inline.js", inlineOpts);
+	builder.extension(
+		"simulation",
+		{
+			src: "inline.js",
+			props: JSON.stringify(inlineOpts.props),
+			tunables: JSON.stringify(inlineOpts.tunables),
+		},
+		"",
+		"inline.js",
+	);
 	expect(() => validateSimulationConfig(inlineOpts, "inline.js")).toThrow("Default 10 exceeds maximum 5");
 });
 

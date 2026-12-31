@@ -194,7 +194,8 @@ describe("Renderer", () => {
 			expect(html).not.toContain('class="bk-code-variant-select"');
 			expect(html).toContain('class="bk-code-label">Input</span>');
 			expect(html).toContain('class="bk-code-label">Output</span>');
-			expect(html.match(/bk-code-runner/g)?.length).toBeGreaterThanOrEqual(1);
+			expect(html).toContain('class="bk-code-label">One</span>');
+			expect(html).not.toContain('class="bk-code-runner"');
 		});
 
 		test("Renders YouTube Videos", () => {

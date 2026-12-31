@@ -154,7 +154,7 @@ slug: telemetry-test
 			}
 		});
 
-		test("LessonBlocks preserves telemetry in lab() and steps()", () => {
+		test("LessonBlocks preserves telemetry in simulation and steps extension blocks", () => {
 			const tempDir = fs.mkdtempSync(
 				path.join(os.tmpdir(), "builder-telemetry-"),
 			);
@@ -168,23 +168,43 @@ slug: telemetry-test
 					}
 				}
 				const lesson = new ConcreteLesson();
-				lesson.lab("sim.js", {
-					telemetry: {
-						eccentricity: { label: "Eccentricity", precision: 2 },
+				lesson.extension(
+					"simulation",
+					{
+						src: "sim.js",
+						telemetry: JSON.stringify({
+							eccentricity: { label: "Eccentricity", precision: 2 },
+						}),
 					},
-				});
-				lesson.steps("steps.js", {
-					telemetry: {
-						deltaV: { label: "Delta-V", unit: "m/s" },
+					"",
+					"sim.js",
+				);
+				lesson.extension(
+					"steps",
+					{
+						src: "steps.js",
+						telemetry: JSON.stringify({
+							deltaV: { label: "Delta-V", unit: "m/s" },
+						}),
 					},
-				});
+					"",
+					"steps.js",
+				);
 
-				const blocks = lesson.getBlocks();
-				const simBlock = blocks[0] as SimulationBlock;
-				const stepsBlock = blocks[1] as StepsBlock;
+				const { simulationsExtension } = require("../src/index.js");
+				const transformed = simulationsExtension().transformLesson(
+					{ blocks: lesson.getBlocks() },
+					{ options: { contentBase: tempDir } },
+				);
+				const simBlock = transformed.blocks[0] as {
+					props?: { telemetry?: { eccentricity?: { precision?: number } } };
+				};
+				const stepsBlock = transformed.blocks[1] as {
+					props?: { telemetry?: { deltaV?: { unit?: string } } };
+				};
 
-				expect(simBlock.telemetry?.eccentricity.precision).toBe(2);
-				expect(stepsBlock.telemetry?.deltaV.unit).toBe("m/s");
+				expect(simBlock.props?.telemetry?.eccentricity?.precision).toBe(2);
+				expect(stepsBlock.props?.telemetry?.deltaV?.unit).toBe("m/s");
 			} finally {
 				fs.rmSync(tempDir, { recursive: true, force: true });
 			}
@@ -299,7 +319,7 @@ slug: telemetry-test
 			const { ExtensionRegistry } = require("../../../src/extensions/registry.js");
 			const { simulationsExtension } = require("../src/index.js");
 			const reg = new ExtensionRegistry();
-			reg.register(simulationsExtension(), path.resolve(import.meta.dir, ".."), { official: true });
+			reg.register(simulationsExtension(), path.resolve(import.meta.dir, ".."));
 			const extLesson = { ...lesson, blocks: lesson.blocks.map((b: any) => b.type === "simulation" ? { type: "extension", name: "simulation", src: b.src, props: { label: b.label, telemetry: b.telemetry } } : b) };
 			const html = render(extLesson as any, { strict: false, standalone: false, extensionRegistry: reg });
 			// Document topbar button beside theme icon

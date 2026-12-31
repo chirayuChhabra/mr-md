@@ -132,11 +132,11 @@ describe("Extension Security Policy", () => {
 		).rejects.toThrow(/denied permission "server"/);
 	});
 
-	test("trusted mode (explicit opt-in) preserves full privileges and raw HTML", async () => {
-		const reg = new ExtensionRegistry({ mode: "trusted" });
-		reg.register(
+	test("omitted mode and explicit trusted mode behave identically (sanitize HTML unless rawHtml is declared or allow-listed)", async () => {
+		const makeExt = (withRawHtml: boolean) =>
 			defineExtension({
-				name: "trusted-ext",
+				name: withRawHtml ? "trusted-raw-ext" : "trusted-safe-ext",
+				...(withRawHtml ? { permissions: ["rawHtml"] as const } : {}),
 				blocks: {
 					"raw-box": {
 						render: () => ({
@@ -147,17 +147,87 @@ describe("Extension Security Policy", () => {
 				slots: {
 					lessonFooter: () => '<script>/* footer */</script><span>hi</span>',
 				},
-			}),
-		);
-		const block = reg.renderBlock(
-			{ type: "extension", name: "raw-box", props: {}, body: "" },
-			0,
-			{ extensionRegistry: reg },
-		);
-		expect(block?.html).toContain("<script>window.x=1</script>");
-		expect(reg.renderSlot("lessonFooter", { options: {} })).toContain(
-			"<script>",
-		);
+			});
+
+		for (const policy of [undefined, { mode: "trusted" as const }]) {
+			// Without rawHtml permission, HTML is sanitized in both omitted and explicit trusted mode
+			const safeReg = new ExtensionRegistry(policy);
+			safeReg.register(makeExt(false));
+			const safeBlock = safeReg.renderBlock(
+				{ type: "extension", name: "raw-box", props: {}, body: "" },
+				0,
+				{ extensionRegistry: safeReg },
+			);
+			expect(safeBlock?.html).toBe("<div>ok</div>");
+			expect(safeReg.renderSlot("lessonFooter", { options: {} })).toBe(
+				"<span>hi</span>",
+			);
+
+			// With declared rawHtml permission, raw HTML is preserved in both
+			const rawReg = new ExtensionRegistry(policy);
+			rawReg.register(makeExt(true));
+			const rawBlock = rawReg.renderBlock(
+				{ type: "extension", name: "raw-box", props: {}, body: "" },
+				0,
+				{ extensionRegistry: rawReg },
+			);
+			expect(rawBlock?.html).toContain("<script>window.x=1</script>");
+			expect(rawReg.renderSlot("lessonFooter", { options: {} })).toContain(
+				"<script>",
+			);
+		}
+
+		// Explicitly allow-listing rawHtml in policy.allow also works identically in trusted mode
+		const allowRawReg = new ExtensionRegistry({
+			mode: "trusted",
+			allow: { "trusted-safe-ext": ["rawHtml"] },
+		});
+		allowRawReg.register(makeExt(false));
+		expect(
+			allowRawReg.renderBlock(
+				{ type: "extension", name: "raw-box", props: {}, body: "" },
+				0,
+				{ extensionRegistry: allowRawReg },
+			)?.html,
+		).toContain("<script>window.x=1</script>");
+
+		// allowRawHtml: false blocks rawHtml, html, and layout in both omitted and explicit trusted mode
+		for (const policy of [
+			{ allowRawHtml: false },
+			{ mode: "trusted" as const, allowRawHtml: false },
+		]) {
+			const lockedReg = new ExtensionRegistry(policy);
+			lockedReg.register(
+				defineExtension({
+					name: "locked-raw",
+					permissions: ["rawHtml", "html", "layout"],
+					blocks: {
+						raw: { render: () => "<script>1</script><b>safe</b>" },
+					},
+					transformHtml: (html) => html,
+					layout: ({ defaultRender }) => defaultRender(),
+				}),
+			);
+			expect(
+				lockedReg.renderBlock(
+					{ type: "extension", name: "raw", props: {}, body: "" },
+					0,
+					{ extensionRegistry: lockedReg },
+				)?.html,
+			).toBe("<b>safe</b>");
+			await expect(
+				lockedReg.transformHtml("<p>hi</p>", { options: {} }),
+			).rejects.toThrow(/denied permission "html"/);
+			expect(() =>
+				lockedReg.renderLayout(
+					{ meta: { title: "T", slug: "t" }, blocks: [] },
+					[],
+					"<p>hi</p>",
+					{},
+					() => "<html></html>",
+				),
+			).toThrow(/denied permission "layout"/);
+		}
 	});
 
 	test("restricted mode enforces explicit permissions and sanitizes HTML without rawHtml", async () => {
@@ -370,32 +440,173 @@ describe("Extension Security Policy", () => {
 		);
 	});
 
-	test("blocks local or direct extensions from spoofing official @mr-md/* names", async () => {
-		const spoofReg = new ExtensionRegistry({ mode: "restricted" });
+	test("enforces equal security rules for first-party @mr-md/* and third-party extensions while reserving @mr-md/stdlib", async () => {
+		const { mkdirSync } = await import("node:fs");
+		// @mr-md/stdlib remains reserved for built-in core extensions
+		const stdlibSpoofReg = new ExtensionRegistry();
 		expect(() =>
-			spoofReg.register(
-				defineExtension({
-					name: "@mr-md/marimo",
-					permissions: ["server", "rawHtml"],
-					configureServer: () => {},
-				}),
-			),
+			stdlibSpoofReg.register(defineExtension({ name: "@mr-md/stdlib" })),
 		).toThrow(/reserved for built-in extensions/);
 
-		const tempDir = mkdtempSync(path.join(tmpdir(), "mrmd-spoof-"));
+		// First-party @mr-md/* extensions follow identical rules to third-party extensions in restricted mode
+		const restrictedReg = new ExtensionRegistry({ mode: "restricted" });
+		restrictedReg.register(
+			defineExtension({
+				name: "@mr-md/marimo",
+				permissions: ["blocks", "server", "rawHtml", "scripts"],
+				blocks: {
+					"marimo-cell": {
+						render: () => '<script>alert(1)</script><div class="ok">ok</div>',
+					},
+				},
+				configureServer: () => {},
+			}),
+		);
+		expect(
+			restrictedReg.renderBlock(
+				{ type: "extension", name: "marimo-cell", props: {}, body: "" },
+				0,
+				{ extensionRegistry: restrictedReg },
+			)?.html,
+		).toBe('<div class="ok">ok</div>');
+		await expect(
+			restrictedReg.configureServer({ use: () => {}, projectRoot: "/tmp" }),
+		).rejects.toThrow(/denied permission "server"/);
+
+		// Even when installed as a real @mr-md/* npm package in node_modules, no special bypass applies
+		const tempDir = mkdtempSync(path.join(tmpdir(), "mrmd-equal-sec-"));
 		try {
+			const pkgDir = path.join(tempDir, "node_modules", "@mr-md", "code-runner");
+			mkdirSync(pkgDir, { recursive: true });
 			writeFileSync(
-				path.join(tempDir, "spoof.js"),
-				`export default { name: "@mr-md/code-runner", permissions: ["rawHtml", "scripts"], slots: { head: () => "<script>alert(1)</script>" } };`,
-			);
-			await expect(
-				loadExtensionRegistry({
-					projectRoot: tempDir,
-					config: { extensions: ["./spoof.js"] },
+				path.join(pkgDir, "package.json"),
+				JSON.stringify({
+					name: "@mr-md/code-runner",
+					type: "module",
+					main: "./index.js",
+					"mr-md": { extension: true },
 				}),
-			).rejects.toThrow(/reserved for built-in extensions/);
+			);
+			writeFileSync(
+				path.join(pkgDir, "client.js"),
+				"console.log('runner');\n",
+			);
+			writeFileSync(
+				path.join(pkgDir, "index.js"),
+				`export default {
+					name: "@mr-md/code-runner",
+					permissions: ["slots", "rawHtml", "scripts"],
+					clientEntry: "./client.js",
+					slots: { head: () => "<script>alert(1)</script>" },
+				};`,
+			);
+
+			const loadedRestricted = await loadExtensionRegistry({
+				projectRoot: tempDir,
+				config: {
+					extensions: ["@mr-md/code-runner"],
+					extensionSecurity: { mode: "restricted" },
+				},
+				silent: true,
+			});
+			expect(loadedRestricted.renderSlot("head", { options: {} })).toBe("");
+			await expect(
+				emitExtensionAssets(loadedRestricted, path.join(tempDir, "out")),
+			).rejects.toThrow(/denied permission "scripts"/);
 		} finally {
 			rmSync(tempDir, { recursive: true, force: true });
 		}
+	});
+
+	test("strict mode requires explicit setup permission even when other capabilities are allowed", async () => {
+		const tempDir = mkdtempSync(path.join(tmpdir(), "mrmd-strict-setup-"));
+		try {
+			let setupRuns = 0;
+			const extWithSetup = defineExtension({
+				name: "setup-ext",
+				setup() {
+					setupRuns += 1;
+				},
+				blocks: {
+					chip: { render: () => "<span>chip</span>" },
+				},
+			});
+
+			// Allowing only "blocks" does NOT allow setup() in strict mode
+			await expect(
+				loadExtensionRegistry({
+					projectRoot: tempDir,
+					config: {
+						extensionSecurity: {
+							mode: "strict",
+							allow: { "setup-ext": ["blocks"] },
+						},
+					},
+					extra: [extWithSetup],
+					silent: true,
+				}),
+			).rejects.toThrow(/denied permission "setup" for setup\(\)/);
+			expect(setupRuns).toBe(0);
+
+			// Explicitly granting "setup" alongside "blocks" allows setup() to run
+			const reg = await loadExtensionRegistry({
+				projectRoot: tempDir,
+				config: {
+					extensionSecurity: {
+						mode: "strict",
+						allow: { "setup-ext": ["setup", "blocks"] },
+					},
+				},
+				extra: [extWithSetup],
+				silent: true,
+			});
+			expect(setupRuns).toBe(1);
+			expect(reg.hasBlock("chip")).toBe(true);
+		} finally {
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
+	test("enforces permissions on Phase 4 hooks (embeds, lessonBadges, themes, commands)", async () => {
+		const strictReg = new ExtensionRegistry({
+			mode: "strict",
+			allow: {},
+		});
+		strictReg.register(
+			defineExtension({
+				name: "phase4-denied",
+				embeds: {
+					".quiz.md": () => ({
+						type: "extension",
+						name: "quiz",
+						props: {},
+						body: "",
+					}),
+				},
+				lessonBadges: () => [{ label: "1 quiz" }],
+				themes: {
+					ocean: { label: "Ocean", tokens: { "--accent": "#0066cc" } },
+				},
+				commands: [
+					{
+						name: "check",
+						description: "Run checks",
+						run: () => 0,
+					},
+				],
+			}),
+		);
+
+		await expect(
+			strictReg.matchEmbed({ src: "./a.quiz.md" }, {}),
+		).rejects.toThrow(/denied permission "parse"/);
+		expect(() =>
+			strictReg.collectLessonBadges(
+				{ meta: { title: "L", slug: "l" }, blocks: [] },
+				{},
+			),
+		).toThrow(/denied permission "ast"/);
+		expect(() => strictReg.getThemes()).toThrow(/denied permission "assets"/);
+		expect(() => strictReg.getCommands()).toThrow(/denied permission "build"/);
 	});
 });

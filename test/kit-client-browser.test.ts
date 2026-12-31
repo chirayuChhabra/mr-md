@@ -355,6 +355,33 @@ describe("mr-md/kit/client browser SDK & lazy islands", () => {
 			const keyAfterNav = elState.key;
 			const valAfterNav = elState.get();
 
+			// Public mrmd.history transient view API (onDismiss + close + dismissTransient + forgetTransient)
+			const historyEvents: string[] = [];
+			mrmd.history.openTransient({
+				kind: "custom-modal",
+				id: "m1",
+				onDismiss: (reason) => historyEvents.push(`modal:${reason ?? ""}`),
+			});
+			// Replacing active transient invokes onDismiss on previous view
+			mrmd.history.openTransient({
+				kind: "custom-drawer",
+				close: (reason) => historyEvents.push(`drawer-close:${reason}`),
+				onDismiss: (reason) => historyEvents.push(`drawer-dismiss:${reason ?? ""}`),
+			});
+			mrmd.history.dismissTransient("custom-drawer");
+			await new Promise((r) => setTimeout(r, 80));
+
+			// Browser Back button invokes onDismiss("back") on active transient view
+			mrmd.history.openTransient({
+				kind: "back-modal",
+				onDismiss: (reason) => historyEvents.push(`back-modal:${reason ?? ""}`),
+			});
+			history.back();
+			await new Promise((r) => setTimeout(r, 120));
+
+			mrmd.history.openTransient({ kind: "forget-modal" });
+			mrmd.history.forgetTransient("forget-modal");
+
 			return {
 				aOpenAfterSwitch,
 				bOpenAfterSwitch,
@@ -364,6 +391,7 @@ describe("mr-md/kit/client browser SDK & lazy islands", () => {
 				keyBeforeNav,
 				keyAfterNav,
 				valAfterNav,
+				historyEvents,
 			};
 		});
 
@@ -374,6 +402,10 @@ describe("mr-md/kit/client browser SDK & lazy islands", () => {
 		expect(navAndStateCheck.afterSlug).toBe("02-next");
 		expect(navAndStateCheck.keyAfterNav).toBe(navAndStateCheck.keyBeforeNav);
 		expect(navAndStateCheck.valAfterNav).toEqual({ v: 99 });
+		expect(navAndStateCheck.historyEvents).toEqual([
+			"modal:navigation",
+			"back-modal:back",
+		]);
 
 		await page.close();
 	});

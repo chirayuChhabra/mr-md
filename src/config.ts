@@ -14,13 +14,22 @@ const color = z
 		/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i,
 		"Use a hex color",
 	);
+const extensionSlug = z
+	.string()
+	.regex(
+		/^[a-z0-9][a-z0-9-]*$/,
+		"Use a lowercase slug (letters, digits, and hyphens)",
+	);
 
 export const presentationSettingsSchema = z.strictObject({
 	theme: z
 		.strictObject({
 			mode: z.enum(["light", "dark", "auto"]).optional(),
 			palette: z
-				.enum(["ink", "field", "ember", "elixir", "trunk", "lava"])
+				.union([
+					z.enum(["ink", "field", "ember", "elixir", "trunk", "lava"]),
+					extensionSlug,
+				])
 				.optional(),
 			accent: color.optional(),
 			font: font.optional(),
@@ -29,15 +38,11 @@ export const presentationSettingsSchema = z.strictObject({
 		})
 		.optional(),
 	layout: z.enum(["narrow", "wide", "full"]).optional(),
-	ui: z.enum(["standard", "neo", "playful"]).optional(),
+	ui: z
+		.union([z.enum(["standard", "neo", "playful"]), extensionSlug])
+		.optional(),
 	density: z.enum(["comfortable", "compact"]).optional(),
 	tone: z.enum(["scholarly", "studio", "minimal"]).optional(),
-	learning: z
-		.strictObject({
-			retry: z.boolean().optional(),
-			explanations: z.boolean().optional(),
-		})
-		.optional(),
 });
 
 const lessonPath = z
@@ -67,6 +72,7 @@ export const extensionConfigEntrySchema = z.union([
 ]);
 
 export const extensionPermissionSchema = z.enum([
+	"setup",
 	"parse",
 	"blocks",
 	"ast",
@@ -185,9 +191,6 @@ export function resolveSettings(
 		...(base.theme || override.theme
 			? { theme: { ...base.theme, ...override.theme } }
 			: {}),
-		...(base.learning || override.learning
-			? { learning: { ...base.learning, ...override.learning } }
-			: {}),
 	};
 }
 
@@ -199,14 +202,7 @@ export function configuredLessons(
 
 export function projectSettings(config: MrmdConfig): PresentationSettings {
 	const settings: PresentationSettings = {};
-	for (const key of [
-		"theme",
-		"layout",
-		"ui",
-		"density",
-		"tone",
-		"learning",
-	] as const) {
+	for (const key of ["theme", "layout", "ui", "density", "tone"] as const) {
 		if (config[key] !== undefined)
 			Object.assign(settings, { [key]: config[key] });
 	}
