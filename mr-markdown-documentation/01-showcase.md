@@ -30,7 +30,7 @@ A simulation lets a learner change something and see what happens. This example 
 
 A short question can give immediate feedback while the idea is still fresh. The [quiz guide](./creating-quizzes.html) explains how to write one.
 
-![Test your knowledge](./quizzes/sample.quiz.md)
+<quiz src="./quizzes/sample.quiz.md" label="Test your knowledge" />
 
 ## Try some code
 
