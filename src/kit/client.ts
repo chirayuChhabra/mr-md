@@ -32,7 +32,23 @@ type PendingExtensionWindow = Window & {
 		name: string;
 		lifecycle: ClientExtensionLifecycle;
 	}>;
+	__mrmdPendingSetups?: Array<() => void>;
+	__mrmdBootedExtensions?: Set<string>;
 };
+
+export interface ClientExtensionSetupOptions {
+	/** Optional lifecycle hooks registered with `window.MrMarkdown`. */
+	lifecycle?: ClientExtensionLifecycle;
+	/** Runs once per page lifetime when the extension boots (before the first `init`). */
+	boot?: (mrmd: MrmdClientSdk) => void;
+	/** Runs once the DOM is ready and again on every SPA navigation. */
+	init?: (mrmd: MrmdClientSdk) => void;
+	/** Called when the viewport crosses between desktop and phone layouts. */
+	onDevice?: (
+		event: { device: "desktop" | "phone"; isPhone: boolean },
+		mrmd: MrmdClientSdk,
+	) => void;
+}
 
 function resolveBlockId(idOrElement: string | HTMLElement): string {
 	if (typeof idOrElement === "string") return idOrElement;
@@ -231,4 +247,44 @@ export function registerExtension(
 		return;
 	}
 	useMrmd().registerExtension(name, lifecycle);
+}
+
+/**
+ * Boot a client-side extension once DOM is ready with idempotent global wiring,
+ * optional lifecycle registration, and automatic SPA navigation/device hooks.
+ */
+export function setupExtension(
+	name: string,
+	options: ClientExtensionSetupOptions,
+): void {
+	if (typeof window === "undefined" || typeof document === "undefined") return;
+	const run = () => {
+		const win = window as PendingExtensionWindow;
+		if (!win.MrMarkdown) {
+			win.__mrmdPendingSetups ??= [];
+			win.__mrmdPendingSetups.push(run);
+			return;
+		}
+		win.__mrmdBootedExtensions ??= new Set<string>();
+		const mrmd = win.MrMarkdown;
+		if (!win.__mrmdBootedExtensions.has(name)) {
+			win.__mrmdBootedExtensions.add(name);
+			options.boot?.(mrmd);
+			if (options.lifecycle) {
+				registerExtension(name, options.lifecycle);
+			}
+			if (options.init) {
+				mrmd.on("navigate", () => options.init?.(useMrmd()));
+			}
+			if (options.onDevice) {
+				mrmd.on("device", (event) => options.onDevice?.(event, useMrmd()));
+			}
+		}
+		options.init?.(mrmd);
+	};
+	if (document.readyState === "loading") {
+		document.addEventListener("DOMContentLoaded", run, { once: true });
+	} else {
+		run();
+	}
 }

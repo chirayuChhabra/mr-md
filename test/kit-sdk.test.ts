@@ -22,7 +22,12 @@ import {
 	loadExtensionRegistry,
 	orderExtensions,
 } from "../src/extensions/index.js";
-import { defineBlock, defineExtension } from "../src/kit/index.js";
+import {
+	defineBlock,
+	defineExtension,
+	escapeScriptJson,
+} from "../src/kit/index.js";
+import { setupExtension } from "../src/kit/client.js";
 import { renderLesson } from "../src/kit/testing.js";
 
 describe("mr-md/kit SDK & Platform", () => {
@@ -734,6 +739,135 @@ tags: [a, b, c, 'evil" onmouseover="alert(1)']
 			expect(parsed.diagnostics).toEqual([]);
 		} finally {
 			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	test("escapeScriptJson escapes HTML/JS-breaking characters and handles undefined", () => {
+		expect(escapeScriptJson({ html: "</script>&<tag>\u2028\u2029" })).toBe(
+			'{"html":"\\u003c/script\\u003e\\u0026\\u003ctag\\u003e\\u2028\\u2029"}',
+		);
+		expect(escapeScriptJson(undefined)).toBe("undefined");
+	});
+
+	test("setupExtension boots once, registers lifecycle, and wires navigate/device hooks", async () => {
+		const prevWindow = (globalThis as Record<string, unknown>).window;
+		const prevDocument = (globalThis as Record<string, unknown>).document;
+		const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+		let bootCount = 0;
+		let initCount = 0;
+		let deviceEvents = 0;
+		let registered: string | undefined;
+
+		const fakeWindow = {
+			MrMarkdown: {
+				registerExtension(name: string) {
+					registered = name;
+				},
+				on(event: string, listener: (...args: unknown[]) => void) {
+					const list = listeners.get(event) ?? [];
+					list.push(listener);
+					listeners.set(event, list);
+					return () => {};
+				},
+			},
+		};
+		const docListeners = new Map<string, Array<() => void>>();
+		const fakeDocument = {
+			readyState: "loading",
+			addEventListener(event: string, cb: () => void) {
+				const list = docListeners.get(event) ?? [];
+				list.push(cb);
+				docListeners.set(event, list);
+			},
+		};
+
+		(globalThis as Record<string, unknown>).window = fakeWindow;
+		(globalThis as Record<string, unknown>).document = fakeDocument;
+		try {
+			const opts = {
+				boot: () => {
+					bootCount += 1;
+				},
+				lifecycle: { beforeSwap: () => {} },
+				init: () => {
+					initCount += 1;
+				},
+				onDevice: () => {
+					deviceEvents += 1;
+				},
+			};
+			setupExtension("test-setup-ext", opts);
+			setupExtension("test-setup-ext", opts);
+			expect(bootCount).toBe(0);
+			expect(initCount).toBe(0);
+
+			fakeDocument.readyState = "interactive";
+			for (const cb of docListeners.get("DOMContentLoaded") ?? []) cb();
+			expect(bootCount).toBe(1);
+			expect(initCount).toBe(2);
+			expect(registered).toBe("test-setup-ext");
+
+			// Re-running after DOM ready skips boot/registration but still runs init once.
+			setupExtension("test-setup-ext", opts);
+			expect(bootCount).toBe(1);
+			expect(initCount).toBe(3);
+
+			for (const cb of listeners.get("navigate") ?? []) cb();
+			expect(initCount).toBe(4);
+			for (const cb of listeners.get("device") ?? []) cb({ device: "phone", isPhone: true });
+			expect(deviceEvents).toBe(1);
+		} finally {
+			(globalThis as Record<string, unknown>).window = prevWindow;
+			(globalThis as Record<string, unknown>).document = prevDocument;
+		}
+	});
+
+	test("setupExtension queues until window.MrMarkdown exists so hooks are not dropped", () => {
+		const prevWindow = (globalThis as Record<string, unknown>).window;
+		const prevDocument = (globalThis as Record<string, unknown>).document;
+		const pendingWindow: {
+			__mrmdPendingSetups?: Array<() => void>;
+			MrMarkdown?: unknown;
+		} = {};
+		const fakeDocument = {
+			readyState: "complete",
+			addEventListener() {},
+		};
+		let booted = false;
+		let navigated = 0;
+
+		(globalThis as Record<string, unknown>).window = pendingWindow;
+		(globalThis as Record<string, unknown>).document = fakeDocument;
+		try {
+			setupExtension("early-ext", {
+				boot: () => {
+					booted = true;
+				},
+				init: () => {
+					navigated += 1;
+				},
+			});
+			expect(booted).toBe(false);
+			expect(pendingWindow.__mrmdPendingSetups?.length).toBe(1);
+
+			const navListeners: Array<() => void> = [];
+			pendingWindow.MrMarkdown = {
+				registerExtension() {},
+				on(event: string, cb: () => void) {
+					if (event === "navigate") navListeners.push(cb);
+					return () => {};
+				},
+			};
+			for (const replay of pendingWindow.__mrmdPendingSetups?.splice(0) ?? []) {
+				replay();
+			}
+			expect(booted).toBe(true);
+			expect(navigated).toBe(1);
+			for (const cb of navListeners) cb();
+			expect(navigated).toBe(2);
+		} finally {
+			(globalThis as Record<string, unknown>).window = prevWindow;
+			(globalThis as Record<string, unknown>).document = prevDocument;
 		}
 	});
 });

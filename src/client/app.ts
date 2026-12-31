@@ -112,6 +112,7 @@ const winPending = window as Window & {
 		island: string;
 		mod: unknown;
 	}>;
+	__mrmdPendingSetups?: Array<() => void>;
 };
 
 if (Array.isArray(winPending.__mrmdPendingExtensions)) {
@@ -144,12 +145,25 @@ window.addEventListener("bk-dev-reload", (event) => {
 	request.complete(reloadLessonDocument(request.document));
 });
 
-document.addEventListener("DOMContentLoaded", () => {
-	bkApplyPageSettings();
+function bootClientRuntime(): void {
 	wireOnce();
 	markClientRuntimeReady();
 	initOnPageLoad();
-});
+	if (Array.isArray(winPending.__mrmdPendingSetups)) {
+		const pending = winPending.__mrmdPendingSetups.splice(0);
+		for (const runSetup of pending) {
+			runSetup();
+		}
+	}
+}
+
+if (document.readyState === "loading") {
+	document.addEventListener("DOMContentLoaded", bootClientRuntime, {
+		once: true,
+	});
+} else {
+	bootClientRuntime();
+}
 
 window.addEventListener("bk-page-loaded", () => {
 	initOnPageLoad();

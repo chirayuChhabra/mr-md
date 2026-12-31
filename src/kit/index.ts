@@ -69,6 +69,21 @@ export function escAttr(value: unknown): string {
 }
 
 /**
+ * Serialize a value as JSON safe for embedding inside an inline `<script>` tag.
+ * Escapes `<`, `>`, `&`, and JS line separators (`U+2028`, `U+2029`).
+ */
+export function escapeScriptJson(value: unknown): string {
+	const json = JSON.stringify(value);
+	if (json === undefined) return "undefined";
+	return json
+		.replace(/</g, "\\u003c")
+		.replace(/>/g, "\\u003e")
+		.replace(/&/g, "\\u0026")
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
+}
+
+/**
  * Define a typed Mr. Markdown extension with zero runtime overhead.
  */
 export function defineExtension<

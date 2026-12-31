@@ -98,11 +98,13 @@
     "defineBlock",
     "defineExtension",
     "escAttr",
-    "escHtml"
+    "escHtml",
+    "escapeScriptJson"
   ],
   "mr-md/kit/client": [
     "ClientExtensionActionContext",
     "ClientExtensionLifecycle",
+    "ClientExtensionSetupOptions",
     "MrmdBlockState",
     "MrmdClientSdk",
     "MrmdCommandOptions",
@@ -117,6 +119,7 @@
     "MrmdToastOptions",
     "MrmdUiApi",
     "registerExtension",
+    "setupExtension",
     "useMrmd"
   ],
   "mr-md/kit/testing": [
