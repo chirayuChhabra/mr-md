@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { ExtensionRegistry } from "../src/extensions/registry.js";
+import { defineExtension } from "../src/extensions/types.js";
 import { renderChapter } from "../src/renderer/chapter.js";
 import { renderChapterTimeline } from "../src/renderer/components/timeline.js";
 import type { Chapter } from "../src/types.js";
@@ -54,18 +56,27 @@ describe("Chapter Renderer", () => {
 		expect(html).not.toContain('class="bk-deck"');
 	});
 
-	test("should render rich course dashboard stats and simulation badges", () => {
+	test("should render course dashboard stats and extension lessonBadges", () => {
 		const richChapter: Chapter = {
 			meta: {
 				title: "Interactive Physics",
-				description: "Learn physics with sims",
+				description: "Learn physics with interactive labs",
 			},
 			lessons: [
 				{
 					meta: { title: "Quantum Intro", slug: "quantum-intro" },
 					blocks: [
-						{ type: "markdown", src: "Welcome to quantum mechanics. This is a very interesting field of physics." },
-						{ type: "extension", name: "simulation", props: {}, body: "", src: "./sims/wave.js" },
+						{
+							type: "markdown",
+							src: "Welcome to quantum mechanics. This is a very interesting field of physics.",
+						},
+						{
+							type: "extension",
+							name: "lab",
+							props: {},
+							body: "",
+							src: "./labs/wave.js",
+						},
 					],
 				},
 				{
@@ -74,16 +85,52 @@ describe("Chapter Renderer", () => {
 				},
 			],
 		};
-		const html = renderChapter(richChapter);
-		expect(html).toContain("bk-chapter-dashboard");
-		expect(html).toContain("bk-chapter-stats-bar");
-		expect(html).toContain("<strong>2</strong> Lessons");
-		expect(html).toContain("<strong>1</strong> Simulation");
-		expect(html).not.toContain("bk-badge-quiz");
-		expect(html).toContain('id="bk-hero-continue-btn"');
-		expect(html).toContain("quantum-intro.html");
-		expect(html).toContain("bk-badge-sim");
-		expect(html).toContain("bk-timeline-node-index");
+
+		// Without an extension providing lessonBadges, no hardcoded simulation badges appear.
+		const bareHtml = renderChapter(richChapter);
+		expect(bareHtml).toContain("bk-chapter-dashboard");
+		expect(bareHtml).toContain("bk-chapter-stats-bar");
+		expect(bareHtml).toContain("<strong>2</strong> Lessons");
+		expect(bareHtml).not.toContain("Simulation");
+		expect(bareHtml).not.toContain("bk-badge-ext");
+		expect(renderChapterTimeline(richChapter)).not.toContain("bk-badge-sim");
+		expect(bareHtml).toContain('id="bk-hero-continue-btn"');
+		expect(bareHtml).toContain("quantum-intro.html");
+		expect(bareHtml).toContain("bk-timeline-node-index");
+
+		// With an extension contributing lessonBadges, badges and hero stats render generically.
+		const registry = new ExtensionRegistry();
+		registry.register(
+			defineExtension({
+				name: "labs-ext",
+				lessonBadges: (lesson) => {
+					const count = lesson.blocks.filter(
+						(b) => b.type === "extension" && b.name === "lab",
+					).length;
+					if (count === 0) return [];
+					return [
+						{
+							id: "labs",
+							label: `${count} Lab`,
+							summaryLabel: "Lab",
+							pluralLabel: "Labs",
+							count,
+							title: `${count} interactive lab`,
+							minutes: count * 4,
+							icon: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></svg>',
+						},
+					];
+				},
+			}),
+		);
+
+		const html = renderChapter(richChapter, { extensionRegistry: registry });
+		expect(html).toContain("<strong>1</strong> Lab");
+		expect(html).toContain('data-badge-id="labs"');
+		expect(html).toContain("bk-badge-ext");
+		expect(html).toContain('title="1 interactive lab"');
+		expect(html).toContain("<span>1 Lab</span>");
+		expect(html).toContain("~4m");
 	});
 
 	test("phone chapter uses singular lesson label for one lesson", () => {

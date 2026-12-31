@@ -7,7 +7,19 @@ import {
 } from "./components/timeline.js";
 import { renderLayout } from "./html.js";
 
-export function renderChapterContent(chapter: Chapter): {
+interface AggregatedBadgeSummary {
+	key: string;
+	count: number;
+	label: string;
+	summaryLabel?: string;
+	pluralLabel?: string;
+	icon?: string;
+}
+
+export function renderChapterContent(
+	chapter: Chapter,
+	options?: BuildOptions,
+): {
 	navHtml: string;
 	contentHtml: string;
 	breadcrumbsHtml: string;
@@ -20,18 +32,57 @@ export function renderChapterContent(chapter: Chapter): {
 		)
 		.join("\n");
 
-	let totalSims = 0;
 	let totalMinutes = 0;
+	const summaryByKey = new Map<string, AggregatedBadgeSummary>();
 
 	for (const lesson of lessons) {
-		const s = getLessonStats(lesson);
-		totalSims += s.simulationsCount;
+		const s = getLessonStats(lesson, options);
 		totalMinutes += s.estimatedMinutes;
+		for (const badge of s.badges) {
+			const key = badge.id ?? badge.summaryLabel ?? badge.label;
+			const increment =
+				typeof badge.count === "number" && Number.isFinite(badge.count)
+					? badge.count
+					: 1;
+			const existing = summaryByKey.get(key);
+			if (existing) {
+				existing.count += increment;
+				if (!existing.icon && badge.icon) existing.icon = badge.icon;
+				if (!existing.summaryLabel && badge.summaryLabel) {
+					existing.summaryLabel = badge.summaryLabel;
+				}
+				if (!existing.pluralLabel && badge.pluralLabel) {
+					existing.pluralLabel = badge.pluralLabel;
+				}
+			} else {
+				summaryByKey.set(key, {
+					key,
+					count: increment,
+					label: badge.label,
+					summaryLabel: badge.summaryLabel,
+					pluralLabel: badge.pluralLabel,
+					icon: badge.icon,
+				});
+			}
+		}
 	}
+
+	const badgeStatsHtml = Array.from(summaryByKey.values())
+		.filter((entry) => entry.count > 0)
+		.map((entry) => {
+			const singularText = entry.summaryLabel ?? entry.label;
+			const pluralText = entry.pluralLabel ?? entry.summaryLabel ?? entry.label;
+			const displayLabel = entry.count === 1 ? singularText : pluralText;
+			return `<div class="bk-chapter-stat" data-badge-id="${escAttr(entry.key)}">
+            ${entry.icon ?? ""}
+            <span><strong>${entry.count}</strong> ${escHtml(displayLabel)}</span>
+          </div>`;
+		})
+		.join("\n          ");
 
 	const totalLessons = lessons.length;
 	const firstLessonSlug = lessons[0]?.meta?.slug;
-	const timelineHtml = renderChapterTimeline(chapter);
+	const timelineHtml = renderChapterTimeline(chapter, options);
 
 	const breadcrumbsHtml = `
 		<span class="bk-topbar-crumb-item bk-topbar-crumb-current">${escHtml(chapter.meta.title)}</span>
@@ -42,7 +93,7 @@ export function renderChapterContent(chapter: Chapter): {
 		: "";
 
 	const contentHtml = `
-    ${renderPhoneChapter(chapter)}
+    ${renderPhoneChapter(chapter, options)}
     <article class="bk-content bk-chapter-dashboard" style="max-width: 1024px; margin: 0 auto;">
       <header class="bk-hero bk-chapter-hero">
         <div class="bk-chapter-eyebrow-row">
@@ -57,14 +108,7 @@ export function renderChapterContent(chapter: Chapter): {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
             <span><strong>${totalLessons}</strong> ${totalLessons === 1 ? "Lesson" : "Lessons"}</span>
           </div>
-          ${
-						totalSims > 0
-							? `<div class="bk-chapter-stat">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-            <span><strong>${totalSims}</strong> Simulation${totalSims > 1 ? "s" : ""}</span>
-          </div>`
-							: ""
-					}
+          ${badgeStatsHtml}
           <div class="bk-chapter-stat">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
             <span><strong>~${totalMinutes}</strong> min total</span>
@@ -93,8 +137,10 @@ export function renderChapter(
 	chapter: Chapter,
 	opts: BuildOptions = {},
 ): string {
-	const { navHtml, contentHtml, breadcrumbsHtml } =
-		renderChapterContent(chapter);
+	const { navHtml, contentHtml, breadcrumbsHtml } = renderChapterContent(
+		chapter,
+		opts,
+	);
 	const defaultRender = () =>
 		renderLayout(
 			chapter.meta.title,

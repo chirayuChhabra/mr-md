@@ -207,6 +207,7 @@ export function parseLesson(
 					type: "image",
 					src,
 					caption,
+					...(img.title ? { label: img.title } : {}),
 				});
 				continue;
 			}
@@ -746,6 +747,7 @@ export async function parseChapterAsync(
 		lesson.meta.parentSlug = lesson.meta.parentSlug || meta.slug;
 		lesson.meta.parentTitle = lesson.meta.parentTitle || meta.title;
 		if (registry) {
+			lesson = await resolveLessonEmbeds(lesson, lessonOptions);
 			lesson = await registry.transformLesson(lesson, lessonOptions);
 		}
 		lessons.push(lesson);
@@ -773,7 +775,11 @@ import {
 	renderAsync,
 	renderChapter,
 	renderChapterAsync,
+	resolveLessonEmbeds,
 } from "../renderer/index.js";
+
+export { resolveLessonEmbeds };
+
 import { phoneRouteFromHtml } from "../renderer/phone-app.js";
 
 function safeOutputPath(outDir: string, filename: string): string {
@@ -847,8 +853,9 @@ async function writeLessonHtmlAsync(
 		...pageBuildOptions(options, outDir, outPath),
 		contentBase: lesson.meta.contentBase || options.contentBase,
 	};
-	validateLesson(lesson.meta, lesson.blocks, lessonOptions);
-	const html = await renderAsync(lesson, lessonOptions);
+	const resolvedLesson = await resolveLessonEmbeds(lesson, lessonOptions);
+	validateLesson(resolvedLesson.meta, resolvedLesson.blocks, lessonOptions);
+	const html = await renderAsync(resolvedLesson, lessonOptions);
 	const outPathDir = path.dirname(outPath);
 	if (!fs.existsSync(outPathDir)) fs.mkdirSync(outPathDir, { recursive: true });
 	fs.writeFileSync(outPath, html, "utf-8");

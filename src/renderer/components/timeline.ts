@@ -1,25 +1,23 @@
-import type { Chapter, Lesson } from "../../types.js";
+import type { ResolvedExtensionLessonBadge } from "../../extensions/registry.js";
+import type { BuildOptions, Chapter, Lesson } from "../../types.js";
 import { escAttr, escHtml } from "../blocks.js";
 
 export interface LessonStats {
-	simulationsCount: number;
 	mediaCount: number;
 	estimatedMinutes: number;
+	badges: ResolvedExtensionLessonBadge[];
 }
 
-export function getLessonStats(lesson: Lesson): LessonStats {
+export function getLessonStats(
+	lesson: Lesson,
+	options?: BuildOptions,
+): LessonStats {
 	const blocks = lesson.blocks || [];
 	let words = 0;
-	let simulationsCount = 0;
 	let mediaCount = 0;
 
 	for (const block of blocks) {
-		if (
-			block.type === "extension" &&
-			["simulation", "animation", "world", "steps"].includes(block.name)
-		) {
-			simulationsCount++;
-		} else if (block.type === "youtube" || block.type === "media") {
+		if (block.type === "youtube" || block.type === "media") {
 			mediaCount++;
 		} else if (
 			block.type === "markdown" ||
@@ -36,23 +34,50 @@ export function getLessonStats(lesson: Lesson): LessonStats {
 		}
 	}
 
-	const estimatedMinutes = Math.max(
-		1,
-		Math.round(words / 180) + simulationsCount * 2 + mediaCount * 2,
+	const badges = options?.extensionRegistry
+		? options.extensionRegistry.collectLessonBadges(lesson, options)
+		: [];
+	const badgeMinutes = badges.reduce(
+		(sum, badge) =>
+			sum +
+			(typeof badge.minutes === "number" && badge.minutes > 0
+				? badge.minutes
+				: 0),
+		0,
 	);
 
-	return { simulationsCount, mediaCount, estimatedMinutes };
+	const estimatedMinutes = Math.max(
+		1,
+		Math.round(words / 180 + badgeMinutes) + mediaCount * 2,
+	);
+
+	return { mediaCount, estimatedMinutes, badges };
 }
 
-export function renderChapterTimeline(chapter: Chapter): string {
+export function renderChapterTimeline(
+	chapter: Chapter,
+	options?: BuildOptions,
+): string {
 	const timelineHtml = `
 <div class="bk-chapter-timeline-wrapper">
   <div class="bk-chapter-timeline">
     ${chapter.lessons
 			.map((lesson, idx) => {
-				const stats = getLessonStats(lesson);
+				const stats = getLessonStats(lesson, options);
 				const isRead = lesson.meta.status === "read";
 				const indexFormatted = String(idx + 1).padStart(2, "0");
+				const badgesHtml = stats.badges
+					.map((badge) => {
+						const badgeIdAttr = badge.id
+							? ` data-badge-id="${escAttr(badge.id)}"`
+							: "";
+						const titleAttr = badge.title
+							? ` title="${escAttr(badge.title)}"`
+							: "";
+						const iconHtml = badge.icon ?? "";
+						return `<span class="bk-card-badge bk-badge-ext"${badgeIdAttr}${titleAttr}>${iconHtml}<span>${escHtml(badge.label)}</span></span>`;
+					})
+					.join("");
 
 				return `
       <a href="${escAttr(lesson.meta.slug)}.html" class="bk-timeline-card bk-status-${lesson.meta.status ?? "unread"}" data-lesson-slug="${escAttr(lesson.meta.slug)}">
@@ -63,14 +88,7 @@ export function renderChapterTimeline(chapter: Chapter): string {
           <div class="bk-timeline-card-meta">
             <div class="bk-card-badges">
               <span class="bk-card-badge bk-badge-lesson">Lesson ${idx + 1}</span>
-              ${
-								stats.simulationsCount > 0
-									? `<span class="bk-card-badge bk-badge-sim" title="${stats.simulationsCount} interactive simulation${stats.simulationsCount > 1 ? "s" : ""}">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                    <span>${stats.simulationsCount} Sim${stats.simulationsCount > 1 ? "s" : ""}</span>
-                  </span>`
-									: ""
-							}
+              ${badgesHtml}
               <span class="bk-card-badge bk-badge-time">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                 <span>~${stats.estimatedMinutes}m</span>

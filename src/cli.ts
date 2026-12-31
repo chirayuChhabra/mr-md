@@ -1,7 +1,48 @@
 #!/usr/bin/env bun
 
+import { existsSync } from "node:fs";
+import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { logger } from "./cli/logger.js";
+
+async function runExtensionCommand(
+	cmdName: string,
+	cmdArgs: string[],
+): Promise<void> {
+	const { getOriginalCwd } = await import("./cli/utils.js");
+	const projectRoot = path.resolve(getOriginalCwd());
+	const hasConfig = existsSync(path.join(projectRoot, "mrmd.config.json"));
+
+	if (hasConfig) {
+		const { loadMrmdConfig } = await import("./config.js");
+		const config = loadMrmdConfig(projectRoot);
+		const shouldLoad =
+			(config.extensions && config.extensions.length > 0) ||
+			config.autoDiscoverExtensions === true;
+		if (shouldLoad) {
+			const { loadExtensionRegistry } = await import("./extensions/loader.js");
+			const { defaultExtensions } = await import("./stdlib/index.js");
+			const registry = await loadExtensionRegistry({
+				projectRoot,
+				config,
+				builtins: defaultExtensions,
+				silent: true,
+			});
+			const extCmd = registry.findCommand(cmdName);
+			if (extCmd) {
+				const exitCode = await extCmd.run(cmdArgs, {
+					projectRoot,
+					settings: extCmd.settings,
+					config: config as Record<string, unknown>,
+				});
+				process.exit(typeof exitCode === "number" ? exitCode : 0);
+			}
+		}
+	}
+
+	logger.error(`Unknown command: ${cmdName}`);
+	process.exit(1);
+}
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -86,6 +127,9 @@ switch (command) {
 			});
 		break;
 	default:
-		logger.error(`Unknown command: ${command}`);
-		process.exit(1);
+		runExtensionCommand(command, args.slice(1)).catch((e) => {
+			logger.error(e instanceof Error ? e.message : String(e));
+			process.exit(1);
+		});
+		break;
 }
