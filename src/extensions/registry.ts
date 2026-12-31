@@ -105,7 +105,7 @@ export interface ResolvedExtensionCliCommand {
 const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const CSS_VAR_KEY_PATTERN = /^--[a-zA-Z0-9_-]+$/;
 const UNSAFE_CSS_VALUE_PATTERN =
-	/[;{}<>\r\n\0]|<\/style|<!--|-->|expression\s*\(|javascript\s*:|@import/i;
+	/[;{}<>\r\n\0]|expression\s*\(|javascript\s*:|@import/i;
 
 function validateThemeTokens(
 	extName: string,
