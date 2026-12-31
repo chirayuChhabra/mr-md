@@ -72,6 +72,7 @@ export const extensionConfigEntrySchema = z.union([
 ]);
 
 export const extensionPermissionSchema = z.enum([
+	"setup",
 	"parse",
 	"blocks",
 	"ast",
