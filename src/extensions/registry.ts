@@ -13,16 +13,22 @@ import { renderMarkdown } from "../renderer/blocks/markdown.js";
 import { escAttr, escHtml } from "../renderer/blocks/utils.js";
 import { mdInline } from "../renderer/markdown/sanitize.js";
 import type { NavItem } from "../renderer/utils.js";
-import type { Block, BuildOptions, Chapter, Lesson } from "../types.js";
+import type {
+	Block,
+	BuildOptions,
+	Chapter,
+	ExtensionBlock,
+	Lesson,
+} from "../types.js";
 import { ExtensionBuildCache } from "./cache.js";
 import { orderExtensions } from "./order.js";
 import { formatSchemaIssues, validateSchema } from "./schema.js";
 import {
 	assertPermission,
 	deriveExtensionPermissions,
-	OFFICIAL_EXTENSION_NAMES,
 	sanitizeExtensionHeadHtml,
 	sanitizeExtensionHtml,
+	sanitizeOptionalExtensionIcon,
 	shouldSanitizeExtensionHtml,
 	validateDeclaredPermissions,
 } from "./security.js";
@@ -34,14 +40,20 @@ import {
 	type ExtensionBlockRenderOutput,
 	type ExtensionBlockRenderResult,
 	type ExtensionBuildContext,
+	type ExtensionCliContext,
 	type ExtensionDevServer,
+	type ExtensionEmbedHandler,
+	type ExtensionEmbedInput,
 	type ExtensionHtmlContext,
+	type ExtensionLessonBadge,
 	type ExtensionParseContext,
 	type ExtensionPermission,
 	type ExtensionSecurityPolicy,
 	type ExtensionSlotContext,
 	type ExtensionSlotName,
+	type ExtensionThemeDefinition,
 	MRMD_EXTENSION_API_VERSION,
+	MRMD_MIN_EXTENSION_API_VERSION,
 	type MrmdExtension,
 	type SourceLocation,
 } from "./types.js";
@@ -51,8 +63,6 @@ export interface LoadedExtension {
 	/** Base directory on disk where this extension lives (for resolving styles/clientEntry). */
 	baseDir?: string;
 	builtin?: boolean;
-	/** Verified first-party `@mr-md/*` package loaded by non-local package specifier. */
-	official?: boolean;
 	/** Capabilities derived from hooks + declared permissions. */
 	derivedPermissions?: ExtensionPermission[];
 	/** Validated extension settings from `mrmd.config.json`. */
@@ -67,6 +77,99 @@ export interface ResolvedExtensionActivityItem {
 	readonly label: string;
 	readonly icon: string;
 	readonly order: number;
+}
+
+export interface ResolvedExtensionLessonBadge extends ExtensionLessonBadge {
+	readonly extensionName: string;
+}
+
+export interface ResolvedExtensionTheme {
+	readonly id: string;
+	readonly extensionName: string;
+	readonly label: string;
+	readonly css?: string;
+	readonly tokens?: Record<string, string>;
+	readonly darkTokens?: Record<string, string>;
+}
+
+export interface ResolvedExtensionCliCommand {
+	readonly extensionName: string;
+	readonly name: string;
+	readonly description: string;
+	readonly usage?: string;
+	readonly settings: Record<string, unknown>;
+	readonly projectRoot?: string;
+	run(
+		args: string[],
+		ctx: ExtensionCliContext,
+	): void | number | Promise<void | number>;
+}
+
+const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const CSS_VAR_KEY_PATTERN = /^--[a-zA-Z0-9_-]+$/;
+const UNSAFE_CSS_VALUE_PATTERN =
+	/[;{}<>\r\n\0]|<\/style|<!--|-->|expression\s*\(|javascript\s*:|@import/i;
+
+function validateThemeTokens(
+	extName: string,
+	themeId: string,
+	tokens: Record<string, string>,
+): Record<string, string> {
+	const validated: Record<string, string> = {};
+	for (const [key, value] of Object.entries(tokens)) {
+		if (!CSS_VAR_KEY_PATTERN.test(key)) {
+			throw new Error(
+				`Extension "${extName}" theme "${themeId}" defines invalid CSS variable key "${key}" (must match /^--[a-zA-Z0-9_-]+$/)`,
+			);
+		}
+		if (
+			typeof value !== "string" ||
+			!value.trim() ||
+			UNSAFE_CSS_VALUE_PATTERN.test(value)
+		) {
+			throw new Error(
+				`Extension "${extName}" theme "${themeId}" defines unsafe CSS value for "${key}"`,
+			);
+		}
+		validated[key] = value.trim();
+	}
+	return validated;
+}
+
+function validateThemeDefinition(
+	extName: string,
+	themeId: string,
+	def: ExtensionThemeDefinition,
+): {
+	tokens?: Record<string, string>;
+	darkTokens?: Record<string, string>;
+	css?: string;
+} {
+	if (!THEME_ID_PATTERN.test(themeId)) {
+		throw new Error(
+			`Extension "${extName}" defines invalid theme ID "${themeId}" (must match /^[a-z0-9][a-z0-9-]*$/)`,
+		);
+	}
+	if (!def || typeof def !== "object") {
+		throw new Error(
+			`Extension "${extName}" theme "${themeId}" must be an object`,
+		);
+	}
+	const tokens = def.tokens
+		? validateThemeTokens(extName, themeId, def.tokens)
+		: undefined;
+	const darkTokens = def.darkTokens
+		? validateThemeTokens(extName, themeId, def.darkTokens)
+		: undefined;
+	const css =
+		typeof def.css === "string"
+			? def.css.replace(/<\/style/gi, "<\\/style")
+			: undefined;
+	return { tokens, darkTokens, css };
+}
+
+function normalizeEmbedSrc(src: string): string {
+	return src.split(/[?#]/, 1)[0].trim().toLowerCase();
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -587,7 +690,6 @@ export class ExtensionRegistry {
 				"emitAsset",
 				this.securityPolicy,
 				false,
-				ownerLoaded.official,
 			);
 		}
 		if (!name || typeof name !== "string") {
@@ -622,7 +724,6 @@ export class ExtensionRegistry {
 				`emitAsset(${ext})`,
 				this.securityPolicy,
 				false,
-				ownerLoaded.official,
 			);
 		}
 		const bytes =
@@ -727,10 +828,7 @@ export class ExtensionRegistry {
 
 	assertValidExtension(
 		extension: MrmdExtension,
-		{
-			builtin = false,
-			official = false,
-		}: { builtin?: boolean; official?: boolean } = {},
+		{ builtin = false }: { builtin?: boolean } = {},
 	): string {
 		if (typeof extension.name !== "string") {
 			throw new Error("Extension name must be a non-empty string");
@@ -744,25 +842,31 @@ export class ExtensionRegistry {
 				`Reserved extension name is not allowed: "${trimmedName}"`,
 			);
 		}
-		if (
-			!builtin &&
-			trimmedName.startsWith("@mr-md/") &&
-			!(official && OFFICIAL_EXTENSION_NAMES.has(trimmedName))
-		) {
+		if (!builtin && trimmedName === "@mr-md/stdlib") {
 			throw new Error(
-				`Extension name prefix "@mr-md/" is reserved for built-in extensions: "${trimmedName}"`,
+				`Extension name "${trimmedName}" is reserved for built-in extensions`,
 			);
 		}
 		if (this.extensionNames.has(trimmedName)) {
 			throw new Error(`Duplicate extension name: "${trimmedName}"`);
 		}
 		const version = extension.apiVersion ?? MRMD_EXTENSION_API_VERSION;
-		if (version !== MRMD_EXTENSION_API_VERSION) {
+		if (
+			typeof version !== "number" ||
+			!Number.isInteger(version) ||
+			version < MRMD_MIN_EXTENSION_API_VERSION ||
+			version > MRMD_EXTENSION_API_VERSION
+		) {
 			throw new Error(
-				`Extension "${trimmedName}" targets API v${version}, expected v${MRMD_EXTENSION_API_VERSION}`,
+				`Extension "${trimmedName}" targets API v${String(version)}, supported range is v${MRMD_MIN_EXTENSION_API_VERSION}..v${MRMD_EXTENSION_API_VERSION}`,
 			);
 		}
 		validateDeclaredPermissions(extension);
+		if (extension.themes) {
+			for (const [themeId, def] of Object.entries(extension.themes)) {
+				validateThemeDefinition(trimmedName, themeId, def);
+			}
+		}
 		return trimmedName;
 	}
 
@@ -770,7 +874,7 @@ export class ExtensionRegistry {
 		this.blockHandlers.clear();
 		this.builtinBlockNames.clear();
 		for (const loaded of this.extensions) {
-			const { extension, builtin, official } = loaded;
+			const { extension, builtin } = loaded;
 			const trimmedName = extension.name;
 			if (!extension.blocks) continue;
 			for (const [blockName, rawHandler] of Object.entries(extension.blocks)) {
@@ -781,7 +885,6 @@ export class ExtensionRegistry {
 						`blocks.${blockName}`,
 						this.securityPolicy,
 						false,
-						official,
 					);
 				}
 				if (builtin) {
@@ -823,17 +926,14 @@ export class ExtensionRegistry {
 		baseDir?: string,
 		options: {
 			builtin?: boolean;
+			/** @deprecated No-op; all extensions follow identical security rules. */
 			official?: boolean;
 			settings?: Record<string, unknown>;
 			projectRoot?: string;
 		} = {},
 	): void {
-		const isOfficial =
-			options.official === true &&
-			OFFICIAL_EXTENSION_NAMES.has(extension.name.trim());
 		const trimmedName = this.assertValidExtension(extension, {
 			builtin: options.builtin,
-			official: isOfficial,
 		});
 		const normalizedExt =
 			extension.name === trimmedName
@@ -844,7 +944,6 @@ export class ExtensionRegistry {
 			extension: normalizedExt,
 			baseDir,
 			builtin: options.builtin === true,
-			official: isOfficial,
 			derivedPermissions: deriveExtensionPermissions(normalizedExt),
 			settings: options.settings ?? {},
 			projectRoot: options.projectRoot,
@@ -921,12 +1020,334 @@ export class ExtensionRegistry {
 		);
 	}
 
+	hasNonSpaCustomLayout(): boolean {
+		return this.extensions.some(
+			({ extension }) =>
+				(typeof extension.layout === "function" ||
+					typeof extension.chapterLayout === "function") &&
+				extension.spaLayout !== true,
+		);
+	}
+
+	private getMatchingEmbedEntries(src: string): Array<{
+		loaded: LoadedExtension;
+		suffix: string;
+		handler: ExtensionEmbedHandler;
+		order: number;
+	}> {
+		const normalizedSrc = normalizeEmbedSrc(src);
+		if (!normalizedSrc) return [];
+		const matches: Array<{
+			loaded: LoadedExtension;
+			suffix: string;
+			handler: ExtensionEmbedHandler;
+			order: number;
+		}> = [];
+		let order = 0;
+		for (const loaded of this.extensions) {
+			const embeds = loaded.extension.embeds;
+			if (!embeds) continue;
+			for (const [rawSuffix, handler] of Object.entries(embeds)) {
+				const suffix = rawSuffix.trim().toLowerCase();
+				if (!suffix || typeof handler !== "function") continue;
+				if (normalizedSrc.endsWith(suffix)) {
+					matches.push({ loaded, suffix, handler, order: order++ });
+				}
+			}
+		}
+		// Longest suffix wins (e.g. `.quiz.md` beats `.md`); ties preserve registration order.
+		matches.sort(
+			(a, b) => b.suffix.length - a.suffix.length || a.order - b.order,
+		);
+		return matches;
+	}
+
+	hasEmbedHandler(src: string): boolean {
+		return this.getMatchingEmbedEntries(src).length > 0;
+	}
+
+	async matchEmbed(
+		embed: ExtensionEmbedInput,
+		options: BuildOptions,
+		lesson?: Lesson,
+	): Promise<ExtensionBlock | Block | undefined> {
+		const matches = this.getMatchingEmbedEntries(embed.src);
+		if (matches.length === 0) return undefined;
+		const defaultLoc: SourceLocation | undefined =
+			embed.location ??
+			(lesson?.sourceFile ? { file: lesson.sourceFile } : undefined);
+
+		for (const { loaded, suffix, handler } of matches) {
+			const { extension, builtin, settings, projectRoot } = loaded;
+			const start = performance.now();
+			try {
+				assertPermission(
+					extension,
+					"parse",
+					`embeds["${suffix}"]`,
+					this.securityPolicy,
+					builtin,
+				);
+				const result = await handler(embed, {
+					options,
+					settings: settings ?? {},
+					projectRoot,
+					lesson,
+					warn: (message, warnLoc) => {
+						const loc = warnLoc ?? defaultLoc;
+						this.recordDiagnostic(
+							{
+								severity: "warning",
+								code: "EXTENSION_WARNING",
+								message,
+								extension: extension.name,
+								...loc,
+							},
+							options,
+						);
+						const locStr = formatLocation(loc);
+						logger.warn(
+							`  ⚠ [${extension.name}]${locStr ? ` ${locStr}:` : ""} ${message}`,
+						);
+					},
+				});
+				if (result !== null && result !== undefined) {
+					return result;
+				}
+			} catch (error) {
+				throw wrapExtensionError(extension.name, `embeds["${suffix}"]`, error);
+			} finally {
+				this.recordTiming(extension.name, "embeds", start);
+			}
+		}
+		return undefined;
+	}
+
+	collectLessonBadges(
+		lesson: Lesson,
+		options: BuildOptions,
+	): ResolvedExtensionLessonBadge[] {
+		const collected: ResolvedExtensionLessonBadge[] = [];
+		for (const { extension, builtin, settings, projectRoot } of this
+			.extensions) {
+			if (!extension.lessonBadges) continue;
+			const start = performance.now();
+			try {
+				assertPermission(
+					extension,
+					"ast",
+					"lessonBadges",
+					this.securityPolicy,
+					builtin,
+				);
+				const items = extension.lessonBadges(lesson, {
+					options,
+					settings: settings ?? {},
+					projectRoot,
+				});
+				if (!items || !Array.isArray(items)) continue;
+				for (const item of items) {
+					if (!item || typeof item.label !== "string" || !item.label.trim()) {
+						continue;
+					}
+					const sanitizedIcon =
+						typeof item.icon === "string"
+							? sanitizeOptionalExtensionIcon(item.icon)
+							: undefined;
+					collected.push({
+						extensionName: extension.name,
+						...(typeof item.id === "string" && item.id.trim()
+							? { id: item.id.trim() }
+							: {}),
+						label: item.label.trim(),
+						...(typeof item.pluralLabel === "string" && item.pluralLabel.trim()
+							? { pluralLabel: item.pluralLabel.trim() }
+							: {}),
+						...(typeof item.count === "number" && Number.isFinite(item.count)
+							? { count: item.count }
+							: {}),
+						...(typeof item.title === "string" && item.title.trim()
+							? { title: item.title.trim() }
+							: {}),
+						...(sanitizedIcon ? { icon: sanitizedIcon } : {}),
+						...(typeof item.minutes === "number" &&
+						Number.isFinite(item.minutes)
+							? { minutes: item.minutes }
+							: {}),
+						...(typeof item.summaryLabel === "string" &&
+						item.summaryLabel.trim()
+							? { summaryLabel: item.summaryLabel.trim() }
+							: {}),
+					});
+				}
+			} catch (error) {
+				throw wrapExtensionError(extension.name, "lessonBadges", error);
+			} finally {
+				this.recordTiming(extension.name, "lessonBadges", start);
+			}
+		}
+		return collected;
+	}
+
+	getThemes(): ResolvedExtensionTheme[] {
+		const byId = new Map<string, ResolvedExtensionTheme>();
+		for (const { extension, builtin } of this.extensions) {
+			if (!extension.themes) continue;
+			for (const [themeId, def] of Object.entries(extension.themes)) {
+				try {
+					assertPermission(
+						extension,
+						"assets",
+						`themes["${themeId}"]`,
+						this.securityPolicy,
+						builtin,
+					);
+					const validated = validateThemeDefinition(
+						extension.name,
+						themeId,
+						def,
+					);
+					const existing = byId.get(themeId);
+					if (existing && existing.extensionName !== extension.name) {
+						logger.warn(
+							`Theme "${themeId}" from extension "${existing.extensionName}" is overridden by "${extension.name}"`,
+						);
+					}
+					byId.set(themeId, {
+						id: themeId,
+						extensionName: extension.name,
+						label:
+							typeof def.label === "string" && def.label.trim()
+								? def.label.trim()
+								: themeId,
+						...(validated.css !== undefined ? { css: validated.css } : {}),
+						...(validated.tokens ? { tokens: validated.tokens } : {}),
+						...(validated.darkTokens
+							? { darkTokens: validated.darkTokens }
+							: {}),
+					});
+				} catch (error) {
+					throw wrapExtensionError(
+						extension.name,
+						`themes["${themeId}"]`,
+						error,
+					);
+				}
+			}
+		}
+		return Array.from(byId.values());
+	}
+
+	renderThemeCss(themeId?: string): string {
+		const themes = this.getThemes();
+		const selected =
+			themeId !== undefined
+				? themes.filter((theme) => theme.id === themeId)
+				: themes;
+		if (selected.length === 0) return "";
+		const chunks: string[] = [];
+		for (const theme of selected) {
+			if (theme.tokens && Object.keys(theme.tokens).length > 0) {
+				const decls = Object.entries(theme.tokens)
+					.map(([k, v]) => `  ${k}: ${v};`)
+					.join("\n");
+				chunks.push(
+					`html[data-palette="${theme.id}"], .bk-shell[data-palette="${theme.id}"] {\n${decls}\n}`,
+				);
+			}
+			if (theme.darkTokens && Object.keys(theme.darkTokens).length > 0) {
+				const decls = Object.entries(theme.darkTokens)
+					.map(([k, v]) => `  ${k}: ${v};`)
+					.join("\n");
+				chunks.push(
+					`html[data-palette="${theme.id}"][data-theme="dark"], .bk-shell[data-palette="${theme.id}"][data-theme="dark"] {\n${decls}\n}`,
+				);
+				chunks.push(
+					`@media (prefers-color-scheme: dark) {\n  html[data-palette="${theme.id}"]:not([data-theme="light"]), .bk-shell[data-palette="${theme.id}"]:not([data-theme="light"]) {\n${decls}\n  }\n}`,
+				);
+			}
+			if (theme.css) {
+				chunks.push(theme.css.replace(/<\/style/gi, "<\\/style"));
+			}
+		}
+		return chunks.join("\n\n");
+	}
+
+	getCommands(): ResolvedExtensionCliCommand[] {
+		const byName = new Map<string, ResolvedExtensionCliCommand>();
+		for (const { extension, builtin, settings, projectRoot } of this
+			.extensions) {
+			if (!extension.commands || extension.commands.length === 0) continue;
+			try {
+				assertPermission(
+					extension,
+					"build",
+					"commands",
+					this.securityPolicy,
+					builtin,
+				);
+			} catch (error) {
+				throw wrapExtensionError(extension.name, "commands", error);
+			}
+			for (const cmd of extension.commands) {
+				if (
+					!cmd ||
+					typeof cmd.name !== "string" ||
+					!cmd.name.trim() ||
+					typeof cmd.run !== "function"
+				) {
+					logger.warn(
+						`Ignoring invalid CLI command from extension "${extension.name}" (non-empty "name" and "run" function are required)`,
+					);
+					continue;
+				}
+				const name = cmd.name.trim();
+				const existing = byName.get(name);
+				if (existing && existing.extensionName !== extension.name) {
+					logger.warn(
+						`CLI command "${name}" from extension "${existing.extensionName}" is overridden by "${extension.name}"`,
+					);
+				}
+				const extName = extension.name;
+				const runFn = cmd.run.bind(cmd);
+				byName.set(name, {
+					extensionName: extName,
+					name,
+					description:
+						typeof cmd.description === "string" ? cmd.description.trim() : "",
+					...(typeof cmd.usage === "string" && cmd.usage.trim()
+						? { usage: cmd.usage.trim() }
+						: {}),
+					settings: settings ?? {},
+					projectRoot,
+					run: async (args, ctx) => {
+						const start = performance.now();
+						try {
+							return await runFn(args, ctx);
+						} catch (error) {
+							throw wrapExtensionError(extName, `commands.${name}`, error);
+						} finally {
+							this.recordTiming(extName, `commands.${name}`, start);
+						}
+					},
+				});
+			}
+		}
+		return Array.from(byName.values());
+	}
+
+	findCommand(name: string): ResolvedExtensionCliCommand | undefined {
+		const trimmed = name.trim();
+		if (!trimmed) return undefined;
+		return this.getCommands().find((cmd) => cmd.name === trimmed);
+	}
+
 	async beforeParse(
 		source: string,
 		ctx: ExtensionParseContext,
 	): Promise<string> {
 		let current = source;
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.beforeParse) continue;
 			const start = performance.now();
 			try {
@@ -936,7 +1357,6 @@ export class ExtensionRegistry {
 					"beforeParse",
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 				const next = await extension.beforeParse(current, ctx);
 				if (typeof next === "string") current = next;
@@ -981,7 +1401,7 @@ export class ExtensionRegistry {
 		const cached = this.markdownExtCache.get(markedInstance);
 		if (cached) return cached;
 		const collected: MarkedExtension[] = [];
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.markdown) continue;
 			const start = performance.now();
 			try {
@@ -991,7 +1411,6 @@ export class ExtensionRegistry {
 					"markdown",
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 				const trustHtml = (rawHtml: string): string => {
 					assertPermission(
@@ -1000,7 +1419,6 @@ export class ExtensionRegistry {
 						"markdown.trustHtml",
 						this.securityPolicy,
 						builtin,
-						official,
 					);
 					const stack = this.trustedMarkdownStack.get(options);
 					const store = stack?.[stack.length - 1];
@@ -1067,7 +1485,6 @@ export class ExtensionRegistry {
 					ownerLoaded.extension,
 					this.securityPolicy,
 					ownerLoaded.builtin,
-					ownerLoaded.official,
 				),
 		);
 		let html = sanitize
@@ -1376,7 +1793,7 @@ export class ExtensionRegistry {
 		const defaultLoc: SourceLocation | undefined = lesson.sourceFile
 			? { file: lesson.sourceFile }
 			: undefined;
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.transformLesson) continue;
 			const start = performance.now();
 			try {
@@ -1386,7 +1803,6 @@ export class ExtensionRegistry {
 					"transformLesson",
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 				const next = await extension.transformLesson(current, {
 					options,
@@ -1428,7 +1844,7 @@ export class ExtensionRegistry {
 	): Promise<Chapter> {
 		let current = chapter;
 		const standalone = options.standalone !== false;
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.transformChapter) continue;
 			const start = performance.now();
 			try {
@@ -1438,7 +1854,6 @@ export class ExtensionRegistry {
 					"transformChapter",
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 				const next = await extension.transformChapter(current, {
 					options,
@@ -1476,7 +1891,7 @@ export class ExtensionRegistry {
 	getActivityBarItems(): ResolvedExtensionActivityItem[] {
 		const resolved: ResolvedExtensionActivityItem[] = [];
 		const seen = new Set<string>();
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			// Built-in stdlib extensions never appear in the user extension bar.
 			if (builtin) continue;
 			if (!extension.activityBar) continue;
@@ -1487,7 +1902,6 @@ export class ExtensionRegistry {
 					"activityBar",
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 			} catch (error) {
 				throw wrapExtensionError(extension.name, "activityBar", error);
@@ -1536,7 +1950,7 @@ export class ExtensionRegistry {
 
 	renderSlot(slot: ExtensionSlotName, ctx: ExtensionSlotContext): string {
 		const parts: string[] = [];
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			const fn = extension.slots?.[slot];
 			if (!fn) continue;
 			const start = performance.now();
@@ -1547,7 +1961,6 @@ export class ExtensionRegistry {
 					`slots.${slot}`,
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 				const html = fn(ctx);
 				if (html) {
@@ -1555,7 +1968,6 @@ export class ExtensionRegistry {
 						extension,
 						this.securityPolicy,
 						builtin,
-						official,
 					);
 					parts.push(
 						sanitize
@@ -1582,7 +1994,7 @@ export class ExtensionRegistry {
 		defaultRender: () => string,
 	): string {
 		let current = defaultRender;
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.layout) continue;
 			const prev = current;
 			const layoutFn = extension.layout.bind(extension);
@@ -1596,7 +2008,6 @@ export class ExtensionRegistry {
 						"layout",
 						this.securityPolicy,
 						builtin,
-						official,
 					);
 					return layoutFn({
 						lesson,
@@ -1621,7 +2032,7 @@ export class ExtensionRegistry {
 		defaultRender: () => string,
 	): string {
 		let current = defaultRender;
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.chapterLayout) continue;
 			const prev = current;
 			const layoutFn = extension.chapterLayout.bind(extension);
@@ -1635,7 +2046,6 @@ export class ExtensionRegistry {
 						"chapterLayout",
 						this.securityPolicy,
 						builtin,
-						official,
 					);
 					return layoutFn({
 						chapter,
@@ -1657,7 +2067,7 @@ export class ExtensionRegistry {
 		ctx: ExtensionHtmlContext,
 	): Promise<string> {
 		let current = html;
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.transformHtml) continue;
 			const start = performance.now();
 			try {
@@ -1667,7 +2077,6 @@ export class ExtensionRegistry {
 					"transformHtml",
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 				current = await extension.transformHtml(current, ctx);
 			} catch (error) {
@@ -1681,7 +2090,7 @@ export class ExtensionRegistry {
 
 	async buildEnd(ctx: Omit<ExtensionBuildContext, "emitAsset">): Promise<void> {
 		const standalone = ctx.options.standalone !== false;
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.buildEnd) continue;
 			const start = performance.now();
 			try {
@@ -1691,7 +2100,6 @@ export class ExtensionRegistry {
 					"buildEnd",
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 				await extension.buildEnd({
 					...ctx,
@@ -1715,7 +2123,7 @@ export class ExtensionRegistry {
 		},
 	): Promise<void> {
 		const hot = server.hot ?? { send: () => {} };
-		for (const { extension, builtin, official } of this.extensions) {
+		for (const { extension, builtin } of this.extensions) {
 			if (!extension.configureServer) continue;
 			const start = performance.now();
 			try {
@@ -1725,7 +2133,6 @@ export class ExtensionRegistry {
 					"configureServer",
 					this.securityPolicy,
 					builtin,
-					official,
 				);
 				const cleanup = await extension.configureServer({
 					...server,

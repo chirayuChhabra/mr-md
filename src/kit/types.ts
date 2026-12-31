@@ -8,9 +8,11 @@ import type {
 	Lesson,
 } from "../types.js";
 
+export const MRMD_MIN_EXTENSION_API_VERSION = 1 as const;
 export const MRMD_EXTENSION_API_VERSION = 1 as const;
 
 export const EXTENSION_PERMISSIONS = [
+	"setup",
 	"parse",
 	"blocks",
 	"ast",
@@ -305,9 +307,74 @@ export interface ExtensionMarkdownContext {
 	renderInlineMarkdown: (markdown: string) => string;
 }
 
+export interface ExtensionEmbedInput {
+	src: string;
+	alt?: string;
+	title?: string;
+	location?: SourceLocation;
+}
+
+export interface ExtensionEmbedContext {
+	options: BuildOptions;
+	settings: Record<string, unknown>;
+	projectRoot?: string;
+	lesson?: Lesson;
+	warn: (message: string, location?: SourceLocation) => void;
+}
+
+export type ExtensionEmbedHandler = (
+	embed: ExtensionEmbedInput,
+	ctx: ExtensionEmbedContext,
+) =>
+	| ExtensionBlock
+	| Block
+	| null
+	| undefined
+	| Promise<ExtensionBlock | Block | null | undefined>;
+
+export interface ExtensionLessonBadge {
+	readonly id?: string;
+	readonly label: string;
+	readonly pluralLabel?: string;
+	readonly count?: number;
+	readonly title?: string;
+	readonly icon?: string;
+	readonly minutes?: number;
+	readonly summaryLabel?: string;
+}
+
+export interface ExtensionLessonBadgeContext {
+	options: BuildOptions;
+	settings: Record<string, unknown>;
+	projectRoot?: string;
+}
+
+export interface ExtensionThemeDefinition {
+	readonly label?: string;
+	readonly css?: string;
+	readonly tokens?: Record<string, string>;
+	readonly darkTokens?: Record<string, string>;
+}
+
+export interface ExtensionCliContext {
+	projectRoot: string;
+	settings: Record<string, unknown>;
+	config: Record<string, unknown>;
+}
+
+export interface ExtensionCliCommand {
+	readonly name: string;
+	readonly description: string;
+	readonly usage?: string;
+	run(
+		args: string[],
+		ctx: ExtensionCliContext,
+	): void | number | Promise<void | number>;
+}
+
 export interface MrmdExtension<TSettings = Record<string, unknown>> {
 	readonly name: string;
-	readonly apiVersion?: typeof MRMD_EXTENSION_API_VERSION;
+	readonly apiVersion?: number;
 	/** Execution order bucket relative to normal extensions. */
 	readonly enforce?: "pre" | "post";
 	/** Other extension names that must load and run before this extension. */
@@ -337,6 +404,12 @@ export interface MrmdExtension<TSettings = Record<string, unknown>> {
 		ctx: ExtensionMarkdownContext,
 	): MarkedExtension | MarkedExtension[] | undefined;
 
+	/**
+	 * Embed handlers keyed by lowercase file suffix (e.g. `".ts"`, `".quiz.md"`, `".cards.json"`).
+	 * Longest matching suffix wins.
+	 */
+	embeds?: Record<string, ExtensionEmbedHandler>;
+
 	/** Block renderers keyed by block type (handler object or function shorthand). */
 	// biome-ignore lint/suspicious/noExplicitAny: block handlers accept narrowed block/prop types per key
 	blocks?: Record<string, ExtensionBlockEntry<any, any>>;
@@ -352,6 +425,12 @@ export interface MrmdExtension<TSettings = Record<string, unknown>> {
 		chapter: Chapter,
 		ctx: ExtensionTransformContext,
 	): Chapter | undefined | Promise<Chapter | undefined>;
+
+	/** Contribute lesson badges/metadata chips for chapter indices and lesson headers. */
+	lessonBadges?(
+		lesson: Lesson,
+		ctx: ExtensionLessonBadgeContext,
+	): readonly ExtensionLessonBadge[] | undefined;
 
 	/** Optional user-activated item(s) displayed in mr-md's right-side extension bar. */
 	activityBar?: ExtensionActivityItem | readonly ExtensionActivityItem[];
@@ -370,6 +449,9 @@ export interface MrmdExtension<TSettings = Record<string, unknown>> {
 	/** Override the full chapter index HTML shell. */
 	chapterLayout?(ctx: ExtensionChapterLayoutContext): string;
 
+	/** When `true`, custom `layout` / `chapterLayout` hooks opt into SPA navigation. */
+	readonly spaLayout?: boolean;
+
 	/** Post-process final rendered HTML for a lesson or chapter page. */
 	transformHtml?(
 		html: string,
@@ -379,11 +461,17 @@ export interface MrmdExtension<TSettings = Record<string, unknown>> {
 	/** Path(s) to CSS files (resolved relative to extension package/file) to copy & link. */
 	styles?: string[];
 
+	/** Custom themes/palettes keyed by lowercase theme ID (`/^[a-z0-9][a-z0-9-]*$/`). */
+	themes?: Record<string, ExtensionThemeDefinition>;
+
 	/** Path to a browser JS/TS entry file to bundle/copy into out/assets/ext/. */
 	clientEntry?: string;
 
 	/** Emit extra files into outDir after build completes. */
 	buildEnd?(ctx: ExtensionBuildContext): void | Promise<void>;
+
+	/** Register extension-provided CLI subcommands. */
+	commands?: readonly ExtensionCliCommand[];
 
 	/** Attach dev-server HTTP routes and HMR broadcasts during `mr-md dev`. */
 	configureServer?(
@@ -531,6 +619,21 @@ export interface MrmdServicesApi {
 	when: <T>(key: string, listener: (value: T) => void) => () => void;
 }
 
+export type MrmdTransientCloseReason = "back" | "navigation";
+
+export interface MrmdTransientView {
+	kind: string;
+	id?: string;
+	close?: (reason: MrmdTransientCloseReason) => void;
+	onDismiss?: (reason?: MrmdTransientCloseReason) => void;
+}
+
+export interface MrmdHistoryApi {
+	openTransient: (view: MrmdTransientView) => void;
+	dismissTransient: (kind: string) => void;
+	forgetTransient: (kind: string) => void;
+}
+
 export interface MrmdClientSdk {
 	registerExtension: (
 		name: string,
@@ -553,6 +656,7 @@ export interface MrmdClientSdk {
 	readonly ui: MrmdUiApi;
 	readonly state: MrmdStateApi;
 	readonly services: MrmdServicesApi;
+	readonly history: MrmdHistoryApi;
 }
 
 declare global {

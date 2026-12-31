@@ -1,4 +1,8 @@
-import type { ClientExtensionLifecycle, MrmdClientSdk } from "../kit/types.js";
+import type {
+	ClientExtensionLifecycle,
+	MrmdClientSdk,
+	MrmdHistoryApi,
+} from "../kit/types.js";
 import { bkIsPhone, bkWatchDevice } from "./device.js";
 import {
 	markClientRuntimeReady,
@@ -16,7 +20,7 @@ import { lessonHistory } from "./lesson-history.js";
 import { bkInitMedia, bkWireMedia } from "./media.js";
 import { bkApplyPageSettings } from "./presentation.js";
 import { bkInitRouter, navigateTo } from "./router.js";
-import { createMrmdClientSdk, type InternalHistoryApi } from "./sdk.js";
+import { createMrmdClientSdk } from "./sdk.js";
 import type { MrMdWindow } from "./shared/contracts.js";
 import { bkBroadcastTheme, bkWireThemeControls } from "./theme.js";
 import {
@@ -75,10 +79,17 @@ function initOnPageLoad(): void {
 	mountClientExtensions();
 }
 
-const historyApi: InternalHistoryApi = (() => {
+const historyApi: MrmdHistoryApi = (() => {
 	const h = lessonHistory();
 	return {
-		openTransient: (view) => h.openTransient(view),
+		openTransient: (view) =>
+			h.openTransient({
+				kind: view.kind,
+				close: (reason) => {
+					view.close?.(reason);
+					view.onDismiss?.(reason);
+				},
+			}),
 		dismissTransient: (kind) => h.dismissTransient(kind),
 		forgetTransient: (kind) => h.forgetTransient(kind),
 	};
@@ -86,8 +97,6 @@ const historyApi: InternalHistoryApi = (() => {
 
 type RuntimeMrMarkdown = MrmdClientSdk & {
 	__registerIsland: typeof registerClientIsland;
-	/** Internal transient-history bridge kept at runtime for first-party overlays. */
-	history: InternalHistoryApi;
 };
 
 const sdk = createMrmdClientSdk({
@@ -98,7 +107,6 @@ const sdk = createMrmdClientSdk({
 (window as Window & { MrMarkdown?: RuntimeMrMarkdown }).MrMarkdown =
 	Object.assign(sdk, {
 		__registerIsland: registerClientIsland,
-		history: historyApi,
 	});
 
 // Replay any extensions or standalone islands registered before window.MrMarkdown initialized.
