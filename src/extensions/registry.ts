@@ -99,10 +99,7 @@ export interface ResolvedExtensionCliCommand {
 	readonly usage?: string;
 	readonly settings: Record<string, unknown>;
 	readonly projectRoot?: string;
-	run(
-		args: string[],
-		ctx: ExtensionCliContext,
-	): void | number | Promise<void | number>;
+	run(args: string[], ctx: ExtensionCliContext): Promise<undefined | number>;
 }
 
 const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
@@ -1323,7 +1320,8 @@ export class ExtensionRegistry {
 					run: async (args, ctx) => {
 						const start = performance.now();
 						try {
-							return await runFn(args, ctx);
+							const result = await runFn(args, ctx);
+							return typeof result === "number" ? result : undefined;
 						} catch (error) {
 							throw wrapExtensionError(extName, `commands.${name}`, error);
 						} finally {

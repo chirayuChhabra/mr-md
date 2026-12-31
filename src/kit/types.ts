@@ -369,7 +369,7 @@ export interface ExtensionCliCommand {
 	run(
 		args: string[],
 		ctx: ExtensionCliContext,
-	): void | number | Promise<void | number>;
+	): void | number | Promise<undefined | number> | Promise<void>;
 }
 
 export interface MrmdExtension<TSettings = Record<string, unknown>> {
