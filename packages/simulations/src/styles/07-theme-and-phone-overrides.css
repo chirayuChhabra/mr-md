@@ -1,0 +1,150 @@
+/* ─── Phone Simulation Notices & Defense ──────────────────────────────────── */
+
+.bk-phone-sim-notice {
+	display: none;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 24px 20px;
+	margin: 0;
+	background: color-mix(in srgb, var(--paper) 92%, var(--bg));
+	border-top: 1px solid var(--line);
+	border-bottom: 1px solid var(--line);
+	text-align: center;
+	color: var(--ink);
+}
+.bk-phone-sim-notice-title {
+	font-family: var(--font-sans);
+	font-size: 14px;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+	color: var(--ink);
+	margin-bottom: 6px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+}
+.bk-phone-sim-notice-text {
+	font-family: var(--font-sans);
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--muted);
+	max-width: 380px;
+	margin: 0 auto;
+}
+.bk-phone-sim-label {
+	margin-bottom: 12px;
+	font: 600 16px/1.4 var(--font-sans);
+}
+
+/* ─── UI Themes (Neo & Playful) ─────────────────────────────────────────────── */
+
+html[data-ui="neo"] .bk-object--maximized .bk-sim-inspector {
+	border-left: 1.5px solid var(--line-strong, var(--line));
+	background: var(--paper);
+}
+html[data-ui="neo"] .bk-expanded-sim-select,
+html[data-ui="neo"] .bk-expanded-back {
+	border-radius: 0;
+	border-width: 1.5px;
+	border-color: var(--line-strong, var(--line));
+}
+html[data-ui="neo"] .bk-sim-tablist {
+	border-bottom: 1.5px solid var(--line-strong, var(--line));
+}
+html[data-ui="neo"] .bk-sim-tab::after {
+	border-radius: 0;
+}
+
+html[data-ui="playful"] .bk-object--maximized .bk-sim-inspector {
+	border-left: 2px solid var(--line);
+}
+html[data-ui="playful"] .bk-expanded-sim-select,
+html[data-ui="playful"] .bk-expanded-back {
+	border-radius: 8px;
+}
+html[data-ui="playful"] .bk-sim-tablist {
+	border-bottom: 2px solid var(--line);
+}
+html[data-ui="playful"] .bk-sim-tab::after {
+	border-radius: 4px 4px 0 0;
+}
+
+/* ─── Responsive & Phone Policies ───────────────────────────────────────────── */
+
+@media (max-width: 1024px), ((max-height: 500px) and (pointer: coarse)) {
+	.bk-sim-inspector {
+		overscroll-behavior: contain;
+	}
+}
+
+@media (max-width: 767px), ((max-height: 500px) and (pointer: coarse)) {
+	.bk-sim-inspector {
+		overscroll-behavior: contain;
+	}
+
+	/* Hide maximize/fullscreen actions and inspector on phone */
+	.bk-object-maximize[data-bk-lab-entry],
+	.bk-steps-object .bk-object-maximize,
+	.bk-expanded-back,
+	.bk-sim-inspector,
+	.bk-object--world .bk-world-fullscreen {
+		display: none !important;
+	}
+
+	/* Simulation gating on phone */
+	.bk-phone-sim-notice {
+		display: block;
+	}
+	.bk-embed-interactive:has(+ .bk-phone-sim-notice),
+	.bk-embed-interactive:has(.bk-phone-sim-notice),
+	.bk-object:has(.bk-phone-sim-notice) .bk-embed-frame iframe,
+	.bk-steps-frame:has(+ .bk-phone-sim-notice) iframe {
+		display: none !important;
+	}
+
+	/* Phone notice card layout overrides */
+	.bk-object:has(.bk-phone-sim-notice) {
+		margin-block: 24px;
+		box-shadow: none;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+	}
+	.bk-object:has(.bk-phone-sim-notice) > .bk-object-header {
+		padding: 16px 20px 0;
+		border: 0;
+		background: transparent;
+	}
+	.bk-object:has(.bk-phone-sim-notice) .bk-object-kicker {
+		display: none;
+	}
+	.bk-phone-sim-notice {
+		padding: 20px;
+		text-align: left;
+		border: 0;
+		background: var(--paper);
+	}
+	.bk-phone-sim-notice-title {
+		justify-content: flex-start;
+		font-size: 15px;
+		line-height: 1.4;
+		margin-bottom: 8px;
+	}
+	.bk-phone-sim-notice-body {
+		max-width: 32ch;
+		font-size: 14px;
+		line-height: 1.6;
+	}
+}
+
+html[data-is-phone="true"] .bk-object-maximize[data-bk-lab-entry],
+html[data-is-phone="true"] .bk-steps-object .bk-object-maximize,
+html[data-is-phone="true"] .bk-expanded-back,
+html[data-is-phone="true"] .bk-sim-inspector,
+html[data-is-phone="true"] .bk-object--world .bk-world-fullscreen {
+	display: none !important;
+}
+
+html[data-is-phone="true"] .bk-phone-sim-notice {
+	display: block;
+}

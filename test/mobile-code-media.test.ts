@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import puppeteer from "puppeteer";
 import { renderMedia } from "../src/renderer/blocks/media.js";
 import { pageCSS, rawThemeCSS } from "../src/renderer/templates/assets.js";
@@ -27,12 +28,16 @@ describe("Mobile & Touch Code / Media Experience", () => {
 		expect(result.html).toContain('preload="metadata"');
 	});
 
-	test("theme.css defines 16px font on coarse pointer and suppresses phone maximize", () => {
+	test("theme.css and runner.css define 16px font on coarse pointer and suppress phone maximize", () => {
 		const css = rawThemeCSS();
+		const runnerCss = readFileSync(
+			resolve("packages/code-runner/dist/styles/runner.css"),
+			"utf8",
+		);
 
-		// Touch font size (16px prevents iOS Safari autozoom)
-		expect(css).toContain("pointer: coarse");
-		expect(css).toContain("font-size: 16px !important");
+		// Touch font size (16px prevents iOS Safari autozoom in code runner editor)
+		expect(runnerCss).toContain("pointer: coarse");
+		expect(runnerCss).toContain("font-size: 16px !important");
 
 		// Phone policy matching
 		expect(css).toContain(
@@ -67,7 +72,10 @@ describe("Mobile & Touch Code / Media Experience", () => {
 					hasTouch: true,
 				});
 
-				const mobileCss = "";
+				const mobileCss = readFileSync(
+					resolve("packages/code-runner/dist/styles/runner.css"),
+					"utf8",
+				);
 				const themeCss = pageCSS();
 
 				await page.setContent(`
