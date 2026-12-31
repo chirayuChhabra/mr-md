@@ -248,34 +248,86 @@ function compactObject<T extends Record<string, unknown>>(obj: T): T {
 
 const transformedBlocks = new WeakSet<object>();
 
-function resolveSimulationBlock(
-	block: ExtensionBlock,
-	options: BuildOptions,
-): SimulationBlock | WorldBlock | StepsBlock {
-	const src = getBlockSrc(block);
-	const inline = extractExtensionOptions(
-		block.props ?? {},
-	) as SimulationOptions &
-		WorldOptions &
-		StepsOptions & { dependencies?: string[]; type?: string };
-	const fileConfig =
-		!transformedBlocks.has(block) && isSimScriptPath(src)
-			? loadSimulationConfig(src, options)
-			: null;
+function mergeNestedProps(
+	fileConfig: Record<string, unknown> | null | undefined,
+	inline: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+	if (!fileConfig?.props && !inline.props) return undefined;
+	return {
+		...((fileConfig?.props as Record<string, unknown> | undefined) ?? {}),
+		...((inline.props as Record<string, unknown> | undefined) ?? {}),
+	};
+}
 
-	const effectiveType = fileConfig?.type ?? inline.type;
-	if (effectiveType === "world") {
-		return resolveWorldBlock({ ...block, name: "world" }, options);
-	}
-	if (effectiveType === "steps") {
-		return resolveStepsBlock({ ...block, name: "steps" }, options);
-	}
+function buildStepsBlock(
+	src: string,
+	inline: StepsOptions & { dependencies?: string[] },
+	fileConfig: SimulationConfig | null,
+): StepsBlock {
+	const props = mergeNestedProps(
+		fileConfig as Record<string, unknown> | null,
+		inline as Record<string, unknown>,
+	);
+	const merged = {
+		...fileConfig,
+		...inline,
+		...(props ? { props } : {}),
+	};
+	validateSimulationConfig(merged, src || "steps");
+	return {
+		type: "steps",
+		src,
+		label: inline.label ?? fileConfig?.label,
+		caption: inline.caption ?? fileConfig?.caption,
+		steps: inline.steps ?? fileConfig?.steps ?? [],
+		props,
+		tunables: inline.tunables ?? fileConfig?.tunables,
+		actions: inline.actions ?? fileConfig?.actions,
+		presets: inline.presets ?? fileConfig?.presets,
+		advancedControls: inline.advancedControls ?? fileConfig?.advancedControls,
+		telemetry: inline.telemetry ?? fileConfig?.telemetry,
+		measurements: inline.measurements ?? fileConfig?.measurements,
+		height: inline.height ?? fileConfig?.height,
+		accent: inline.accent ?? fileConfig?.accent ?? "blue",
+		dependencies: inline.dependencies ?? fileConfig?.dependencies,
+		kicker: inline.kicker ?? fileConfig?.kicker,
+		voice: inline.voice ?? fileConfig?.voice,
+		audio: inline.audio ?? fileConfig?.audio,
+	} as StepsBlock;
+}
 
+function buildWorldBlock(
+	src: string,
+	inline: WorldOptions & { dependencies?: string[] },
+	fileConfig: WorldConfig | null,
+	skipFileMerge = false,
+): WorldBlock {
+	const normalized = normalizeWorldOptions(
+		inline,
+		inline.height ?? 480,
+		fileConfig,
+		skipFileMerge,
+	);
+	validateSimulationConfig(normalized, src || "world");
+	return {
+		type: "world",
+		src,
+		dependencies: inline.dependencies ?? fileConfig?.dependencies,
+		...normalized,
+	} as WorldBlock;
+}
+
+function buildSimulationBlock(
+	src: string,
+	inline: SimulationOptions & { dependencies?: string[] },
+	fileConfig: SimulationConfig | null,
+	skipFileMerge = false,
+): SimulationBlock {
 	const normalized = normalizeSimulationOptions(
 		inline,
 		inline.height,
 		fileConfig,
-		transformedBlocks.has(block),
+		skipFileMerge,
 	);
 	validateSimulationConfig(normalized, src || "simulation");
 	return {
@@ -286,6 +338,37 @@ function resolveSimulationBlock(
 	} as SimulationBlock;
 }
 
+function resolveSimulationBlock(
+	block: ExtensionBlock,
+	options: BuildOptions,
+): SimulationBlock | WorldBlock | StepsBlock {
+	const src = getBlockSrc(block);
+	const inline = extractExtensionOptions(
+		block.props ?? {},
+	) as SimulationOptions &
+		WorldOptions &
+		StepsOptions & { dependencies?: string[]; type?: string };
+	const skipFileMerge = transformedBlocks.has(block);
+	const fileConfig =
+		!skipFileMerge && isSimScriptPath(src)
+			? loadSimulationConfig(src, options)
+			: null;
+
+	const effectiveType = fileConfig?.type ?? inline.type;
+	if (effectiveType === "world") {
+		return buildWorldBlock(
+			src,
+			inline,
+			fileConfig as WorldConfig | null,
+			skipFileMerge,
+		);
+	}
+	if (effectiveType === "steps") {
+		return buildStepsBlock(src, inline, fileConfig);
+	}
+	return buildSimulationBlock(src, inline, fileConfig, skipFileMerge);
+}
+
 function resolveWorldBlock(
 	block: ExtensionBlock,
 	options: BuildOptions,
@@ -294,24 +377,13 @@ function resolveWorldBlock(
 	const inline = extractExtensionOptions(block.props ?? {}) as WorldOptions & {
 		dependencies?: string[];
 	};
+	const skipFileMerge = transformedBlocks.has(block);
 	const fileConfig = (
-		!transformedBlocks.has(block) && isSimScriptPath(src)
+		!skipFileMerge && isSimScriptPath(src)
 			? loadSimulationConfig(src, options)
 			: null
 	) as WorldConfig | null;
-	const normalized = normalizeWorldOptions(
-		inline,
-		inline.height ?? 480,
-		fileConfig,
-		transformedBlocks.has(block),
-	);
-	validateSimulationConfig(normalized, src || "world");
-	return {
-		type: "world",
-		src,
-		dependencies: inline.dependencies ?? fileConfig?.dependencies,
-		...normalized,
-	} as WorldBlock;
+	return buildWorldBlock(src, inline, fileConfig, skipFileMerge);
 }
 
 function resolveStepsBlock(
@@ -326,35 +398,7 @@ function resolveStepsBlock(
 		!transformedBlocks.has(block) && isSimScriptPath(src)
 			? loadSimulationConfig(src, options)
 			: null;
-	const merged = {
-		...fileConfig,
-		...inline,
-		props:
-			inline.props || fileConfig?.props
-				? { ...(fileConfig?.props ?? {}), ...(inline.props ?? {}) }
-				: undefined,
-	};
-	validateSimulationConfig(merged, src || "steps");
-	return {
-		type: "steps",
-		src,
-		label: inline.label ?? fileConfig?.label,
-		caption: inline.caption ?? fileConfig?.caption,
-		steps: inline.steps ?? fileConfig?.steps ?? [],
-		props: merged.props,
-		tunables: inline.tunables ?? fileConfig?.tunables,
-		actions: inline.actions ?? fileConfig?.actions,
-		presets: inline.presets ?? fileConfig?.presets,
-		advancedControls: inline.advancedControls ?? fileConfig?.advancedControls,
-		telemetry: inline.telemetry ?? fileConfig?.telemetry,
-		measurements: inline.measurements ?? fileConfig?.measurements,
-		height: inline.height ?? fileConfig?.height,
-		accent: inline.accent ?? fileConfig?.accent ?? "blue",
-		dependencies: inline.dependencies ?? fileConfig?.dependencies,
-		kicker: inline.kicker ?? fileConfig?.kicker,
-		voice: inline.voice ?? fileConfig?.voice,
-		audio: inline.audio ?? fileConfig?.audio,
-	} as StepsBlock;
+	return buildStepsBlock(src, inline, fileConfig);
 }
 
 function resolveAnimationBlock(block: ExtensionBlock): AnimationBlock {
@@ -425,53 +469,31 @@ function transformBlock(block: AnyBlock, options: BuildOptions): Block {
 		const { type: _t, src: blockSrc, ...inlineRest } = block;
 		const cleanInline = compactObject(inlineRest);
 		if (nextType === "simulation") {
-			const normalized = normalizeSimulationOptions(
-				cleanInline,
-				typeof block.height === "number" ? block.height : undefined,
+			const resultBlock = buildSimulationBlock(
+				blockSrc,
+				cleanInline as SimulationOptions & { dependencies?: string[] },
 				fileConfig,
-			);
-			validateSimulationConfig(normalized, blockSrc);
-			const resultBlock = {
-				type: "simulation",
-				src: blockSrc,
-				dependencies:
-					(cleanInline.dependencies as string[] | undefined) ??
-					fileConfig?.dependencies,
-				...normalized,
-			} as unknown as Block;
+			) as unknown as Block;
 			transformedBlocks.add(resultBlock);
 			return resultBlock;
 		}
 		if (nextType === "world") {
-			const normalized = normalizeWorldOptions(
-				cleanInline,
-				typeof block.height === "number" ? block.height : undefined,
+			const resultBlock = buildWorldBlock(
+				blockSrc,
+				cleanInline as WorldOptions & { dependencies?: string[] },
 				fileConfig as WorldConfig | null,
-			);
-			validateSimulationConfig(normalized, blockSrc);
-			const resultBlock = {
-				type: "world",
-				src: blockSrc,
-				dependencies:
-					(cleanInline.dependencies as string[] | undefined) ??
-					fileConfig?.dependencies,
-				...normalized,
-			} as unknown as Block;
+			) as unknown as Block;
 			transformedBlocks.add(resultBlock);
 			return resultBlock;
 		}
+		const mergedProps = mergeNestedProps(
+			fileConfig as Record<string, unknown> | null,
+			cleanInline,
+		);
 		const mergedSteps: Record<string, unknown> = {
 			...(fileConfig ?? {}),
 			...cleanInline,
-			...(fileConfig?.props || cleanInline.props
-				? {
-						props: {
-							...(fileConfig?.props ?? {}),
-							...((cleanInline.props as Record<string, unknown> | undefined) ??
-								{}),
-						},
-					}
-				: {}),
+			...(mergedProps ? { props: mergedProps } : {}),
 		};
 		const { type: rawStepType, ...stepsToValidate } = mergedSteps;
 		validateSimulationConfig(
@@ -509,19 +531,15 @@ function transformBlock(block: AnyBlock, options: BuildOptions): Block {
 		if (effectiveBlock.name !== "animation" && isSimScriptPath(src)) {
 			const fileConfig = loadSimulationConfig(src, options);
 			const inline = extractExtensionOptions(effectiveBlock.props ?? {});
+			const mergedProps = mergeNestedProps(
+				fileConfig as Record<string, unknown> | null,
+				inline,
+			);
 			const merged: Record<string, unknown> = {
 				...(fileConfig ?? {}),
 				...inline,
 				src,
-				...(fileConfig?.props || inline.props
-					? {
-							props: {
-								...(fileConfig?.props ?? {}),
-								...((inline.props as Record<string, unknown> | undefined) ??
-									{}),
-							},
-						}
-					: {}),
+				...(mergedProps ? { props: mergedProps } : {}),
 			};
 			const { type: rawType, ...mergedRest } = merged;
 			const normalizedType = rawType === "simulation" ? "block" : rawType;
@@ -531,10 +549,11 @@ function transformBlock(block: AnyBlock, options: BuildOptions): Block {
 					: mergedRest,
 				src,
 			);
+			const effectiveType = fileConfig?.type ?? inline.type;
 			const nextName =
 				effectiveBlock.name === "simulation" &&
-				(fileConfig?.type === "world" || fileConfig?.type === "steps")
-					? fileConfig.type
+				(effectiveType === "world" || effectiveType === "steps")
+					? effectiveType
 					: effectiveBlock.name;
 			const resultBlock = {
 				...effectiveBlock,
@@ -612,70 +631,35 @@ export function simulationsExtension(
 						const fileConfig = loadSimulationConfig(href, options);
 						const caption = text || undefined;
 						if (fileConfig?.type === "world") {
-							const normalized = normalizeWorldOptions(
+							const worldBlock = buildWorldBlock(
+								href,
 								caption && !fileConfig.caption ? { caption } : {},
-								fileConfig.height ?? 480,
 								fileConfig as WorldConfig,
 							);
-							validateSimulationConfig(normalized, href);
 							return trustHtml(
-								renderWorld(
-									{
-										type: "world",
-										src: href,
-										dependencies: fileConfig.dependencies,
-										...normalized,
-									} as WorldBlock,
-									idx,
-									options,
-									renderInlineMarkdown,
-								).html,
+								renderWorld(worldBlock, idx, options, renderInlineMarkdown)
+									.html,
 							);
 						}
 						if (fileConfig?.type === "steps") {
-							const stepsBlock: StepsBlock = {
-								type: "steps",
-								src: href,
-								label: fileConfig.label || caption,
-								caption: fileConfig.caption,
-								steps: fileConfig.steps ?? [],
-								props: fileConfig.props,
-								tunables: fileConfig.tunables,
-								actions: fileConfig.actions,
-								presets: fileConfig.presets,
-								advancedControls: fileConfig.advancedControls,
-								telemetry: fileConfig.telemetry,
-								measurements: fileConfig.measurements,
-								height: fileConfig.height,
-								accent: fileConfig.accent ?? "blue",
-								dependencies: fileConfig.dependencies,
-								kicker: fileConfig.kicker,
-								voice: fileConfig.voice,
-								audio: fileConfig.audio,
-							};
+							const stepsBlock = buildStepsBlock(
+								href,
+								caption && !fileConfig.label ? { label: caption } : {},
+								fileConfig,
+							);
 							return trustHtml(
 								renderSteps(stepsBlock, idx, options, renderInlineMarkdown)
 									.html,
 							);
 						}
-						const normalized = normalizeSimulationOptions(
+						const simBlock = buildSimulationBlock(
+							href,
 							caption && !fileConfig?.caption ? { caption } : {},
-							fileConfig?.height,
 							fileConfig,
 						);
-						validateSimulationConfig(normalized, href);
 						return trustHtml(
-							renderSimulation(
-								{
-									type: "simulation",
-									src: href,
-									dependencies: fileConfig?.dependencies,
-									...normalized,
-								} as SimulationBlock,
-								idx,
-								options,
-								renderInlineMarkdown,
-							).html,
+							renderSimulation(simBlock, idx, options, renderInlineMarkdown)
+								.html,
 						);
 					},
 				},

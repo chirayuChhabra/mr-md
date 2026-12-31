@@ -232,7 +232,7 @@ describe("simulations extension audit regressions", () => {
 			"utf-8",
 		);
 		const deviceHandler = entrySource.match(
-			/on\("device",[\s\S]*?\}\);/,
+			/(?:onDevice:\s*\(|on\("device",)[\s\S]*?(?:\n\t\},|\}\);)/,
 		);
 		expect(deviceHandler?.[0]).toBeTruthy();
 		expect(deviceHandler?.[0]).not.toContain("bkInitTelemetry");

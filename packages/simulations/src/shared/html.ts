@@ -1,3 +1,7 @@
+import { escapeScriptJson } from "mr-md/kit";
+
+export { escapeScriptJson };
+
 export function escHtml(str: string): string {
 	return str
 		.replace(/&/g, "&amp;")
@@ -9,15 +13,6 @@ export function escHtml(str: string): string {
 
 export function escAttr(str: string): string {
 	return escHtml(str);
-}
-
-export function escapeScriptJson(value: unknown): string {
-	return JSON.stringify(value)
-		.replace(/</g, "\\u003c")
-		.replace(/>/g, "\\u003e")
-		.replace(/&/g, "\\u0026")
-		.replace(/\u2028/g, "\\u2028")
-		.replace(/\u2029/g, "\\u2029");
 }
 
 export function mdInline(

@@ -10,6 +10,7 @@ import {
 	type Block,
 	defineBlock,
 	defineExtension,
+	escapeScriptJson,
 	escAttr,
 	type Lesson,
 	type MrmdExtension,
@@ -170,15 +171,6 @@ function isWithinBaseDir(baseDir: string, candidate: string): boolean {
 	return (
 		rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
 	);
-}
-
-function escapeScriptJson(value: unknown): string {
-	return JSON.stringify(value)
-		.replace(/</g, "\\u003c")
-		.replace(/>/g, "\\u003e")
-		.replace(/&/g, "\\u0026")
-		.replace(/\u2028/g, "\\u2028")
-		.replace(/\u2029/g, "\\u2029");
 }
 
 const MARIMO_FENCE_RE =

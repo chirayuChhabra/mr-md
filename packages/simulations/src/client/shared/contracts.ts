@@ -6,7 +6,6 @@ export interface SimulationFigureElement extends HTMLElement {
 
 export interface MrMdWindow extends Window {
 	__bk_wired_once?: boolean;
-	__bk_sims_ext_wired?: boolean;
 	__bkActiveWorldFigure?: HTMLElement | null;
 	__bk_world_wired?: boolean;
 	__bk_world_resize_wired?: boolean;

@@ -1,3 +1,4 @@
+import { escapeScriptJson, escAttr, escHtml } from "mr-md/kit";
 import {
 	buildMarimoIframeDoc,
 	renderMarimoIslandElements,
@@ -11,26 +12,6 @@ import {
 	stripDuplicateImportsFromCell,
 	validatePythonSyntax,
 } from "./python-analyzer.js";
-
-function escHtml(s: string): string {
-	return s
-		.replace(/&/g, "&amp;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;");
-}
-
-function escAttr(s: string): string {
-	return escHtml(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-
-function escapeScriptJson(value: unknown): string {
-	return JSON.stringify(value)
-		.replace(/</g, "\\u003c")
-		.replace(/>/g, "\\u003e")
-		.replace(/&/g, "\\u0026")
-		.replace(/\u2028/g, "\\u2028")
-		.replace(/\u2029/g, "\\u2029");
-}
 
 export type { MarimoCellInfo };
 export { extractMarimoCellInfos, hashMarimoCells, validatePythonSyntax };

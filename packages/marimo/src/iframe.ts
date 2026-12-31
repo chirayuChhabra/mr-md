@@ -1,3 +1,4 @@
+import { escapeScriptJson } from "mr-md/kit";
 import { buildMarimoWorkerPrebootScript } from "./accel.js";
 import { MARIMO_BK_UI_CSS, resolveMarimoAssetUrls } from "./theme.js";
 
@@ -250,7 +251,7 @@ ${islandsHtml}
 </div>
 <script>
 (function() {
-  var frameId = ${JSON.stringify(frameId)};
+  var frameId = ${escapeScriptJson(frameId)};
   var rootEl = document.documentElement;
   var container = document.getElementById("bk-marimo-root");
   var currentMode = "light";
@@ -261,7 +262,7 @@ ${islandsHtml}
   function getMarimoModule() {
     if (!marimoModulePromise) {
       var entry = document.querySelector('script[data-bk-marimo-entry="true"]');
-      var url = entry ? entry.src : ${JSON.stringify(assetUrls.jsUrl)};
+      var url = entry ? entry.src : ${escapeScriptJson(assetUrls.jsUrl)};
       marimoModulePromise = import(url);
     }
     return marimoModulePromise;

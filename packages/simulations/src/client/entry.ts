@@ -1,7 +1,6 @@
-import { registerExtension, useMrmd } from "mr-md/kit/client";
+import { setupExtension } from "mr-md/kit/client";
 import { bkIsPhone } from "./device.js";
 import { bkInitInspectors } from "./inspector.js";
-import type { MrMdWindow } from "./shared/contracts.js";
 import { bkInitSimControls, bkWireSimControls } from "./simulation.js";
 import { bkInitSteps, bkUnmountSteps, bkWireSteps } from "./steps.js";
 import { bkInitTelemetry, bkWireTelemetry } from "./telemetry.js";
@@ -153,19 +152,16 @@ function initAll(): void {
 	initManagedInteractiveFrames();
 }
 
-function wireOnce(): void {
-	const win = window as MrMdWindow;
-	if (win.__bk_sims_ext_wired) return;
-	win.__bk_sims_ext_wired = true;
-
-	bkWireSimControls();
-	bkWireTelemetry();
-	bkWireSteps();
-	bkWireWorldPortals();
-	bkWireWorkspace();
-	wireManagedInteractiveFrames();
-
-	registerExtension("@mr-md/simulations", {
+setupExtension("@mr-md/simulations", {
+	boot: () => {
+		bkWireSimControls();
+		bkWireTelemetry();
+		bkWireSteps();
+		bkWireWorldPortals();
+		bkWireWorkspace();
+		wireManagedInteractiveFrames();
+	},
+	lifecycle: {
 		beforeSwap: () => {
 			bkCollapseLab(true);
 			bkExitWorld(undefined, { fromPopstate: true, immediate: true });
@@ -173,11 +169,9 @@ function wireOnce(): void {
 				bkUnmountSteps(card as HTMLElement);
 			}
 		},
-	});
-
-	const mrmd = useMrmd();
-	mrmd.on("navigate", initAll);
-	mrmd.on("device", ({ isPhone }) => {
+	},
+	init: initAll,
+	onDevice: ({ isPhone }) => {
 		if (isPhone) {
 			bkCollapseLab();
 			bkExitWorld();
@@ -186,16 +180,5 @@ function wireOnce(): void {
 		bkInitSteps();
 		bkInitWorldPortals();
 		initManagedInteractiveFrames();
-	});
-}
-
-function boot(): void {
-	wireOnce();
-	initAll();
-}
-
-if (document.readyState === "loading") {
-	document.addEventListener("DOMContentLoaded", boot);
-} else {
-	boot();
-}
+	},
+});
