@@ -67,19 +67,47 @@ export function scaffoldExtension(
 				name: packageName,
 				version: "0.1.0",
 				type: "module",
-				main: "./src/index.ts",
+				main: "./dist/index.js",
+				types: "./dist/index.d.ts",
 				exports: {
-					".": "./src/index.ts",
+					".": {
+						types: "./dist/index.d.ts",
+						import: "./dist/index.js",
+						default: "./dist/index.js",
+					},
 				},
+				files: ["dist"],
 				"mr-md": {
 					extension: true,
 				},
 				scripts: {
+					build:
+						"bun build ./src/index.ts --outdir ./dist --target node --format esm --external mr-md && bun build ./src/client.ts --outdir ./dist --target browser --format esm --external mr-md/kit/client",
+					typecheck: "bunx tsc --noEmit",
 					test: "bun test",
 				},
 				peerDependencies: {
-					"mr-md": ">=4.0.0-alpha.0",
+					"mr-md": ">=4.0.0-alpha.4",
 				},
+			},
+			null,
+			2,
+		)}\n`,
+		"tsconfig.json": `${JSON.stringify(
+			{
+				compilerOptions: {
+					target: "ES2022",
+					module: "NodeNext",
+					moduleResolution: "NodeNext",
+					rootDir: "./src",
+					outDir: "./dist",
+					declaration: true,
+					strict: true,
+					esModuleInterop: true,
+					skipLibCheck: true,
+				},
+				include: ["src/**/*.ts", "test/**/*.ts"],
+				exclude: ["node_modules", "dist"],
 			},
 			null,
 			2,
@@ -88,7 +116,7 @@ export function scaffoldExtension(
 
 export default defineExtension({
 	name: ${pkgLit},
-	clientEntry: "./src/client.ts",
+	clientEntry: "./dist/client.js",
 	blocks: {
 		[${blockLit}]: defineBlock({
 			island: { hydrate: "visible" },
@@ -105,18 +133,20 @@ export default defineExtension({
 	},
 });
 `,
-		"src/client.ts": `import { registerExtension, useMrmd } from "mr-md/kit/client";
+		"src/client.ts": `import { setupExtension, useMrmd } from "mr-md/kit/client";
 
-registerExtension(${pkgLit}, {
-	mount(el, props) {
-		const mrmd = useMrmd();
-		el.dataset.mountedOn = mrmd.page.slug;
-		if (typeof props.title === "string") {
-			el.dataset.hydratedTitle = props.title;
-		}
-		return () => {
-			delete el.dataset.mountedOn;
-		};
+setupExtension(${pkgLit}, {
+	lifecycle: {
+		mount(el, props) {
+			const mrmd = useMrmd();
+			el.dataset.mountedOn = mrmd.page.slug;
+			if (typeof props.title === "string") {
+				el.dataset.hydratedTitle = props.title;
+			}
+			return () => {
+				delete el.dataset.mountedOn;
+			};
+		},
 	},
 });
 `,
@@ -149,7 +179,7 @@ describe(${pkgLit}, () => {
 		"playground/01-demo.md": `# ${blockName} Demo
 
 :::${blockName} title="Interactive Block"
-Edit **src/index.ts** and run \`mr-md dev playground\`.
+Edit **src/index.ts**, run \`bun run build\`, and preview with \`mr-md dev playground\`.
 :::
 `,
 	};
@@ -177,7 +207,7 @@ function isMrmdResolvableFrom(dir: string): boolean {
 export async function runExt(args: string[]): Promise<void> {
 	if (args.includes("--help") || args.includes("-h")) {
 		console.log(
-			"Usage: mr-md ext create <name> [parent-directory]\n\nScaffold a new mr-md extension with TypeScript, island mount, test suite, and playground.",
+			"Usage: mr-md ext create <name> [parent-directory]\n\nScaffold a new mr-md extension with dual Node/Bun build output, island mount, test suite, and playground.",
 		);
 		process.exit(0);
 	}
@@ -201,6 +231,7 @@ export async function runExt(args: string[]): Promise<void> {
 	if (!isMrmdResolvableFrom(result.dir)) {
 		logger.info(`Install:   cd ${relDir} && bun add -d mr-md`);
 	}
+	logger.info(`Build:     cd ${relDir} && bun run build`);
 	logger.info(`Run tests: cd ${relDir} && bun test`);
 	logger.info(`Preview:   mr-md dev ${path.join(relDir, "playground")}`);
 }

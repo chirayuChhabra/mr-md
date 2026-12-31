@@ -536,6 +536,12 @@ Intro line.
 			const nmDir = path.join(tmp, "badge", "node_modules");
 			mkdirSync(nmDir, { recursive: true });
 			symlinkSync(process.cwd(), path.join(nmDir, "mr-md"), "dir");
+			const buildRes = Bun.spawnSync(["bun", "run", "build"], {
+				cwd: path.join(tmp, "badge"),
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			expect(buildRes.exitCode).toBe(0);
 			await buildProjectAsync(path.join(tmp, "badge", "playground"));
 			const html = readFileSync(
 				path.join(tmp, "badge", "playground", "out", "01-demo.html"),

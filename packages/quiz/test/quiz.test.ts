@@ -3,7 +3,12 @@ import * as fs from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
-import { parseQuizMarkdown, quizExtension, renderQuiz } from "../src/index.js";
+import {
+	parseQuizMarkdown,
+	quizExtension,
+	quizSettingsSchema,
+	renderQuiz,
+} from "../src/index.js";
 
 describe("Quiz Parser", () => {
 	test("parses a basic quiz", () => {
@@ -280,9 +285,33 @@ describe("quizExtension", () => {
 		expect(ext.name).toBe("@mr-md/quiz");
 		expect(ext.apiVersion).toBe(1);
 		expect(ext.permissions).toEqual(["blocks", "assets", "scripts", "rawHtml"]);
+		expect(ext.settings).toBe(quizSettingsSchema);
 		expect(ext.styles).toEqual(["./dist/styles/quiz.css"]);
 		expect(ext.clientEntry).toBe("./dist/client.bundle.js");
-		expect(typeof ext.blocks.quiz.render).toBe("function");
+		const quizBlock = ext.blocks?.quiz;
+		const renderFn =
+			typeof quizBlock === "function" ? quizBlock : quizBlock?.render;
+		expect(typeof renderFn).toBe("function");
 		expect(() => quizExtension({ unknown: true } as never)).toThrow();
+	});
+
+	test("uses ctx.settings defaults (retry: false, explanations: true) and overrides", () => {
+		const md = "## Q?\n-- A\n++ B\n> Why";
+		const defaultRes = renderQuiz(
+			{ type: "extension", body: md },
+			0,
+			{ strict: true },
+		);
+		expect(defaultRes.html).not.toContain("bk-quiz-retry");
+		expect(defaultRes.html).toContain('data-bk-explanations="true"');
+
+		const overrideRes = renderQuiz(
+			{ type: "extension", body: md },
+			0,
+			{ strict: true },
+			{ settings: { retry: true, explanations: false } },
+		);
+		expect(overrideRes.html).toContain("bk-quiz-retry");
+		expect(overrideRes.html).toContain('data-bk-explanations="false"');
 	});
 });

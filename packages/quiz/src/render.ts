@@ -26,12 +26,6 @@ export interface QuizRenderOptions {
 	contentBase?: string;
 	contentRoot?: string;
 	strict?: boolean;
-	presentation?: {
-		learning?: {
-			retry?: boolean;
-			explanations?: boolean;
-		};
-	};
 }
 
 export interface QuizRenderContext {
@@ -211,11 +205,8 @@ export function renderQuiz(
 	const renderInlineMd = (md: string) =>
 		ctx.renderMarkdown ? unwrapSingleParagraph(ctx.renderMarkdown(md)) : escHtml(md);
 
-	const allowRetry =
-		ctx.settings?.retry ?? options.presentation?.learning?.retry ?? false;
-	const showExplanations =
-		(ctx.settings?.explanations ??
-			options.presentation?.learning?.explanations) !== false;
+	const allowRetry = ctx.settings?.retry ?? false;
+	const showExplanations = ctx.settings?.explanations !== false;
 
 	let quiz: QuizFile;
 	try {
