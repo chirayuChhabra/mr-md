@@ -77,28 +77,43 @@ describe("mr-md ext create scaffold", () => {
 			const res = scaffoldExtension("gauge", tmp);
 			const nmDir = path.join(res.dir, "node_modules");
 			mkdirSync(nmDir, { recursive: true });
-			symlinkSync(process.cwd(), path.join(nmDir, "mr-md"), "dir");
+			symlinkSync(
+				process.cwd(),
+				path.join(nmDir, "mr-md"),
+				process.platform === "win32" ? "junction" : "dir",
+			);
 			const rootBinDir = path.join(process.cwd(), "node_modules", ".bin");
-			if (existsSync(rootBinDir)) {
-				symlinkSync(rootBinDir, path.join(nmDir, ".bin"), "dir");
-			}
+			const spawnEnv = existsSync(rootBinDir)
+				? {
+						...process.env,
+						PATH: `${rootBinDir}${path.delimiter}${process.env.PATH ?? ""}`,
+					}
+				: process.env;
 
 			const buildProc = Bun.spawnSync(["bun", "run", "build"], {
 				cwd: res.dir,
+				env: spawnEnv,
 				stdout: "pipe",
 				stderr: "pipe",
 			});
-			expect(buildProc.exitCode).toBe(0);
+			expect(
+				buildProc.exitCode,
+				`${buildProc.stdout.toString()}\n${buildProc.stderr.toString()}`,
+			).toBe(0);
 			expect(existsSync(path.join(res.dir, "dist/index.js"))).toBe(true);
 			expect(existsSync(path.join(res.dir, "dist/index.d.ts"))).toBe(true);
 			expect(existsSync(path.join(res.dir, "dist/client.js"))).toBe(true);
 
 			const typecheckProc = Bun.spawnSync(["bun", "run", "typecheck"], {
 				cwd: res.dir,
+				env: spawnEnv,
 				stdout: "pipe",
 				stderr: "pipe",
 			});
-			expect(typecheckProc.exitCode).toBe(0);
+			expect(
+				typecheckProc.exitCode,
+				`${typecheckProc.stdout.toString()}\n${typecheckProc.stderr.toString()}`,
+			).toBe(0);
 			const builtClient = readFileSync(
 				path.join(res.dir, "dist/client.js"),
 				"utf8",
