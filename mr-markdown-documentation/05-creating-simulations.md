@@ -503,13 +503,15 @@ A world starts as a portal in the lesson and expands into an immersive view. Hol
 
 ### Solar System Explorer
 
-Hold the portal to explore the solar system. Drag to orbit, Shift-drag to pan,
-and scroll to zoom. Select a body to explore it, or use the search panel on the
-right (⌘K / Ctrl+K or `/`) to find one. The controls also let you show or hide
-orbits and adjust sound.
-
-> [!WARNING]
-> The opening scene contains an intense bright flash and glare.
+Hold the portal to explore the Solar System and our local Milky Way neighborhood
+at true 1:1 physical scale. Drag to orbit, Shift-drag to pan, and scroll to zoom.
+Use the Explore menu (`⌘K` / `Ctrl+K` or `/`), or double-click any star directly in the
+sky, to visit planets, moons, NASA spacecraft in live orbits, Milky Way nebulae,
+or any of the 109,644 mapped Hipparcos/HYG stars built on the spot from real
+3D coordinates and spectral templates. Switch camera optics (`Eye`, `Long Exp`,
+`ND-5`) and electromagnetic spectrum bands (`UV / X`, `Optical`, `H-α`, `IR`,
+`Corona`) from the bottom instrument bar or keys `1`–`7`, toggle guides (`O`,
+`L`, `M`, `G`), and control the live UTC simulation clock (`Space`).
 
 ![Solar System Explorer](./sims/solarsystem.world.js)
 
