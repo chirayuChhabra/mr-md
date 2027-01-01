@@ -7,7 +7,7 @@ import type {
 	MrmdPanelHandle,
 	MrmdStateStorage,
 	MrmdTransientView,
-} from "./types.js";
+} from "./client-types.js";
 
 export type {
 	ClientExtensionActionContext,
@@ -28,7 +28,7 @@ export type {
 	MrmdTransientCloseReason,
 	MrmdTransientView,
 	MrmdUiApi,
-} from "./types.js";
+} from "./client-types.js";
 
 const noop = () => {};
 

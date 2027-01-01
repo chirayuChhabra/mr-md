@@ -33,6 +33,7 @@ describe("mr-md ext create scaffold", () => {
 			expect(pkg.files).toEqual(["dist"]);
 			expect(pkg.scripts.build).toContain("bun build ./src/index.ts");
 			expect(pkg.scripts.build).toContain("bun build ./src/client.ts");
+			expect(pkg.scripts.build).not.toContain("--external mr-md/kit/client");
 			expect(pkg.scripts.test).toBe("bun test");
 			expect(pkg["mr-md"]).toEqual({ extension: true });
 
@@ -76,16 +77,49 @@ describe("mr-md ext create scaffold", () => {
 			const res = scaffoldExtension("gauge", tmp);
 			const nmDir = path.join(res.dir, "node_modules");
 			mkdirSync(nmDir, { recursive: true });
-			symlinkSync(process.cwd(), path.join(nmDir, "mr-md"), "dir");
+			symlinkSync(
+				process.cwd(),
+				path.join(nmDir, "mr-md"),
+				process.platform === "win32" ? "junction" : "dir",
+			);
+			const rootBinDir = path.join(process.cwd(), "node_modules", ".bin");
+			const spawnEnv = existsSync(rootBinDir)
+				? {
+						...process.env,
+						PATH: `${rootBinDir}${path.delimiter}${process.env.PATH ?? ""}`,
+					}
+				: process.env;
 
 			const buildProc = Bun.spawnSync(["bun", "run", "build"], {
 				cwd: res.dir,
+				env: spawnEnv,
 				stdout: "pipe",
 				stderr: "pipe",
 			});
-			expect(buildProc.exitCode).toBe(0);
+			expect(
+				buildProc.exitCode,
+				`${buildProc.stdout.toString()}\n${buildProc.stderr.toString()}`,
+			).toBe(0);
 			expect(existsSync(path.join(res.dir, "dist/index.js"))).toBe(true);
+			expect(existsSync(path.join(res.dir, "dist/index.d.ts"))).toBe(true);
 			expect(existsSync(path.join(res.dir, "dist/client.js"))).toBe(true);
+
+			const typecheckProc = Bun.spawnSync(["bun", "run", "typecheck"], {
+				cwd: res.dir,
+				env: spawnEnv,
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			expect(
+				typecheckProc.exitCode,
+				`${typecheckProc.stdout.toString()}\n${typecheckProc.stderr.toString()}`,
+			).toBe(0);
+			const builtClient = readFileSync(
+				path.join(res.dir, "dist/client.js"),
+				"utf8",
+			);
+			expect(builtClient).not.toContain('"mr-md/kit/client"');
+			expect(builtClient).not.toContain("'mr-md/kit/client'");
 
 			await buildProjectAsync(path.join(res.dir, "playground"));
 			const html = readFileSync(

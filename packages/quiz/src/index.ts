@@ -121,13 +121,12 @@ export function quizExtension(
 		blocks: {
 			quiz: defineBlock({
 				render(block, ctx) {
-					const settings: QuizExtensionSettings = {
-						...defaultSettings,
-						...(ctx.settings as QuizExtensionSettings | undefined),
-					};
 					return renderQuiz(block, ctx.index, ctx.options, {
 						renderMarkdown: ctx.renderMarkdown,
-						settings,
+						settings: {
+							...defaultSettings,
+							...(ctx.settings as QuizExtensionSettings),
+						},
 					}) as ExtensionBlockRenderResult;
 				},
 			}),

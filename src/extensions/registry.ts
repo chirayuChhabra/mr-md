@@ -923,8 +923,6 @@ export class ExtensionRegistry {
 		baseDir?: string,
 		options: {
 			builtin?: boolean;
-			/** @deprecated No-op; all extensions follow identical security rules. */
-			official?: boolean;
 			settings?: Record<string, unknown>;
 			projectRoot?: string;
 		} = {},
@@ -1345,7 +1343,7 @@ export class ExtensionRegistry {
 		ctx: ExtensionParseContext,
 	): Promise<string> {
 		let current = source;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.beforeParse) continue;
 			const start = performance.now();
 			try {
@@ -1356,7 +1354,10 @@ export class ExtensionRegistry {
 					this.securityPolicy,
 					builtin,
 				);
-				const next = await extension.beforeParse(current, ctx);
+				const next = await extension.beforeParse(current, {
+					...ctx,
+					settings: settings ?? {},
+				});
 				if (typeof next === "string") current = next;
 			} catch (error) {
 				throw wrapExtensionError(extension.name, "beforeParse", error);
@@ -1399,7 +1400,7 @@ export class ExtensionRegistry {
 		const cached = this.markdownExtCache.get(markedInstance);
 		if (cached) return cached;
 		const collected: MarkedExtension[] = [];
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.markdown) continue;
 			const start = performance.now();
 			try {
@@ -1431,6 +1432,7 @@ export class ExtensionRegistry {
 					options,
 					trustHtml,
 					renderInlineMarkdown: (md: string) => mdInline(md, options),
+					settings: settings ?? {},
 				});
 				if (!result) continue;
 				if (Array.isArray(result)) {
@@ -1791,7 +1793,7 @@ export class ExtensionRegistry {
 		const defaultLoc: SourceLocation | undefined = lesson.sourceFile
 			? { file: lesson.sourceFile }
 			: undefined;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.transformLesson) continue;
 			const start = performance.now();
 			try {
@@ -1804,6 +1806,7 @@ export class ExtensionRegistry {
 				);
 				const next = await extension.transformLesson(current, {
 					options,
+					settings: settings ?? {},
 					emitAsset: (name, content) =>
 						this.emitDynamicAsset(extension.name, name, content, standalone),
 					cache: <T>(key: string, compute: () => T | Promise<T>) =>
@@ -1842,7 +1845,7 @@ export class ExtensionRegistry {
 	): Promise<Chapter> {
 		let current = chapter;
 		const standalone = options.standalone !== false;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.transformChapter) continue;
 			const start = performance.now();
 			try {
@@ -1855,6 +1858,7 @@ export class ExtensionRegistry {
 				);
 				const next = await extension.transformChapter(current, {
 					options,
+					settings: settings ?? {},
 					emitAsset: (name, content) =>
 						this.emitDynamicAsset(extension.name, name, content, standalone),
 					cache: <T>(key: string, compute: () => T | Promise<T>) =>
@@ -1948,7 +1952,7 @@ export class ExtensionRegistry {
 
 	renderSlot(slot: ExtensionSlotName, ctx: ExtensionSlotContext): string {
 		const parts: string[] = [];
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			const fn = extension.slots?.[slot];
 			if (!fn) continue;
 			const start = performance.now();
@@ -1960,7 +1964,7 @@ export class ExtensionRegistry {
 					this.securityPolicy,
 					builtin,
 				);
-				const html = fn(ctx);
+				const html = fn({ ...ctx, settings: settings ?? {} });
 				if (html) {
 					const sanitize = shouldSanitizeExtensionHtml(
 						extension,
@@ -1992,11 +1996,12 @@ export class ExtensionRegistry {
 		defaultRender: () => string,
 	): string {
 		let current = defaultRender;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.layout) continue;
 			const prev = current;
 			const layoutFn = extension.layout.bind(extension);
 			const extName = extension.name;
+			const resolvedSettings = settings ?? {};
 			current = () => {
 				const start = performance.now();
 				try {
@@ -2012,6 +2017,7 @@ export class ExtensionRegistry {
 						navItems,
 						bodyHtml,
 						options,
+						settings: resolvedSettings,
 						defaultRender: prev,
 					});
 				} catch (error) {
@@ -2030,11 +2036,12 @@ export class ExtensionRegistry {
 		defaultRender: () => string,
 	): string {
 		let current = defaultRender;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.chapterLayout) continue;
 			const prev = current;
 			const layoutFn = extension.chapterLayout.bind(extension);
 			const extName = extension.name;
+			const resolvedSettings = settings ?? {};
 			current = () => {
 				const start = performance.now();
 				try {
@@ -2048,6 +2055,7 @@ export class ExtensionRegistry {
 					return layoutFn({
 						chapter,
 						options,
+						settings: resolvedSettings,
 						defaultRender: prev,
 					});
 				} catch (error) {
@@ -2065,7 +2073,7 @@ export class ExtensionRegistry {
 		ctx: ExtensionHtmlContext,
 	): Promise<string> {
 		let current = html;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.transformHtml) continue;
 			const start = performance.now();
 			try {
@@ -2076,7 +2084,10 @@ export class ExtensionRegistry {
 					this.securityPolicy,
 					builtin,
 				);
-				current = await extension.transformHtml(current, ctx);
+				current = await extension.transformHtml(current, {
+					...ctx,
+					settings: settings ?? {},
+				});
 			} catch (error) {
 				throw wrapExtensionError(extension.name, "transformHtml", error);
 			} finally {
@@ -2088,7 +2099,7 @@ export class ExtensionRegistry {
 
 	async buildEnd(ctx: Omit<ExtensionBuildContext, "emitAsset">): Promise<void> {
 		const standalone = ctx.options.standalone !== false;
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.buildEnd) continue;
 			const start = performance.now();
 			try {
@@ -2101,6 +2112,7 @@ export class ExtensionRegistry {
 				);
 				await extension.buildEnd({
 					...ctx,
+					settings: settings ?? {},
 					emitAsset: (name, content) =>
 						this.emitDynamicAsset(extension.name, name, content, standalone),
 				});
@@ -2121,7 +2133,7 @@ export class ExtensionRegistry {
 		},
 	): Promise<void> {
 		const hot = server.hot ?? { send: () => {} };
-		for (const { extension, builtin } of this.extensions) {
+		for (const { extension, builtin, settings } of this.extensions) {
 			if (!extension.configureServer) continue;
 			const start = performance.now();
 			try {
@@ -2135,6 +2147,7 @@ export class ExtensionRegistry {
 				const cleanup = await extension.configureServer({
 					...server,
 					hot,
+					settings: settings ?? {},
 				});
 				if (typeof cleanup === "function") {
 					server.onClose?.(cleanup);

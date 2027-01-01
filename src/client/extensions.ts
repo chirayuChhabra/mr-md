@@ -1,8 +1,8 @@
 import type {
 	ClientExtensionActionContext,
 	ClientExtensionLifecycle,
-	IslandHydrateStrategy,
-} from "../kit/types.js";
+} from "../kit/client-types.js";
+import type { IslandHydrateStrategy } from "../kit/types.js";
 
 export type {
 	ClientExtensionActionContext,

@@ -56,7 +56,7 @@
 	},
 	"homepage": "https://github.com/chirayuChhabra/mr-md#readme",
 	"peerDependencies": {
-		"mr-md": ">=4.0.0-alpha.4"
+		"mr-md": ">=4.0.0-alpha.5"
 	},
 	"dependencies": {
 		"dompurify": "^3.4.17",

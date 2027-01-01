@@ -2,7 +2,7 @@ import type {
 	ClientExtensionLifecycle,
 	MrmdClientSdk,
 	MrmdHistoryApi,
-} from "../kit/types.js";
+} from "../kit/client-types.js";
 import { bkIsPhone, bkWatchDevice } from "./device.js";
 import {
 	markClientRuntimeReady,
