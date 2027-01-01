@@ -82,12 +82,12 @@ export function scaffoldExtension(
 				},
 				scripts: {
 					build:
-						"bun build ./src/index.ts --outdir ./dist --target node --format esm --external mr-md && bun build ./src/client.ts --outdir ./dist --target browser --format esm --external mr-md/kit/client",
+						"bun build ./src/index.ts --outdir ./dist --target node --format esm --external mr-md && bun build ./src/client.ts --outdir ./dist --target browser --format esm && bunx tsc --emitDeclarationOnly",
 					typecheck: "bunx tsc --noEmit",
 					test: "bun test",
 				},
 				peerDependencies: {
-					"mr-md": ">=4.0.0-alpha.4",
+					"mr-md": ">=4.0.0-alpha.5",
 				},
 			},
 			null,
@@ -106,7 +106,7 @@ export function scaffoldExtension(
 					esModuleInterop: true,
 					skipLibCheck: true,
 				},
-				include: ["src/**/*.ts", "test/**/*.ts"],
+				include: ["src/**/*.ts"],
 				exclude: ["node_modules", "dist"],
 			},
 			null,

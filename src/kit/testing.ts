@@ -19,6 +19,11 @@ import { defaultExtensions } from "../stdlib/index.js";
 import type { BuildOptions, Lesson } from "../types.js";
 
 export type { ExtensionConfigEntry } from "../extensions/loader.js";
+export type {
+	Diagnostic,
+	ExtensionAsset,
+	ExtensionSecurityPolicy,
+} from "../extensions/types.js";
 
 export interface RenderLessonTestOptions {
 	/** Extensions to load for this test render. */
@@ -69,7 +74,6 @@ export async function renderLesson(
 		builtins: defaultExtensions,
 		extra: options.extensions ?? [],
 		silent: true,
-		allowOfficialExtra: !options.security,
 		config: options.security
 			? { extensionSecurity: options.security }
 			: undefined,

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`mr-md/kit` SDK (`mr-md/kit`, `mr-md/kit/client`, `mr-md/kit/testing`)**: zero-runtime-dependency authoring SDK with `defineExtension()`, `defineBlock()`, `escHtml()`, `escAttr()`, `escapeScriptJson()`, `setupExtension()`, `useMrmd()`, `registerExtension()`, and in-memory `renderLesson()` testing harness ([#83](https://github.com/chirayuChhabra/mr-md/pull/83), [#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+- **Lazy block islands & client SDK**: per-block `island: { entry, hydrate }` strategies (`load`, `idle`, `visible`, `interaction`) with standalone bundling, plus `MrmdClientSdk` (`page`, `navigate`, typed `on()` events, `ui.{panel, command, toast}`, `state.{block, course}`, `services`, and `history` transient view API) ([#83](https://github.com/chirayuChhabra/mr-md/pull/83), [#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+- **Phase 4 extension hooks**: `embeds` (file-suffix handlers, longest suffix wins), `lessonBadges`, `themes` (CSS tokens & dark overrides), `spaLayout` opt-in for custom layouts, extension `commands` CLI subcommands, `enforce` (`"pre" | "post"`), `dependsOn` Kahn ordering, and `mr-md ext create` / `mr-md add` / `mr-md doctor` CLI commands ([#83](https://github.com/chirayuChhabra/mr-md/pull/83), [#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+- **`@mr-md/quiz` (`0.1.0`)**: extracted interactive multiple-choice quizzes (`.quiz.md` and `.json`) into a standalone workspace extension with dedicated `quiz-v*` npm publish workflow ([#81](https://github.com/chirayuChhabra/mr-md/pull/81), [#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+- **`@mr-md/simulations` (`0.1.0`)**: extracted simulations, worlds, guided steps, and animations into a standalone workspace extension with dedicated `simulations-v*` npm publish workflow ([#82](https://github.com/chirayuChhabra/mr-md/pull/82), [#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+- **Locked v1 API surface (`api-surface.json` & `bun run api:check`)**: automated public export snapshot and zero-runtime bundle verification across all 5 package entrypoints, plus `test/beta-parity.test.ts` core-isolation guards ([#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+
+### Changed
+- **Core/extension parity & isolation**: stripped built-in quiz and simulation contracts, CSS selectors, client selectors, and the `OFFICIAL_EXTENSION_NAMES` / `allowOfficialExtra` / `official` special-cases from core; all 4 official packages (`@mr-md/quiz`, `@mr-md/marimo`, `@mr-md/code-runner`, `@mr-md/simulations`) now run on the exact same `mr-md/kit` public surface as third-party extensions ([#83](https://github.com/chirayuChhabra/mr-md/pull/83), [#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+- **`extensionSecurity` default**: switched default mode back to `trusted` (declared hooks run automatically while HTML stays DOMPurify-sanitized unless `"rawHtml"` is declared or allow-listed; `allowRawHtml: false` disables `rawHtml`, `html`, and `layout`), with `restricted` and `strict` available for tighter gating ([#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+- **Clean server/client type separation**: moved browser/DOM SDK types into `src/kit/client-types.ts` so `mr-md/kit` has zero DOM type dependencies, and propagated validated `settings` consistently across all extension hook contexts.
+- **CI/CD hardening**: added `concurrency` cancellation for PRs, `--frozen-lockfile` installs, and `bun run api:check` to CI, and fixed the `publish-quiz` workflow to build core, strip `workspace:*` devDependencies, and pass `--ignore-scripts`.
+- **Documentation**: overhauled `docs/extensions.md`, `mr-markdown-documentation/08-extensions.md`, and `ARCHITECTURE.md` to document the v1 `mr-md/kit` API and security model.
+- Bumped package version and extension peer dependency floor to `4.0.0-alpha.5`.
+
+### Fixed
+- Fixed `mr-md ext create` scaffolding so `dist/client.js` bundles `mr-md/kit/client` inline (no bare module specifier on Node), `tsconfig.json` typechecks cleanly without `TS6059`, and `bun run build` emits `dist/index.d.ts`.
+- Hardened extension security and runtime edge cases: polynomial regex avoidance in `sanitizeAssetSegment`, Marimo iframe hardening, `setup` permission in `extensionPermissionSchema`, and `data-mrmd` attribute migration in client scripts ([#83](https://github.com/chirayuChhabra/mr-md/pull/83), [#84](https://github.com/chirayuChhabra/mr-md/pull/84)).
+- Fixed orbital slingshot inner range label collision and timeline rename form race ([#81](https://github.com/chirayuChhabra/mr-md/pull/81), [#82](https://github.com/chirayuChhabra/mr-md/pull/82)).
+
 ## [4.0.0-alpha.4] - 2026-12-26
 
 ### Added

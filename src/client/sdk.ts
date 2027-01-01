@@ -10,7 +10,7 @@ import type {
 	MrmdStateStorage,
 	MrmdThemeEvent,
 	MrmdToastOptions,
-} from "../kit/types.js";
+} from "../kit/client-types.js";
 import { bkIsPhone } from "./device.js";
 import {
 	getActiveExtensionBarButton,

@@ -70,7 +70,7 @@ function serializeClientConfig(
  */
 export function codeRunnerExtension(
 	rawSettings: CodeRunnerSettingsInput = {},
-): MrmdExtension {
+): MrmdExtension<CodeRunnerSettings> {
 	const parsed = codeRunnerSettingsSchema.parse(rawSettings ?? {});
 	const resolvedRemote = resolveRemoteConfig(parsed.remote);
 	const serializedConfig = serializeClientConfig(parsed, resolvedRemote);
@@ -78,6 +78,7 @@ export function codeRunnerExtension(
 	return defineExtension({
 		name: "@mr-md/code-runner",
 		permissions: ["parse", "slots", "assets", "scripts", "rawHtml"],
+		settings: codeRunnerSettingsSchema,
 		styles: ["./dist/styles/runner.css"],
 		clientEntry: "./dist/client.bundle.js",
 		slots: {

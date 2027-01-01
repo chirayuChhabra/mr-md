@@ -34,6 +34,31 @@ describe("v1 beta core isolation", () => {
 		expect(securitySource).not.toContain("OFFICIAL_EXTENSION_NAMES");
 	});
 
+	test("src/extensions/loader.ts and src/kit/testing.ts have no allowOfficialExtra", () => {
+		expect(readCore("src/extensions/loader.ts")).not.toContain(
+			"allowOfficialExtra",
+		);
+		expect(readCore("src/kit/testing.ts")).not.toContain("allowOfficialExtra");
+	});
+
+	test("src/extensions/registry.ts has no official?: boolean", () => {
+		expect(readCore("src/extensions/registry.ts")).not.toContain(
+			"official?: boolean",
+		);
+	});
+
+	test("src/kit/types.ts does not reference DOM types", () => {
+		const kitTypesSource = readCore("src/kit/types.ts");
+		for (const domType of [
+			"HTMLElement",
+			"HTMLButtonElement",
+			"Document",
+			"Window",
+		]) {
+			expect(kitTypesSource).not.toMatch(new RegExp(`\\b${domType}\\b`));
+		}
+	});
+
 	test("src/styles/theme/ contains no extension-specific selectors", () => {
 		const themeDir = path.join(ROOT, "src/styles/theme");
 		const cssFiles = readdirSync(themeDir).filter((file) =>

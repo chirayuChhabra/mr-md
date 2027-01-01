@@ -33,6 +33,7 @@ describe("mr-md ext create scaffold", () => {
 			expect(pkg.files).toEqual(["dist"]);
 			expect(pkg.scripts.build).toContain("bun build ./src/index.ts");
 			expect(pkg.scripts.build).toContain("bun build ./src/client.ts");
+			expect(pkg.scripts.build).not.toContain("--external mr-md/kit/client");
 			expect(pkg.scripts.test).toBe("bun test");
 			expect(pkg["mr-md"]).toEqual({ extension: true });
 
@@ -77,6 +78,10 @@ describe("mr-md ext create scaffold", () => {
 			const nmDir = path.join(res.dir, "node_modules");
 			mkdirSync(nmDir, { recursive: true });
 			symlinkSync(process.cwd(), path.join(nmDir, "mr-md"), "dir");
+			const rootBinDir = path.join(process.cwd(), "node_modules", ".bin");
+			if (existsSync(rootBinDir)) {
+				symlinkSync(rootBinDir, path.join(nmDir, ".bin"), "dir");
+			}
 
 			const buildProc = Bun.spawnSync(["bun", "run", "build"], {
 				cwd: res.dir,
@@ -85,7 +90,21 @@ describe("mr-md ext create scaffold", () => {
 			});
 			expect(buildProc.exitCode).toBe(0);
 			expect(existsSync(path.join(res.dir, "dist/index.js"))).toBe(true);
+			expect(existsSync(path.join(res.dir, "dist/index.d.ts"))).toBe(true);
 			expect(existsSync(path.join(res.dir, "dist/client.js"))).toBe(true);
+
+			const typecheckProc = Bun.spawnSync(["bun", "run", "typecheck"], {
+				cwd: res.dir,
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			expect(typecheckProc.exitCode).toBe(0);
+			const builtClient = readFileSync(
+				path.join(res.dir, "dist/client.js"),
+				"utf8",
+			);
+			expect(builtClient).not.toContain('"mr-md/kit/client"');
+			expect(builtClient).not.toContain("'mr-md/kit/client'");
 
 			await buildProjectAsync(path.join(res.dir, "playground"));
 			const html = readFileSync(

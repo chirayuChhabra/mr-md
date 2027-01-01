@@ -257,7 +257,7 @@ function renderMarimoFenceHtml(
  */
 export function marimoExtension(
 	rawSettings: MarimoExtensionSettings = {},
-): MrmdExtension {
+): MrmdExtension<MarimoExtensionSettings> {
 	const parsed = marimoSettingsSchema.parse(rawSettings ?? {});
 	const assetBase = parsed.assetBase;
 
@@ -274,6 +274,7 @@ export function marimoExtension(
 			"server",
 			"rawHtml",
 		],
+		settings: marimoSettingsSchema,
 		styles: ["./dist/styles/marimo.css"],
 		clientEntry: "./dist/client.bundle.js",
 

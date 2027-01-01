@@ -242,8 +242,6 @@ export interface LoadExtensionsOptions {
 	bustCache?: boolean;
 	/** Suppress per-extension load logs (used by `--json` CLI commands and tests). */
 	silent?: boolean;
-	/** @deprecated No-op; all extensions follow identical security rules. */
-	allowOfficialExtra?: boolean;
 	/** Optional shared build cache persisted across incremental dev rebuilds. */
 	buildCache?: ExtensionBuildCache;
 }

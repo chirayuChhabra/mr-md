@@ -1117,4 +1117,118 @@ tags: [a, b, c, 'evil" onmouseover="alert(1)']
 			(globalThis as Record<string, unknown>).window = prevWindow;
 		}
 	});
+
+	test("passes validated settings to beforeParse, transformLesson, slots, and blocks.render", async () => {
+		const captured: Record<string, unknown> = {};
+		const ext = defineExtension({
+			name: "hook-settings-tuple",
+			settings: z.object({
+				label: z.string(),
+				suffix: z.string().default("!"),
+			}),
+			beforeParse(source, ctx) {
+				captured.beforeParse = ctx.settings;
+				return source;
+			},
+			transformLesson(lesson, ctx) {
+				captured.transformLesson = ctx.settings;
+				return lesson;
+			},
+			slots: {
+				bodyEnd(ctx) {
+					captured.slotsBodyEnd = ctx.settings;
+					const s = ctx.settings as { label?: string; suffix?: string } | undefined;
+					return `<span data-ext-slot-settings="${s?.label ?? ""}${s?.suffix ?? ""}"></span>`;
+				},
+			},
+			blocks: {
+				badge: defineBlock({
+					render(_block, ctx) {
+						captured.blockRender = ctx.settings;
+						return `<span class="ext-block-settings">${String(ctx.settings.label)}${String(ctx.settings.suffix)}</span>`;
+					},
+				}),
+			},
+		});
+
+		const res = await renderLesson("# Title\n\n<badge />\n", {
+			extensions: [[ext, { label: "Tuple" }]],
+		});
+		expect(captured).toEqual({
+			beforeParse: { label: "Tuple", suffix: "!" },
+			transformLesson: { label: "Tuple", suffix: "!" },
+			slotsBodyEnd: { label: "Tuple", suffix: "!" },
+			blockRender: { label: "Tuple", suffix: "!" },
+		});
+		expect(res.html).toContain('data-ext-slot-settings="Tuple!"');
+		expect(res.html).toContain(
+			'<span class="ext-block-settings">Tuple!</span>',
+		);
+
+		const tmp = mkdtempSync(path.join(tmpdir(), "mrmd-hook-settings-cfg-"));
+		try {
+			writeFileSync(path.join(tmp, "01-a.md"), "# A\n\n<badge />\n", "utf8");
+			writeFileSync(
+				path.join(tmp, "ext.mjs"),
+				`export default {
+					name: "hook-settings-config",
+					settings: {
+						"~standard": {
+							validate(input) {
+								const raw = input && typeof input === "object" ? input : {};
+								return {
+									value: {
+										label: raw.label ?? "Default",
+										suffix: raw.suffix ?? "!",
+									},
+								};
+							},
+						},
+					},
+					beforeParse(source, ctx) {
+						return source + "\\n\\nbp-" + ctx.settings.label + ctx.settings.suffix + "\\n";
+					},
+					transformLesson(lesson, ctx) {
+						return {
+							...lesson,
+							blocks: [
+								...lesson.blocks,
+								{ type: "extension", name: "badge", props: { hook: "tl:" + ctx.settings.label + ctx.settings.suffix }, body: "" },
+							],
+						};
+					},
+					slots: {
+						bodyEnd(ctx) {
+							return '<span data-cfg-slot="' + ctx.settings.label + ctx.settings.suffix + '"></span>';
+						},
+					},
+					blocks: {
+						badge: {
+							render(block, ctx) {
+								const tag = block.props.hook || "br";
+								return { html: '<span data-tag="' + tag + '">' + ctx.settings.label + ctx.settings.suffix + '</span>' };
+							},
+						},
+					},
+				};`,
+				"utf8",
+			);
+			writeFileSync(
+				path.join(tmp, "mrmd.config.json"),
+				JSON.stringify({
+					extensions: [["./ext.mjs", { label: "Config" }]],
+				}),
+				"utf8",
+			);
+
+			await buildProjectAsync(tmp);
+			const html = readFileSync(path.join(tmp, "out", "01-a.html"), "utf8");
+			expect(html).toContain("bp-Config!");
+			expect(html).toContain('data-cfg-slot="Config!"');
+			expect(html).toContain('data-tag="tl:Config!">Config!</span>');
+			expect(html).toContain('data-tag="br">Config!</span>');
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
 });
