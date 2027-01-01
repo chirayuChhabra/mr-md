@@ -36,17 +36,18 @@ ${minifyInlineJs(
 	isWorld
 		? `
 window.addEventListener("keydown", function(e) {
+  if (e.defaultPrevented) return;
   if (e.key === "Escape") {
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({ type: "bk:world-exit" }, "*");
     }
   }
-  if (e.key === "f" || e.key === "F") {
+  if ((e.key === "f" || e.key === "F") && !(e.target && e.target.matches && e.target.matches("input,textarea,select,[contenteditable]"))) {
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({ type: "bk:world-fullscreen-toggle" }, "*");
     }
   }
-}, true);
+});
 
 window.bkFitCanvas = function(c) {
   if (!c) return { scale: 1, width: window.innerWidth, height: window.innerHeight };

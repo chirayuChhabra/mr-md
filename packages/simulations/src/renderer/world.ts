@@ -170,7 +170,7 @@ export function renderWorld(
       <iframe data-mrmd-theme-frame="true" srcdoc="${iframeDoc(worldSrc, propsJson, true, block.dependencies, true)}"
         sandbox="allow-scripts"
         style="width:100%;height:100%;border:none;display:block;"
-        allow="fullscreen">
+        allow="fullscreen; autoplay">
       </iframe>
     </template>
     <div class="bk-world-frame-slot"></div>
