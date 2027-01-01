@@ -2,8 +2,10 @@
   "type": "world",
   "portal": "wormhole",
   "dependencies": [
-    "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+    "https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js",
+    "https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js",
+    "https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/DRACOLoader.js"
   ],
   "label": "Solar System 3D Explorer",
-  "caption": "Explore a photographic Milky Way sky, planets, dwarf planets, comets, asteroids, belts and named stars. Search at the right with \u2318K / Ctrl+K or /. The opening solar glare is intentionally blinding, then gradually recedes as your eyes adjust."
+  "caption": "True 1:1 physical scale across our Solar System and Milky Way neighborhood. Real J2000 ephemeris, NASA spacecraft in true orbits, physically based lighting and multi-spectral instruments. Press ⌘K / Ctrl+K or / to search."
 }
